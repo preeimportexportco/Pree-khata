@@ -8,8 +8,8 @@ window.PK = window.PK || {};
   'use strict';
 
   /* ---------- 1. Supabase credentials ---------- */
-  const SUPABASE_URL = const SUPABASE_URL = 'https://qkyznuktlhdsvymxgiua.supabase.co';
-  const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98'; // publishable / anon key only — never the service_role key
+  const SUPABASE_URL = 'https://qkyznuktlhdsvymxgiua.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
 
   PK.configured = !!SUPABASE_KEY && !SUPABASE_KEY.startsWith('PASTE_');
   PK.sb = PK.configured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
