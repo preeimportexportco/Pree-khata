@@ -8,7 +8,7 @@ window.PK = window.PK || {};
   'use strict';
 
   /* ---------- 1. Supabase credentials ---------- */
-  const SUPABASE_URL = 'https://qkyznuktlhdsvymgjua.supabase.co';
+  const SUPABASE_URL = 'https://qkyznuktlhdsvymxgjua.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98'; // publishable / anon key only — never the service_role key
 
   // Client logins use a User ID; Supabase Auth needs an email, so "sharma" becomes "sharma@<LOGIN_DOMAIN>".
