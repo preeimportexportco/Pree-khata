@@ -2,7 +2,7 @@
    Pree Khata — reports.js
    1) Reports: Warehouse-wise Sales · Day-wise Sales · Client-wise Sales · Warehouse-wise Stock
       Global filters (Client, Warehouse, Date range, Party/Item search) + per-table search, sort, CSV.
-   2) Stock & Warehouses: add warehouse, add/edit item, "+ Maal aaya" restock.
+   (Stock & Warehouses and Parties live in masters.js)
    ===================================================================== */
 (function (PK) {
   'use strict';
@@ -83,20 +83,22 @@
   PK.register('reports', {
     async render(root) {
       if (!F.from) { F.to = PK.u.today(); F.from = PK.u.addDays(F.to, -29); }
+      const admin = PK.isAdmin();
       if (F.client === null) F.client = PK.state.clientId ? String(PK.state.clientId) : 'all';
+      if (!admin) { F.client = String(PK.state.clientId); if (F.tab === 'client') F.tab = 'wh'; }
       if (!allWarehouses) allWarehouses = await PK.db.all(() => PK.sb.from('warehouses').select('id,client_id,name,location').order('name'));
       const whOpts = allWarehouses.filter((w) => F.client === 'all' || String(w.client_id) === F.client);
       if (F.warehouse !== 'all' && !whOpts.some((w) => String(w.id) === F.warehouse)) F.warehouse = 'all';
 
-      const TABS = [['wh', 'Warehouse-wise Sales'], ['day', 'Day-wise Sales'], ['client', 'Client-wise Sales'], ['stock', 'Warehouse-wise Stock']];
+      const TABS = [['wh', 'Warehouse-wise Sales'], ['day', 'Day-wise Sales'], ...(admin ? [['client', 'Client-wise Sales']] : []), ['stock', 'Warehouse-wise Stock']];
       root.innerHTML = `
         <div class="space-y-4">
           <div class="flex flex-wrap items-end justify-between gap-2">
             <div><h1 class="font-head text-3xl font-extrabold leading-none">Reports</h1><p class="text-sm text-stone-500 mt-1">Bikri aur stock ki report — filter lagaiye, CSV nikaliye</p></div>
           </div>
           <form id="rf" class="${PK.cls.card} p-3 sm:p-4 grid gap-3 grid-cols-2 md:grid-cols-6 items-end">
-            <label class="col-span-2 md:col-span-1"><span class="block text-xs font-semibold text-stone-500 mb-1">Client</span>
-              <select name="client" class="${PK.cls.input}"><option value="all">All clients</option>${PK.state.clients.map((c) => `<option value="${esc(c.id)}">${esc(c.business_name)}</option>`).join('')}</select></label>
+            <label class="col-span-2 md:col-span-1 ${admin ? '' : 'hidden'}"><span class="block text-xs font-semibold text-stone-500 mb-1">Client</span>
+              <select name="client" class="${PK.cls.input}">${admin ? '<option value="all">All clients</option>' : ''}${PK.state.clients.filter((c) => admin || String(c.id) === F.client).map((c) => `<option value="${esc(c.id)}">${esc(c.business_name)}</option>`).join('')}</select></label>
             <label class="col-span-2 md:col-span-1"><span class="block text-xs font-semibold text-stone-500 mb-1">Warehouse / Godown</span>
               <select name="warehouse" class="${PK.cls.input}"><option value="all">All warehouses</option>${whOpts.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}${F.client === 'all' ? ' · ' + esc(clientName(w.client_id)) : ''}</option>`).join('')}</select></label>
             <label><span class="block text-xs font-semibold text-stone-500 mb-1">From</span><input type="date" name="from" class="${PK.cls.input}" value="${esc(F.from)}"></label>
@@ -223,130 +225,4 @@
   PK.on('client:changed', (c) => { F.client = c ? String(c.id) : 'all'; F.warehouse = 'all'; });
   PK.on('warehouses:changed', () => { allWarehouses = null; });
 
-  /* ---------- Stock & Warehouses ---------- */
-  const SW = { wh: 'all', q: '' };
-  PK.register('stock', {
-    async render(root) {
-      const c = PK.client();
-      if (!c) { root.innerHTML = `<div class="${PK.cls.card} p-6">Pehle ek client select kariye.</div>`; return; }
-      const S = PK.state;
-      const byWh = (id) => S.items.filter((i) => String(i.warehouse_id) === String(id));
-      root.innerHTML = `
-        <div class="space-y-5">
-          <div class="flex flex-wrap items-end justify-between gap-2">
-            <div><h1 class="font-head text-3xl font-extrabold leading-none">Stock & Warehouses</h1><p class="text-sm text-stone-500 mt-1">${esc(c.business_name)} · Godown aur maal</p></div>
-            <div class="flex gap-2 flex-wrap">
-              <button id="sw-addwh" class="${PK.cls.btn} bg-white border border-stone-300 hover:bg-stone-50">+ Add Warehouse</button>
-              <button id="sw-additem" class="${PK.cls.btn} bg-wa text-white hover:bg-wa-dark" ${S.warehouses.length ? '' : 'disabled title="Pehle warehouse add kariye"'}>+ Add New Item</button>
-            </div>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            ${S.warehouses.map((w) => { const it = byWh(w.id); const low = it.filter((i) => num(i.stock) < PK.C.LOW_STOCK).length; return `
-              <button data-wh="${esc(w.id)}" class="text-left ${PK.cls.card} p-4 hover:border-stone-400 ${SW.wh === String(w.id) ? 'ring-2 ring-wa' : ''}">
-                <div class="font-head text-lg font-bold">${esc(w.name)}</div><div class="text-xs text-stone-500">${esc(w.location || '—')}</div>
-                <div class="mt-2 text-sm">${nf(it.length)} items · <b>${rs(it.reduce((s, i) => s + num(i.stock) * num(i.rate), 0))}</b></div>
-                ${low ? `<div class="mt-1">${PK.badge('red', low + ' low stock')}</div>` : ''}
-              </button>`; }).join('') || `<div class="${PK.cls.card} p-4 text-stone-500 sm:col-span-2">Abhi koi warehouse nahi. "+ Add Warehouse" dabaiye.</div>`}
-          </div>
-          <section class="${PK.cls.card} p-3 sm:p-5">
-            <div class="flex flex-wrap items-center gap-2 mb-3">
-              <h2 class="font-head text-xl font-bold mr-auto">Items / Maal</h2>
-              <select id="sw-filter" class="h-10 border border-stone-300 rounded-lg px-2 bg-white"><option value="all">All warehouses</option>${S.warehouses.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}</select>
-            </div>
-            <div id="sw-table"></div>
-          </section>
-        </div>`;
-      const $ = (s) => root.querySelector(s);
-      $('#sw-filter').value = SW.wh;
-      $('#sw-filter').onchange = (e) => { SW.wh = e.target.value; PK.show('stock'); };
-      root.querySelectorAll('[data-wh]').forEach((b) => (b.onclick = () => { SW.wh = SW.wh === b.dataset.wh ? 'all' : b.dataset.wh; PK.show('stock'); }));
-
-      const rows = S.items.filter((i) => SW.wh === 'all' || String(i.warehouse_id) === SW.wh).map((i) => ({ ...i, wh: PK.whName(i.warehouse_id), value: r2(num(i.stock) * num(i.rate)), _rowCls: num(i.stock) < PK.C.LOW_STOCK ? 'bg-red-50' : '' }));
-      dataTable($('#sw-table'), {
-        id: 'sw', rows, csvName: `stock-${PK.u.today()}.csv`, empty: 'Koi item nahi. "+ Add New Item" dabaiye.',
-        cols: [
-          { key: 'name', label: 'Item' }, { key: 'wh', label: 'Warehouse' }, { key: 'unit', label: 'Unit' },
-          money('rate', 'Rate'), { key: 'gst_percent', label: 'GST', num: true, fmt: (v) => `${num(v)}%`, sortVal: (r) => num(r.gst_percent) },
-          { key: 'stock', label: 'Stock', num: true, sortVal: (r) => num(r.stock), html: (r) => `<b class="${num(r.stock) < PK.C.LOW_STOCK ? 'text-red-700' : ''}">${nf(r.stock)}</b>${num(r.stock) < PK.C.LOW_STOCK ? ' ' + PK.badge('red', 'Kam hai') : ''}`, csv: (r) => num(r.stock) },
-          money('value', 'Value'),
-          { key: 'act', label: '', text: () => '', csv: () => '', html: (r) => `<div class="flex justify-end gap-2"><button data-restock="${esc(r.id)}" class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 hover:bg-emerald-100 whitespace-nowrap">+ Maal aaya</button><button data-edit="${esc(r.id)}" class="${PK.cls.btnSm} bg-stone-100 hover:bg-stone-200">Edit</button></div>` },
-        ],
-      });
-      $('#sw-table').addEventListener('click', (e) => {
-        const r = e.target.closest('[data-restock]'); if (r) return restock(S.items.find((i) => String(i.id) === r.dataset.restock));
-        const ed = e.target.closest('[data-edit]'); if (ed) return itemForm(S.items.find((i) => String(i.id) === ed.dataset.edit));
-      });
-      $('#sw-addwh').onclick = warehouseForm;
-      $('#sw-additem').onclick = () => itemForm(null);
-    },
-  });
-
-  const refresh = async () => { await PK.loadClientData(); PK.show('stock'); };
-
-  function warehouseForm() {
-    const m = PK.modal({ title: 'Naya Warehouse / Godown', body: `
-      <form class="space-y-3">
-        <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Naam / Name</span><input name="name" required class="${PK.cls.input}" placeholder="e.g. Main Godown"></label>
-        <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Location</span><input name="location" class="${PK.cls.input}" placeholder="e.g. Loni, Ghaziabad"></label>
-        <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">Save Warehouse</button>
-      </form>` });
-    const f = m.el.querySelector('form');
-    f.onsubmit = async (e) => {
-      e.preventDefault();
-      const name = f.elements.name.value.trim(); if (!name) return;
-      f.querySelector('button').disabled = true;
-      try {
-        await PK.db.run(PK.sb.from('warehouses').insert({ client_id: PK.state.clientId, name, location: f.elements.location.value.trim() || null }));
-        PK.emit('warehouses:changed'); m.close(); PK.toast(`${name} add ho gaya`); refresh();
-      } catch (err) { f.querySelector('button').disabled = false; }
-    };
-  }
-
-  function itemForm(item) {
-    const S = PK.state;
-    const edit = !!item;
-    const m = PK.modal({ title: edit ? `Edit – ${item.name}` : 'Naya Item / Add New Item', body: `
-      <form class="space-y-3">
-        <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Item ka naam / Name</span><input name="name" required class="${PK.cls.input}" value="${esc(item ? item.name : '')}" placeholder="e.g. Ultratech Cement"></label>
-        <div class="grid grid-cols-2 gap-3">
-          <label class="block col-span-2"><span class="block text-sm font-semibold text-stone-600 mb-1">Warehouse</span><select name="warehouse_id" class="${PK.cls.input}">${S.warehouses.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}</select></label>
-          <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Unit</span><select name="unit" class="${PK.cls.input}">${[...new Set([...(item ? [item.unit] : []), ...PK.C.UNITS])].map((x) => `<option>${esc(x)}</option>`).join('')}</select></label>
-          <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Rate (₹)</span><input name="rate" type="number" min="0" step="any" required class="${PK.cls.input}" value="${item ? esc(item.rate) : ''}"></label>
-          <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">GST %</span><select name="gst_percent" class="${PK.cls.input}">${PK.C.GSTS.map((g) => `<option value="${g}">${g}%</option>`).join('')}</select></label>
-          ${edit ? '' : `<label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Opening stock</span><input name="stock" type="number" min="0" step="any" required class="${PK.cls.input}"></label>`}
-        </div>
-        <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">${edit ? 'Save changes' : 'Save Item'}</button>
-      </form>` });
-    const f = m.el.querySelector('form');
-    if (item) { f.elements.warehouse_id.value = String(item.warehouse_id); f.elements.unit.value = item.unit; f.elements.gst_percent.value = String(num(item.gst_percent)); }
-    else { f.elements.gst_percent.value = '18'; if (SW.wh !== 'all') f.elements.warehouse_id.value = SW.wh; }
-    f.onsubmit = async (e) => {
-      e.preventDefault();
-      const row = { name: f.elements.name.value.trim(), warehouse_id: f.elements.warehouse_id.value, unit: f.elements.unit.value, rate: num(f.elements.rate.value), gst_percent: num(f.elements.gst_percent.value) };
-      if (!row.name || row.rate <= 0) return PK.toast('Naam aur rate bharna zaroori hai', 'warn');
-      f.querySelector('button').disabled = true;
-      try {
-        if (edit) await PK.db.run(PK.sb.from('items').update(row).eq('id', item.id).select('id'));
-        else await PK.db.run(PK.sb.from('items').insert({ ...row, client_id: PK.state.clientId, stock: num(f.elements.stock.value) }));
-        m.close(); PK.toast(edit ? 'Item update ho gaya' : `${row.name} add ho gaya`); refresh();
-      } catch (err) { f.querySelector('button').disabled = false; }
-    };
-  }
-
-  function restock(item) {
-    const m = PK.modal({ title: `Maal aaya – ${item.name}`, body: `
-      <form class="space-y-3">
-        <p class="text-sm text-stone-600">Abhi stock: <b>${nf(item.stock)} ${esc(item.unit)}</b> · ${esc(PK.whName(item.warehouse_id))}</p>
-        <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Kitna aaya? (${esc(item.unit)})</span><input name="qty" type="number" min="0" step="any" required class="${PK.cls.input}"></label>
-        <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">Stock badhaiye</button>
-      </form>` });
-    const f = m.el.querySelector('form');
-    f.onsubmit = async (e) => {
-      e.preventDefault();
-      const q = num(f.elements.qty.value); if (q <= 0) return;
-      f.querySelector('button').disabled = true;
-      try { const n = await PK.db.adjust('items', item.id, 'stock', q); m.close(); PK.toast(`${item.name}: stock ab ${nf(n)}`); refresh(); }
-      catch (err) { f.querySelector('button').disabled = false; }
-    };
-  }
 })(window.PK);

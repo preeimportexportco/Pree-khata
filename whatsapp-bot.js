@@ -145,6 +145,14 @@
   }
 
   /* ---------------- 4. Commit to Supabase ---------------- */
+  // Invoice no. (max 16 chars, NIC-safe): <2 initials><YYMMDD>-<4 random>, e.g. SH261128-K3F9
+  function newInvoiceNo(c) {
+    const ini = String(c.business_name || 'PK').replace(/[^A-Za-z ]/g, '').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase().padEnd(2, 'K');
+    const d = new Date(), p = (n) => String(n).padStart(2, '0');
+    const rnd = Array.from(crypto.getRandomValues(new Uint8Array(4)), (x) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[x % 32]).join('');
+    return `${ini}${String(d.getFullYear()).slice(2)}${p(d.getMonth() + 1)}${p(d.getDate())}-${rnd}`;
+  }
+
   async function commitSale(d) {
     const c = PK.client();
     const moved = [];
@@ -154,8 +162,9 @@
     } catch (e) { await restore(); throw e; }
 
     const sale_date = PK.saleDateNow();
+    const invoice_no = newInvoiceNo(c);
     const rows = d.calc.lines.map((l) => ({
-      client_id: c.id, warehouse_id: l.item.warehouse_id, party_name: d.partyName, item_name: l.item.name,
+      client_id: c.id, invoice_no, warehouse_id: l.item.warehouse_id, party_name: d.partyName, item_name: l.item.name,
       qty: l.qty, rate: l.rate, gst_amount: l.tax, total_amount: l.amount, whatsapp_message: d.raw, sale_date,
     }));
     let inserted;
@@ -183,7 +192,7 @@
     const gstPct = taxable > 0 ? Math.round((gst / taxable) * 100) : 0;
     const cash = PK.u.isCash(b.whatsapp_message);
     const party = PK.state.parties.find((p) => p.name === b.party_name);
-    const share = `*${c.business_name || ''}*\nBill: ${PK.u.shortId(b.id)}\nDate: ${PK.u.fmtDate(b.sale_date)}\nParty: ${b.party_name}\n\n${nf(q)} × ${b.item_name} @ ${rs(b.rate)}${gst ? ` + GST ${rs(gst)}` : ''}\n*Total: ${rs(total)}*\n\nDhanyavaad!`;
+    const share = `*${c.business_name || ''}*\nBill: ${b.invoice_no || PK.u.shortId(b.id)}\nDate: ${PK.u.fmtDate(b.sale_date)}\nParty: ${b.party_name}\n\n${nf(q)} × ${b.item_name} @ ${rs(b.rate)}${gst ? ` + GST ${rs(gst)}` : ''}\n*Total: ${rs(total)}*\n\nDhanyavaad!`;
     const m = PK.modal({
       title: 'Bill / Invoice', wide: true, body: `
       <div class="print-area border border-stone-300 rounded-xl p-4 sm:p-6 text-[15px]">
@@ -194,7 +203,7 @@
           </div>
           <div class="text-right">
             <div class="font-head text-lg font-bold uppercase">${gst > 0 ? 'Tax Invoice' : 'Bill / Estimate'}</div>
-            <div class="text-sm font-bold">No. ${esc(PK.u.shortId(b.id))}</div>
+            <div class="text-sm font-bold">No. ${esc(b.invoice_no || PK.u.shortId(b.id))}</div>
             <div class="text-sm text-stone-600 whitespace-nowrap">${esc(PK.u.fmtDate(b.sale_date))}</div>
           </div>
         </div>
@@ -206,7 +215,7 @@
         <div class="flex flex-wrap justify-between gap-4 mt-4">
           <div class="text-sm max-w-sm"><div class="text-stone-500">Amount in words</div><div class="font-semibold">${esc(PK.u.inWords(total))}</div>
             <div class="mt-2">${cash ? PK.badge('green', 'PAID – Cash') : PK.badge('red', 'UDHAAR – Payment baaki')}</div>
-            ${b.eway_bill_no ? `<div class="mt-2 text-xs">E-Way Ref: <b>${esc(b.eway_bill_no)}</b> · ${esc(b.vehicle_no || '')}</div>` : ''}
+            ${b.eway_bill_no && b.eway_status !== 'CANCELLED' ? `<div class="mt-2 text-xs">E-Way Bill: <b>${esc(b.eway_bill_no)}</b> · ${esc(b.vehicle_no || '')}${b.eway_mode && b.eway_mode !== 'production' ? ` <span class="text-amber-700">(${esc(b.eway_mode)})</span>` : ''}</div>` : ''}
           </div>
           <div class="text-sm min-w-[220px]">
             <div class="flex justify-between"><span>Taxable value</span><span>${rs(taxable)}</span></div>

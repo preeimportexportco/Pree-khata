@@ -1,0 +1,11 @@
+{
+  "name": "pree-khata",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pree Khata — WhatsApp-first billing, stock & E-Way Bill portal (static frontend + Vercel API functions)",
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0"
+  }
+}

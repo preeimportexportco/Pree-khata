@@ -8,8 +8,13 @@ window.PK = window.PK || {};
   'use strict';
 
   /* ---------- 1. Supabase credentials ---------- */
-  const SUPABASE_URL = 'https://qkyznuktlhdsvymxgjua.supabase.co';
-  const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
+  const SUPABASE_URL = 'https://qkyznuktlhdsvymgjua.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98'; // publishable / anon key only — never the service_role key
+
+  // Client logins use a User ID; Supabase Auth needs an email, so "sharma" becomes "sharma@<LOGIN_DOMAIN>".
+  // MUST match LOGIN_EMAIL_DOMAIN in Vercel env (default below). No emails are ever sent to it.
+  PK.LOGIN_DOMAIN = 'login.preekhata.app';
+  PK.API_BASE = '/api';      // Vercel serverless functions
 
   PK.configured = !!SUPABASE_KEY && !SUPABASE_KEY.startsWith('PASTE_');
   PK.sb = PK.configured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
@@ -22,9 +27,16 @@ window.PK = window.PK || {};
     PLANS: ['Active', 'Trial', 'Payment Due', 'Suspended'],
     UNITS: ['Bori', 'Bag', 'Dibba', 'Kg', 'Quintal', 'Ton', 'Piece', 'Litre', 'Packet', 'Peti', 'Carton', 'Box', 'Meter', 'Feet', 'Trolley', 'Hazaar'],
     GSTS: [0, 5, 12, 18, 28],
+    UQCS: ['BAG', 'BOX', 'CTN', 'DOZ', 'KGS', 'LTR', 'MTR', 'NOS', 'PAC', 'PCS', 'QTL', 'ROL', 'SQF', 'SQM', 'THD', 'TON', 'OTH'],
+    STATES: [[1, 'Jammu & Kashmir'], [2, 'Himachal Pradesh'], [3, 'Punjab'], [4, 'Chandigarh'], [5, 'Uttarakhand'], [6, 'Haryana'], [7, 'Delhi'], [8, 'Rajasthan'], [9, 'Uttar Pradesh'], [10, 'Bihar'], [11, 'Sikkim'], [12, 'Arunachal Pradesh'], [13, 'Nagaland'], [14, 'Manipur'], [15, 'Mizoram'], [16, 'Tripura'], [17, 'Meghalaya'], [18, 'Assam'], [19, 'West Bengal'], [20, 'Jharkhand'], [21, 'Odisha'], [22, 'Chhattisgarh'], [23, 'Madhya Pradesh'], [24, 'Gujarat'], [26, 'Dadra & Nagar Haveli and Daman & Diu'], [27, 'Maharashtra'], [29, 'Karnataka'], [30, 'Goa'], [31, 'Lakshadweep'], [32, 'Kerala'], [33, 'Tamil Nadu'], [34, 'Puducherry'], [35, 'Andaman & Nicobar'], [36, 'Telangana'], [37, 'Andhra Pradesh'], [38, 'Ladakh']],
   };
+  PK.GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+  PK.stateOptions = (sel) => '<option value="">— State —</option>' + PK.C.STATES.map(([c, n]) => `<option value="${c}" ${Number(sel) === c ? 'selected' : ''}>${String(c).padStart(2, '0')} · ${n}</option>`).join('');
 
   PK.state = {
+    session: null,        // Supabase auth session
+    profile: null,        // { user_id, role: 'admin'|'client', client_id, login_id }
+    brand: { brand_name: 'Pree Khata', logo_url: null },  // your own logo (app_settings)
     clients: [],
     clientId: null,
     support: false,       // true when Super Admin is viewing a client
@@ -183,6 +195,22 @@ window.PK = window.PK || {};
     },
   };
 
+  /** Call a Vercel API function with the logged-in user's token. Throws Error with .details. */
+  PK.api = async (name, body) => {
+    const { data } = await PK.sb.auth.getSession();
+    const token = data && data.session ? data.session.access_token : '';
+    let r;
+    try {
+      r = await fetch(`${PK.API_BASE}/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body || {}) });
+    } catch (e) { const err = new Error('Server se connect nahi ho paya. Internet check kariye.'); throw err; }
+    let j = {};
+    try { j = await r.json(); } catch (e) { j = { error: r.status === 404 ? 'API not found — deploy the /api folder on Vercel (it does not run from a local file).' : `Server error (HTTP ${r.status})` }; }
+    if (!r.ok || j.error) { const err = new Error(j.error || `HTTP ${r.status}`); err.details = j.details; err.status = r.status; throw err; }
+    return j;
+  };
+
+  PK.isAdmin = () => !!(PK.state.profile && PK.state.profile.role === 'admin');
+
   /** sale_date may be DATE or TIMESTAMP — detect once and format accordingly. */
   PK.detectSaleDateType = async () => {
     try {
@@ -203,7 +231,7 @@ window.PK = window.PK || {};
   PK.whName = (id, list = PK.state.warehouses) => (list.find((w) => String(w.id) === String(id)) || {}).name || '—';
 
   PK.loadClients = async () => {
-    PK.state.clients = await PK.db.run(PK.sb.from('clients').select('id,business_name,owner_name,logo_url,plan_status,gst_enabled').order('business_name'));
+    PK.state.clients = await PK.db.run(PK.sb.from('clients').select('*').order('business_name'));
     return PK.state.clients;
   };
 
@@ -219,6 +247,7 @@ window.PK = window.PK || {};
   };
 
   PK.setClient = async (id, { support = false, rerender = true } = {}) => {
+    if (!PK.isAdmin()) { id = PK.state.profile ? PK.state.profile.client_id : null; support = false; }
     PK.state.clientId = id;
     PK.state.support = support;
     try { localStorage.setItem('pk.client', String(id)); } catch (e) {}
@@ -249,6 +278,7 @@ window.PK = window.PK || {};
 
   PK.show = async (name) => {
     if (!PK.views[name]) name = 'bot';
+    if (PK.views[name].adminOnly && !PK.isAdmin()) name = 'bot';
     if (leaveFn) { try { leaveFn(); } catch (e) {} leaveFn = null; }
     PK.state.view = name;
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
@@ -268,6 +298,17 @@ window.PK = window.PK || {};
   /* ---------- 10. Header / support banner ---------- */
   PK.renderChrome = () => {
     const c = PK.client();
+    const admin = PK.isAdmin();
+    document.querySelectorAll('[data-admin-only]').forEach((el) => el.classList.toggle('hidden', !admin));
+    const b = PK.state.brand || {};
+    const bl = document.getElementById('brand-logo');
+    if (bl) bl.innerHTML = b.logo_url && /^(https:\/\/|data:image\/)/.test(b.logo_url)
+      ? `<img src="${u.esc(b.logo_url)}" alt="" class="w-9 h-9 rounded-xl object-contain bg-white border border-stone-200">`
+      : '<div class="w-9 h-9 rounded-xl bg-wa text-white grid place-items-center font-head font-extrabold">P</div>';
+    const bn = document.getElementById('brand-name'); if (bn) bn.textContent = b.brand_name || 'Pree Khata';
+    const chip = document.getElementById('user-chip');
+    if (chip && PK.state.profile) chip.textContent = admin ? `Super Admin · ${PK.state.profile.login_id}` : (c ? c.business_name : PK.state.profile.login_id);
+    const pick = document.getElementById('client-picker'); if (pick) pick.classList.toggle('hidden', !admin);
     const sel = document.getElementById('client-select');
     if (sel) {
       sel.innerHTML = PK.state.clients.map((x) => `<option value="${u.esc(x.id)}">${u.esc(x.business_name)}</option>`).join('') || '<option value="">No clients yet</option>';
@@ -298,6 +339,7 @@ window.PK = window.PK || {};
   };
 
   PK.toggleGst = async (id) => {
+    if (!PK.isAdmin()) return PK.toast('Sirf admin GST badal sakta hai', 'warn');
     const c = PK.state.clients.find((x) => String(x.id) === String(id));
     if (!c) return;
     const rows = await PK.db.run(PK.sb.from('clients').update({ gst_enabled: !c.gst_enabled }).eq('id', id).select('id'));
@@ -307,10 +349,52 @@ window.PK = window.PK || {};
     PK.rerender();
   };
 
-  /* ---------- 11. Boot ---------- */
+  /* ---------- 11. Boot (login → profile → app) ---------- */
+  PK.loadBrand = async () => {
+    try {
+      const { data } = await PK.sb.from('app_settings').select('brand_name,logo_url').eq('id', 1).maybeSingle();
+      if (data) PK.state.brand = data;
+    } catch (e) { /* keep default brand */ }
+  };
+
+  PK.startApp = async () => {
+    const view = document.getElementById('view');
+    const uid = PK.state.session.user.id;
+    const { data: profile, error } = await PK.sb.from('profiles').select('*').eq('user_id', uid).maybeSingle();
+    if (error || !profile) {
+      await PK.sb.auth.signOut();
+      return PK.auth.showLogin('Is login ka Pree Khata account nahi mila. Admin se sampark kariye.');
+    }
+    PK.state.profile = profile;
+    document.getElementById('app-shell').classList.remove('hidden');
+    document.getElementById('auth-screen').classList.add('hidden');
+    try {
+      await Promise.all([PK.loadClients(), PK.detectSaleDateType(), PK.loadBrand()]);
+    } catch (e) {
+      view.innerHTML = `<div class="${PK.cls.card} p-6 text-red-700">Could not load data: ${u.esc(e.message || e)}</div>`;
+      return;
+    }
+    if (!PK.isAdmin()) {
+      const own = PK.state.clients.find((c) => String(c.id) === String(profile.client_id));
+      if (!own) {
+        PK.renderChrome();
+        view.innerHTML = `<div class="${PK.cls.card} p-6 max-w-xl mx-auto mt-8"><h2 class="font-head text-2xl font-bold mb-2">Account band hai</h2><p class="text-stone-600">Aapka Pree Khata plan abhi active nahi hai. Kripya Pree Khata team se sampark kariye.</p></div>`;
+        return;
+      }
+      await PK.setClient(own.id, { rerender: false });
+    } else {
+      let saved = null; try { saved = localStorage.getItem('pk.client'); } catch (e) {}
+      const start = PK.state.clients.find((c) => String(c.id) === saved) || PK.state.clients[0];
+      if (start) await PK.setClient(start.id, { rerender: false }); else PK.renderChrome();
+    }
+    const want = location.hash.slice(1);
+    PK.show(want || (PK.state.clientId ? 'bot' : 'admin'));
+  };
+
   PK.boot = async () => {
     const view = document.getElementById('view');
     if (!PK.configured) {
+      document.getElementById('app-shell').classList.remove('hidden');
       view.innerHTML = `<div class="${PK.cls.card} p-6 max-w-2xl mx-auto mt-8">
         <h2 class="font-head text-2xl font-bold mb-2">Supabase key missing</h2>
         <p class="text-stone-600">Open <code class="bg-stone-100 px-1 rounded">config.js</code> and replace <code class="bg-stone-100 px-1 rounded">PASTE_YOUR_SB_PUBLISHABLE_KEY_HERE</code> with your project's publishable (anon) key from Supabase → Project Settings → API.</p>
@@ -320,18 +404,16 @@ window.PK = window.PK || {};
     document.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => PK.show(b.dataset.view)));
     const sel = document.getElementById('client-select');
     sel.onchange = () => PK.setClient(sel.value, { support: false });
-    window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h && h !== PK.state.view) PK.show(h); });
+    window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (PK.state.profile && h && h !== PK.state.view) PK.show(h); });
 
-    try {
-      await Promise.all([PK.loadClients(), PK.detectSaleDateType()]);
-    } catch (e) {
-      view.innerHTML = `<div class="${PK.cls.card} p-6 text-red-700">Could not reach Supabase: ${u.esc(e.message || e)}</div>`;
-      return;
-    }
-    let saved = null; try { saved = localStorage.getItem('pk.client'); } catch (e) {}
-    const start = PK.state.clients.find((c) => String(c.id) === saved) || PK.state.clients[0];
-    if (start) await PK.setClient(start.id, { rerender: false });
-    else PK.renderChrome();
-    PK.show(location.hash.slice(1) || (start ? 'bot' : 'admin'));
+    PK.sb.auth.onAuthStateChange((event, session) => {
+      PK.state.session = session;
+      if (event === 'SIGNED_OUT') { PK.state.profile = null; PK.state.clients = []; PK.auth.showLogin(); }
+    });
+    await PK.loadBrand();
+    const { data } = await PK.sb.auth.getSession();
+    PK.state.session = data.session;
+    if (!data.session) return PK.auth.showLogin();
+    await PK.startApp();
   };
 })(window.PK);
