@@ -9,7 +9,7 @@ window.PK = window.PK || {};
 
   /* ---------- 1. Supabase credentials ---------- */
   const SUPABASE_URL = 'https://qkyznuktlhdsvymxgjua.supabase.co';
-  const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98'; // publishable / anon key only — never the service_role key
+const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
 
   // Client logins use a User ID; Supabase Auth needs an email, so "sharma" becomes "sharma@<LOGIN_DOMAIN>".
   // MUST match LOGIN_EMAIL_DOMAIN in Vercel env (default below). No emails are ever sent to it.
@@ -209,7 +209,26 @@ window.PK = window.PK || {};
     return j;
   };
 
-  PK.isAdmin = () => !!(PK.state.profile && PK.state.profile.role === 'admin');
+  PK.role = () => (PK.state.profile ? PK.state.profile.role : null);   // 'admin' | 'client' (shop owner) | 'staff'
+  PK.isAdmin = () => PK.role() === 'admin';
+  PK.isOwner = () => PK.role() === 'client';
+  PK.isStaff = () => PK.role() === 'staff';
+  PK.canManageStaff = () => PK.isAdmin() || PK.isOwner();
+  PK.roleLabel = (r) => ({ admin: 'Super Admin', client: 'Shop Owner', staff: 'Staff' }[r] || r);
+  /** Name stamped on bills (the database trigger stamps the same value server-side). */
+  PK.myName = () => { const p = PK.state.profile || {}; return `${(p.display_name || '').trim() || p.login_id || ''} (${p.role === 'client' ? 'owner' : p.role || ''})`; };
+
+  /** Admin-only code is loaded only after an admin logs in — never shipped to clients/staff. */
+  let adminLoaded = null;
+  PK.loadAdminModule = () => {
+    if (!PK.isAdmin()) return Promise.resolve(false);
+    if (!adminLoaded) adminLoaded = new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'admin-portal.js?v=3'; s.onload = () => res(true); s.onerror = () => { adminLoaded = null; rej(new Error('admin-portal.js load nahi hua')); };
+      document.body.appendChild(s);
+    });
+    return adminLoaded;
+  };
 
   /** sale_date may be DATE or TIMESTAMP — detect once and format accordingly. */
   PK.detectSaleDateType = async () => {
@@ -277,8 +296,10 @@ window.PK = window.PK || {};
   PK.onLeave = (fn) => { leaveFn = fn; };
 
   PK.show = async (name) => {
+    if (name === 'admin' && PK.isAdmin() && !PK.views.admin) { try { await PK.loadAdminModule(); } catch (e) { PK.toast(e.message, 'error'); } }
     if (!PK.views[name]) name = 'bot';
     if (PK.views[name].adminOnly && !PK.isAdmin()) name = 'bot';
+    if (PK.views[name].managersOnly && !PK.canManageStaff()) name = 'bot';
     if (leaveFn) { try { leaveFn(); } catch (e) {} leaveFn = null; }
     PK.state.view = name;
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
@@ -300,6 +321,7 @@ window.PK = window.PK || {};
     const c = PK.client();
     const admin = PK.isAdmin();
     document.querySelectorAll('[data-admin-only]').forEach((el) => el.classList.toggle('hidden', !admin));
+    document.querySelectorAll('[data-manager-only]').forEach((el) => el.classList.toggle('hidden', !PK.canManageStaff()));
     const b = PK.state.brand || {};
     const bl = document.getElementById('brand-logo');
     if (bl) bl.innerHTML = b.logo_url && /^(https:\/\/|data:image\/)/.test(b.logo_url)
@@ -307,7 +329,11 @@ window.PK = window.PK || {};
       : '<div class="w-9 h-9 rounded-xl bg-wa text-white grid place-items-center font-head font-extrabold">P</div>';
     const bn = document.getElementById('brand-name'); if (bn) bn.textContent = b.brand_name || 'Pree Khata';
     const chip = document.getElementById('user-chip');
-    if (chip && PK.state.profile) chip.textContent = admin ? `Super Admin · ${PK.state.profile.login_id}` : (c ? c.business_name : PK.state.profile.login_id);
+    if (chip && PK.state.profile) {
+      const p = PK.state.profile, nm = (p.display_name || '').trim() || p.login_id;
+      chip.textContent = admin ? `Super Admin · ${nm}` : `${nm} · ${PK.roleLabel(p.role)}${c ? ' · ' + c.business_name : ''}`;
+      chip.title = `Logged in as ${p.login_id}`;
+    }
     const pick = document.getElementById('client-picker'); if (pick) pick.classList.toggle('hidden', !admin);
     const sel = document.getElementById('client-select');
     if (sel) {
@@ -366,6 +392,7 @@ window.PK = window.PK || {};
       return PK.auth.showLogin('Is login ka Pree Khata account nahi mila. Admin se sampark kariye.');
     }
     PK.state.profile = profile;
+    if (PK.isAdmin()) { try { await PK.loadAdminModule(); } catch (e) { PK.toast(e.message, 'error'); } }
     document.getElementById('app-shell').classList.remove('hidden');
     document.getElementById('auth-screen').classList.add('hidden');
     try {
@@ -408,7 +435,7 @@ window.PK = window.PK || {};
 
     PK.sb.auth.onAuthStateChange((event, session) => {
       PK.state.session = session;
-      if (event === 'SIGNED_OUT') { PK.state.profile = null; PK.state.clients = []; PK.auth.showLogin(); }
+      if (event === 'SIGNED_OUT' && PK.state.profile) { PK.state.profile = null; PK.state.clients = []; PK.auth.showLogin(); }
     });
     await PK.loadBrand();
     const { data } = await PK.sb.auth.getSession();

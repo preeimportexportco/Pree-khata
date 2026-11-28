@@ -15,9 +15,12 @@
     async render(root) {
       if (!PK.isAdmin()) { root.innerHTML = ''; return; }
       const clients = PK.state.clients;
-      let logins = {}, loginErr = '';
-      try { const r = await PK.api('admin', { action: 'logins_list' }); for (const l of r.logins) logins[String(l.client_id)] = l; }
-      catch (e) { loginErr = e.message; }
+      let logins = {}, loginErr = '', staffCount = {}, admins = [];
+      try {
+        const [r, a] = await Promise.all([PK.api('admin', { action: 'logins_list' }), PK.api('admin', { action: 'admins_list' })]);
+        for (const l of r.logins) logins[String(l.client_id)] = l;
+        staffCount = r.staff_count || {}; admins = a.admins || [];
+      } catch (e) { loginErr = e.message; }
       const from30 = PK.u.addDays(PK.u.today(), -29);
       const [gte, lt] = PK.dateBounds(from30, PK.u.today());
       const bills = await PK.db.all(() => PK.sb.from('bills').select('client_id,total_amount,sale_date,whatsapp_message').gte('sale_date', gte).lt('sale_date', lt));
@@ -64,7 +67,7 @@
             </div>
             <div class="overflow-x-auto">
             ${list.length ? `<table class="w-full text-sm"><thead><tr class="border-b border-stone-200">
-              <th class="${PK.cls.th}">Business</th><th class="${PK.cls.th}">Plan Status</th><th class="${PK.cls.th}">GST</th><th class="${PK.cls.th}">Client Login</th><th class="${PK.cls.th} text-right">Bills (30d)</th><th class="${PK.cls.th} text-right">Today</th><th class="${PK.cls.th} text-right">AI est.</th><th></th></tr></thead>
+              <th class="${PK.cls.th}">Business</th><th class="${PK.cls.th}">Plan Status</th><th class="${PK.cls.th}">GST</th><th class="${PK.cls.th}">Owner Login</th><th class="${PK.cls.th} text-right">Staff</th><th class="${PK.cls.th} text-right">Bills (30d)</th><th class="${PK.cls.th} text-right">Today</th><th class="${PK.cls.th} text-right">AI est.</th><th></th></tr></thead>
               <tbody>${list.map((c) => { const s = stats[c.id] || { b30: 0, bToday: 0, sToday: 0, msgs: new Set() }; return `
                 <tr class="border-b border-stone-100">
                   <td class="${PK.cls.td}"><div class="flex items-center gap-3">${PK.logoHTML(c, 40)}<div><div class="font-semibold">${esc(c.business_name)}</div><div class="text-xs text-stone-500">${esc(c.owner_name || '—')}</div></div></div></td>
@@ -73,6 +76,7 @@
                   <td class="${PK.cls.td}">${(() => { const l = logins[String(c.id)]; return l
                     ? `<div class="font-mono text-sm">${esc(l.login_id)}</div>${l.disabled ? PK.badge('red', 'Disabled') : PK.badge('green', 'Active')} <button data-login="${esc(c.id)}" class="${PK.cls.btnSm} bg-stone-100 hover:bg-stone-200 mt-1">Manage</button>`
                     : `<button data-login="${esc(c.id)}" ${loginErr ? 'disabled' : ''} class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 hover:bg-emerald-100 whitespace-nowrap">+ Create login</button>`; })()}</td>
+                  <td class="${PK.cls.td} text-right"><button data-staff="${esc(c.id)}" class="${PK.cls.btnSm} bg-stone-100 hover:bg-stone-200 whitespace-nowrap">${nf(staffCount[c.id] || staffCount[String(c.id)] || 0)} staff</button></td>
                   <td class="${PK.cls.td} text-right font-semibold">${nf(s.b30)}</td>
                   <td class="${PK.cls.td} text-right whitespace-nowrap">${nf(s.bToday)} · ${rs(s.sToday)}</td>
                   <td class="${PK.cls.td} text-right whitespace-nowrap">${rs(s.msgs.size * AI_COST_PER_MESSAGE)}</td>
@@ -84,6 +88,20 @@
                 </tr>`; }).join('')}</tbody></table>`
             : `<p class="text-stone-500 py-10 text-center">${clients.length ? 'Is filter mein koi client nahi.' : 'Abhi koi client nahi — "+ Add Client" dabaiye.'}</p>`}
             </div>
+          </section>
+
+          <section class="${PK.cls.card} p-3 sm:p-5">
+            <div class="flex flex-wrap items-center gap-2 mb-3">
+              <h2 class="font-head text-xl font-bold mr-auto">Admin Accounts</h2>
+              <button id="ad-newadmin" ${loginErr ? 'disabled' : ''} class="${PK.cls.btn} bg-ink text-white">+ Add Admin</button>
+            </div>
+            ${admins.length ? `<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b border-stone-200"><th class="${PK.cls.th}">Naam</th><th class="${PK.cls.th}">Admin ID</th><th class="${PK.cls.th}">Status</th><th></th></tr></thead>
+              <tbody>${admins.map((a) => `<tr class="border-b border-stone-100">
+                <td class="${PK.cls.td} font-semibold">${esc(a.display_name || '—')} ${a.self ? PK.badge('blue', 'You') : ''}</td>
+                <td class="${PK.cls.td} font-mono">${esc(a.login_id)}</td>
+                <td class="${PK.cls.td}">${a.disabled ? PK.badge('red', 'Disabled') : PK.badge('green', 'Active')}</td>
+                <td class="${PK.cls.td} text-right"><button data-admin="${esc(a.user_id)}" class="${PK.cls.btnSm} bg-stone-100 hover:bg-stone-200">${a.self ? 'Edit my ID / password' : 'Manage'}</button></td></tr>`).join('')}</tbody></table></div>`
+            : `<p class="text-sm text-stone-500">${loginErr ? 'Admin list load nahi hui.' : 'Koi admin nahi mila.'}</p>`}
           </section>
         </div>`;
 
@@ -98,6 +116,12 @@
       root.querySelectorAll('[data-login]').forEach((b) => (b.onclick = () => loginManager(find(b.dataset.login), logins[b.dataset.login])));
       root.querySelector('#ad-brand-logo').innerHTML = PK.state.brand.logo_url ? `<img src="${esc(PK.state.brand.logo_url)}" alt="" class="w-16 h-16 rounded-2xl object-contain bg-white border border-stone-200">` : '<div class="w-16 h-16 rounded-2xl bg-wa text-white grid place-items-center font-head font-extrabold text-3xl">P</div>';
       root.querySelector('#ad-brand').onclick = brandManager;
+      root.querySelector('#ad-newadmin').onclick = adminCreate;
+      root.querySelectorAll('[data-admin]').forEach((b) => (b.onclick = () => adminManage(admins.find((a) => a.user_id === b.dataset.admin), admins.length)));
+      root.querySelectorAll('[data-staff]').forEach((b) => (b.onclick = async () => {
+        await PK.setClient(b.dataset.staff, { support: true, rerender: false });
+        window.scrollTo(0, 0); PK.show('staff');
+      }));
       root.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => clientForm(find(b.dataset.edit))));
       root.querySelectorAll('[data-viewas]').forEach((b) => (b.onclick = async () => {
         await PK.setClient(b.dataset.viewas, { support: true, rerender: false });
@@ -212,6 +236,7 @@
     if (!login) {
       const m = PK.modal({ title: `Create login – ${c.business_name}`, body: `
         <form class="space-y-3">
+          <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Owner ka naam (bill par dikhega)</span><input name="dname" maxlength="40" class="${PK.cls.input}" value="${esc(c.owner_name || '')}"></label>
           <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">User ID</span><input name="lid" required class="${PK.cls.input} font-mono lowercase" value="${esc(suggestId(c))}"><span class="text-xs text-stone-500">3–32 letters/numbers, . _ - allowed</span></label>
           <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Password</span><div class="flex gap-2"><input name="pw" required minlength="8" class="${PK.cls.input} font-mono" value="${genPassword()}"><button type="button" data-gen class="${PK.cls.btnSm} bg-stone-100">New</button></div></label>
           <p data-err class="text-sm text-red-700 hidden"></p><div data-out></div>
@@ -224,7 +249,7 @@
         const id = f.elements.lid.value.trim().toLowerCase(), pw = f.elements.pw.value;
         const btn = f.querySelector('button:last-of-type'); btn.disabled = true; err.classList.add('hidden');
         try {
-          await PK.api('admin', { action: 'login_create', client_id: c.id, login_id: id, password: pw });
+          await PK.api('admin', { action: 'login_create', client_id: c.id, login_id: id, password: pw, display_name: f.elements.dname.value.trim() });
           m.el.querySelector('[data-out]').innerHTML = credentialCard(id, pw, c); bindCopy(m.el, id, pw, c);
           btn.textContent = 'Done'; btn.onclick = (ev) => { ev.preventDefault(); m.close(); PK.show('admin'); }; btn.disabled = false;
           f.onsubmit = (ev) => { ev.preventDefault(); m.close(); PK.show('admin'); };
@@ -271,6 +296,82 @@
       if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = 'Pakka? Dobara dabaiye'; return; }
       try { await PK.api('admin', { action: 'login_delete', user_id: login.user_id }); m.close(); PK.toast('Login delete ho gaya'); PK.show('admin'); }
       catch (x) { fail(x); }
+    };
+  }
+
+  /* ---------- Admin Accounts ---------- */
+  function adminCreate() {
+    const m = PK.modal({ title: 'Naya Admin / Add Admin', body: `
+      <form class="space-y-3">
+        <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Naam</span><input name="dname" required maxlength="40" class="${PK.cls.input}"></label>
+        <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Admin ID (email ya username)</span><input name="lid" required autocapitalize="none" class="${PK.cls.input} font-mono" placeholder="name@gmail.com ya pree.admin2"></label>
+        <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Password</span><div class="flex gap-2"><input name="pw" required minlength="8" class="${PK.cls.input} font-mono" value="${genPassword()}"><button type="button" data-gen class="${PK.cls.btnSm} bg-stone-100">New</button></div></label>
+        <p class="text-xs text-stone-500">Naye admin ko bhi sab clients ka poora access milega.</p>
+        <p data-err class="text-sm text-red-700 hidden"></p><div data-out></div>
+        <button type="submit" class="${PK.cls.btn} w-full bg-ink text-white">Create admin</button>
+      </form>` });
+    const f = m.el.querySelector('form'), err = m.el.querySelector('[data-err]');
+    m.el.querySelector('[data-gen]').onclick = () => (f.elements.pw.value = genPassword());
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const id = f.elements.lid.value.trim().toLowerCase(), pw = f.elements.pw.value;
+      const btn = f.querySelector('button[type=submit]'); btn.disabled = true; err.classList.add('hidden');
+      try {
+        await PK.api('admin', { action: 'admin_create', login_id: id, password: pw, display_name: f.elements.dname.value.trim() });
+        m.el.querySelector('[data-out]').innerHTML = credentialCard(id, pw, { business_name: 'Admin' }); bindCopy(m.el, id, pw, { business_name: 'Admin' });
+        btn.textContent = 'Done'; btn.disabled = false;
+        f.onsubmit = (ev) => { ev.preventDefault(); m.close(); PK.show('admin'); };
+        PK.toast('Admin ban gaya');
+      } catch (x) { err.textContent = x.message; err.classList.remove('hidden'); btn.disabled = false; }
+    };
+  }
+
+  function adminManage(a, total) {
+    const m = PK.modal({ title: a.self ? 'Mera admin account' : `Admin – ${a.display_name || a.login_id}`, body: `
+      <div class="space-y-4">
+        <form data-f="name" class="space-y-2"><div class="text-sm font-bold text-stone-600">Naam (bills par dikhega)</div>
+          <div class="flex gap-2"><input name="dname" maxlength="40" class="${PK.cls.input}" value="${esc(a.display_name || '')}"><button class="${PK.cls.btnSm} bg-stone-100 hover:bg-stone-200">Save</button></div></form>
+        <form data-f="id" class="space-y-2 pt-3 border-t border-stone-200"><div class="text-sm font-bold text-stone-600">Admin ID (email ya username)</div>
+          <input name="lid" required autocapitalize="none" class="${PK.cls.input} font-mono" value="${esc(a.login_id)}">
+          <button class="${PK.cls.btn} w-full bg-stone-100 hover:bg-stone-200">Save new Admin ID</button></form>
+        <form data-f="pw" class="space-y-2 pt-3 border-t border-stone-200"><div class="text-sm font-bold text-stone-600">${a.self ? 'Mera password badlo' : 'Reset password'}</div>
+          <div class="flex gap-2"><input name="pw" minlength="8" required class="${PK.cls.input} font-mono" value="${a.self ? '' : genPassword()}" placeholder="min 8 characters"><button type="button" data-gen class="${PK.cls.btnSm} bg-stone-100">New</button></div>
+          <button class="${PK.cls.btn} w-full bg-ink text-white">Set password</button><div data-out></div></form>
+        ${!a.self && total > 1 ? '<div class="pt-3 border-t border-stone-200"><button data-del class="' + PK.cls.btn + ' w-full bg-red-50 text-red-700 hover:bg-red-100">Delete this admin</button></div>' : ''}
+        <p data-err class="text-sm text-red-700 hidden"></p>
+      </div>` });
+    const el = m.el, err = el.querySelector('[data-err]');
+    const fail = (x) => { err.textContent = x.message; err.classList.remove('hidden'); };
+    const fn = el.querySelector('[data-f="name"]'), fi = el.querySelector('[data-f="id"]'), fp = el.querySelector('[data-f="pw"]');
+    fn.onsubmit = async (e) => {
+      e.preventDefault();
+      try { await PK.api('admin', { action: 'admin_update', user_id: a.user_id, display_name: fn.elements.dname.value.trim() });
+        if (a.self) PK.state.profile.display_name = fn.elements.dname.value.trim();
+        m.close(); PK.renderChrome(); PK.toast('Naam save ho gaya'); PK.show('admin'); } catch (x) { fail(x); }
+    };
+    fi.onsubmit = async (e) => {
+      e.preventDefault();
+      const id = fi.elements.lid.value.trim().toLowerCase();
+      try {
+        await PK.api('admin', { action: 'admin_rename', user_id: a.user_id, login_id: id });
+        m.close();
+        if (a.self) { PK.toast(`Admin ID badal gaya — ab "${id}" se login kariye`); setTimeout(() => PK.auth.logout(), 1200); }
+        else { PK.toast('Admin ID badal gaya'); PK.show('admin'); }
+      } catch (x) { fail(x); }
+    };
+    el.querySelector('[data-gen]').onclick = () => (fp.elements.pw.value = genPassword());
+    fp.onsubmit = async (e) => {
+      e.preventDefault(); const pw = fp.elements.pw.value;
+      try {
+        await PK.api('admin', { action: 'admin_password', user_id: a.user_id, password: pw });
+        if (a.self) { m.close(); PK.toast('Aapka password badal gaya'); }
+        else { el.querySelector('[data-out]').innerHTML = credentialCard(a.login_id, pw, { business_name: 'Admin' }); bindCopy(el, a.login_id, pw, { business_name: 'Admin' }); PK.toast('Password reset ho gaya'); }
+      } catch (x) { fail(x); }
+    };
+    const del = el.querySelector('[data-del]');
+    if (del) del.onclick = async () => {
+      if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = 'Pakka? Dobara dabaiye'; return; }
+      try { await PK.api('admin', { action: 'admin_delete', user_id: a.user_id }); m.close(); PK.toast('Admin delete ho gaya'); PK.show('admin'); } catch (x) { fail(x); }
     };
   }
 

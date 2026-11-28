@@ -21,10 +21,10 @@
     const m = new Map();
     for (const b of rows) {
       const k = b.invoice_no ? `inv|${b.invoice_no}` : `${b.sale_date}|${b.whatsapp_message || b.id}|${b.party_name}`;
-      const g = m.get(k) || { key: k, ids: [], rows: [], invoice_no: b.invoice_no, party_name: b.party_name, sale_date: b.sale_date, client_id: b.client_id, total: 0, gst: 0 };
+      const g = m.get(k) || { key: k, ids: [], rows: [], invoice_no: b.invoice_no, created_by_name: b.created_by_name, party_name: b.party_name, sale_date: b.sale_date, client_id: b.client_id, total: 0, gst: 0 };
       g.ids.push(b.id); g.rows.push(b);
       g.total += num(b.total_amount); g.gst += num(b.gst_amount);
-      if (b.eway_bill_no) Object.assign(g, { eway_bill_no: b.eway_bill_no, eway_status: b.eway_status, eway_mode: b.eway_mode, eway_date: b.eway_date, eway_valid_upto: b.eway_valid_upto, vehicle_no: b.vehicle_no, transporter_name: b.transporter_name, transporter_id: b.transporter_id, distance_km: b.distance_km });
+      if (b.eway_bill_no) Object.assign(g, { eway_bill_no: b.eway_bill_no, eway_status: b.eway_status, eway_mode: b.eway_mode, eway_date: b.eway_date, eway_valid_upto: b.eway_valid_upto, vehicle_no: b.vehicle_no, transporter_name: b.transporter_name, transporter_id: b.transporter_id, distance_km: b.distance_km, eway_generated_by: b.eway_generated_by });
       m.set(k, g);
     }
     return [...m.values()];
@@ -53,7 +53,7 @@
       const list = all.filter((i) =>
         (!E.only || i.total > PK.C.EWAY_LIMIT) &&
         (E.status === 'all' || (E.status === 'pending' ? !active(i) : E.status === 'done' ? active(i) : i.eway_status === 'CANCELLED')) &&
-        (!q || `${i.party_name} ${i.invoice_no || ''} ${i.rows.map((r) => r.item_name).join(' ')} ${i.eway_bill_no || ''} ${i.vehicle_no || ''}`.toLowerCase().includes(q)));
+        (!q || `${i.party_name} ${i.created_by_name || ''} ${i.invoice_no || ''} ${i.rows.map((r) => r.item_name).join(' ')} ${i.eway_bill_no || ''} ${i.vehicle_no || ''}`.toLowerCase().includes(q)));
 
       root.innerHTML = `
         <div class="space-y-4">
@@ -78,7 +78,7 @@
               <tbody>${list.map((i, idx) => {
                 const big = i.total > PK.C.EWAY_LIMIT;
                 const status = active(i)
-                  ? `${PK.badge('green', 'Generated')} ${modeBadge(i.eway_mode)}<div class="text-xs mt-1 font-mono">${esc(i.eway_bill_no)}</div><div class="text-xs text-stone-500">${esc(i.vehicle_no || '')} · till ${esc(i.eway_valid_upto || '—')}</div>`
+                  ? `${PK.badge('green', 'Generated')} ${modeBadge(i.eway_mode)}<div class="text-xs mt-1 font-mono">${esc(i.eway_bill_no)}</div><div class="text-xs text-stone-500">${esc(i.vehicle_no || '')} · till ${esc(i.eway_valid_upto || '—')}</div>${i.eway_generated_by ? `<div class="text-xs text-stone-500">E-Way by: ${esc(i.eway_generated_by)}</div>` : ''}`
                   : i.eway_status === 'CANCELLED' ? `${PK.badge('gray', 'Cancelled')}<div class="text-xs mt-1 font-mono line-through">${esc(i.eway_bill_no)}</div>`
                   : big ? PK.badge('amber', 'E-Way Bill required') : PK.badge('gray', 'Not required');
                 const acts = active(i)
@@ -86,7 +86,7 @@
                   : `<button data-gen="${idx}" class="${PK.cls.btnSm} ${big ? 'bg-orange-500 text-white hover:bg-orange-600' : 'bg-stone-100 hover:bg-stone-200'} whitespace-nowrap">Generate E-Way Bill</button>`;
                 return `<tr class="border-b border-stone-100 ${big && !active(i) ? 'bg-amber-50' : ''}">
                   <td class="${PK.cls.td} whitespace-nowrap">${esc(PK.u.fmtDate(i.sale_date))}<div class="text-xs text-stone-500 font-mono">${esc(i.invoice_no || '')}</div></td>
-                  <td class="${PK.cls.td} font-semibold">${esc(i.party_name)}</td>
+                  <td class="${PK.cls.td}"><b>${esc(i.party_name)}</b><div class="text-xs text-stone-500">Bill by: ${esc(i.created_by_name || '—')}</div></td>
                   <td class="${PK.cls.td}">${i.rows.map((r) => `${nf(r.qty)} × ${esc(r.item_name)}`).join('<br>')}</td>
                   <td class="${PK.cls.td} text-right font-bold whitespace-nowrap">${rs(i.total)}</td>
                   <td class="${PK.cls.td}">${status}</td>
@@ -231,7 +231,7 @@
         <h3 class="font-head font-bold uppercase text-sm text-stone-500 mt-1">Part A</h3>
         <table class="w-full text-sm mb-4"><tbody>
           ${[['From (Supplier)', `${c.business_name || ''} · ${[c.place, c.pincode].filter(Boolean).join(' ')}`], ['To (Recipient)', `${inv.party_name}${party.gstin ? ' · ' + party.gstin : ' · URP'} · ${[party.place, party.pincode].filter(Boolean).join(' ')}`],
-             ['Document', `${inv.invoice_no || '—'} · ${PK.u.fmtDate(inv.sale_date)}`], ['Value of goods', rs(inv.total)], ['Tax in invoice', rs(inv.gst)], ['Approx. distance', `${nf(inv.distance_km)} km`]]
+             ['Document', `${inv.invoice_no || '—'} · ${PK.u.fmtDate(inv.sale_date)}`], ['Value of goods', rs(inv.total)], ['Tax in invoice', rs(inv.gst)], ['Approx. distance', `${nf(inv.distance_km)} km`], ['Bill generated by', inv.created_by_name || '—'], ['E-Way generated by', inv.eway_generated_by || '—']]
             .map(([k, v]) => `<tr class="border-b border-stone-200"><td class="py-1.5 pr-3 text-stone-500 w-44">${esc(k)}</td><td class="py-1.5 font-semibold">${esc(v)}</td></tr>`).join('')}
         </tbody></table>
         <h3 class="font-head font-bold uppercase text-sm text-stone-500">Part B</h3>

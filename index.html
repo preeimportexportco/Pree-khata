@@ -70,6 +70,7 @@
         <button data-view="parties" class="flex-none px-3 sm:px-4 min-h-[48px] font-head font-bold border-b-4 border-transparent text-stone-500 whitespace-nowrap">Parties / Udhaar</button>
         <button data-view="reports" class="flex-none px-3 sm:px-4 min-h-[48px] font-head font-bold border-b-4 border-transparent text-stone-500 whitespace-nowrap">Reports</button>
         <button data-view="eway"    class="flex-none px-3 sm:px-4 min-h-[48px] font-head font-bold border-b-4 border-transparent text-stone-500 whitespace-nowrap">E-Way Bills</button>
+        <button data-view="staff" data-manager-only class="hidden flex-none px-3 sm:px-4 min-h-[48px] font-head font-bold border-b-4 border-transparent text-stone-500 whitespace-nowrap">Staff Logins</button>
         <button data-view="admin" data-admin-only class="hidden flex-none px-3 sm:px-4 min-h-[48px] font-head font-bold border-b-4 border-transparent text-stone-500 whitespace-nowrap">Super Admin Portal</button>
       </nav>
       <div id="support-banner" class="hidden bg-orange-500 text-white"></div>
@@ -90,7 +91,8 @@
   <script src="reports.js"></script>
   <script src="masters.js"></script>
   <script src="eway-bill.js"></script>
-  <script src="admin-portal.js"></script>
+  <script src="staff.js"></script>
+  <!-- admin-portal.js is loaded by config.js ONLY after an admin logs in -->
   <script>PK.boot();</script>
 </body>
 </html>
