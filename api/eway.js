@@ -1,9 +1,9 @@
 // POST /api/eway — generate / update vehicle (Part-B) / cancel an E-Way Bill.
-// Callable by the Super Admin, or by a client login for its OWN bills only.
+// Callable by the Super Admin, or by a shop owner / staff login for its OWN shop's bills only.
 // body: { action: 'check'|'generate'|'update_vehicle'|'cancel', bill_ids: [...], vehicle_no, transporter_name,
 //         transporter_id, distance_km, reason_code, reason_remark }
-import { handler, getCaller, serviceClient, HttpError } from './_lib/common.js';
-import { ewbConfig, nicCall, simulate } from './_lib/nic-ewb.js';
+import { handler, getCaller, serviceClient, HttpError, displayOf } from './_lib/common.js';
+import { loadEwbConfig, nicCall, simulate } from './_lib/nic-ewb.js';
 
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const VEHICLE_RE = /^([A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}|\d{2}BH\d{4}[A-Z]{1,2}|TM[A-Z0-9]{6,})$/;
@@ -102,19 +102,19 @@ async function credentials(sb, clientId) {
 export default handler(async (req, body) => {
   const caller = await getCaller(req);
   const sb = serviceClient();
-  const cfg = ewbConfig();
+  const cfg = await loadEwbConfig(sb);
   const ctx = await load(sb, caller, body.bill_ids);
   const ids = ctx.bills.map((b) => b.id);
   const live = cfg.mode === 'live';
   const modeLabel = live ? cfg.env : 'simulator';
-  const call = async (action, payload) => (live ? nicCall(sb, await credentials(sb, ctx.client.id), action, payload) : simulate(action, payload));
+  const call = async (action, payload) => (live ? nicCall(sb, await credentials(sb, ctx.client.id), action, payload, cfg) : simulate(action, payload));
 
   if (body.action === 'check' || body.action === 'generate') {
     if (ctx.bills.some((b) => b.eway_bill_no && b.eway_status !== 'CANCELLED')) throw new HttpError(409, 'E-Way Bill already generated for this invoice');
     const payload = buildPayload(ctx, body);
     if (body.action === 'check') { if (live) await credentials(sb, ctx.client.id); return { ok: true, mode: modeLabel, payload }; }
     const r = await call('GENEWAYBILL', payload);
-    const patch = { eway_bill_no: String(r.ewayBillNo), eway_date: r.ewayBillDate, eway_valid_upto: r.validUpto, eway_status: 'ACTIVE', eway_mode: modeLabel,
+    const patch = { eway_generated_by: displayOf(caller.profile), eway_bill_no: String(r.ewayBillNo), eway_date: r.ewayBillDate, eway_valid_upto: r.validUpto, eway_status: 'ACTIVE', eway_mode: modeLabel,
       vehicle_no: payload.vehicleNo, transporter_name: payload.transporterName || null, transporter_id: payload.transporterId || null, distance_km: Number(payload.transDistance) };
     const { error } = await sb.from('bills').update(patch).in('id', ids);
     if (error) throw new HttpError(500, `E-Way Bill ${r.ewayBillNo} generated but not saved: ${error.message}`);

@@ -1,103 +1,157 @@
-// POST /api/admin  — Super Admin only.
-// Client logins (create / reset password / change ID / disable / enable / delete)
-// and per-client E-Way Bill API credentials (stored server-side, never sent back).
-import { handler, requireAdmin, serviceClient, loginToEmail, HttpError } from './_lib/common.js';
-import { ewbConfig } from './_lib/nic-ewb.js';
+// POST /api/admin — Super Admin only.
+// • Clients: create (with owner User ID + password in one step) / delete (logins + all records)
+// • Shop Owner logins (create / reset password / change ID / disable / enable / delete)
+// • Admin Accounts (add admin, reset password, change ID/name — including your own, delete other admins)
+// • Per-client E-Way Bill API credentials (stored server-side, never sent back)
+import { handler, requireAdmin, serviceClient, HttpError, checkLoginId, checkAdminId, checkPassword, cleanName, bannedMap, createLogin, renameLogin, loginTaken } from './_lib/common.js';
+import { loadEwbConfig, readEwbSettings, EWB_FIELDS, testAuth } from './_lib/nic-ewb.js';
 
-const LOGIN_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
-function checkLogin(id) {
-  const v = String(id || '').trim().toLowerCase();
-  if (!LOGIN_RE.test(v)) throw new HttpError(400, 'User ID: 3–32 characters, letters/numbers/._- only (e.g. sharma.hardware)');
-  return v;
-}
-function checkPassword(p) {
-  if (typeof p !== 'string' || p.length < 8) throw new HttpError(400, 'Password must be at least 8 characters');
-  return p;
-}
-async function clientProfile(sb, userId) {
+async function profileOf(sb, userId, role) {
   const { data, error } = await sb.from('profiles').select('*').eq('user_id', userId).maybeSingle();
   if (error) throw new HttpError(500, error.message);
   if (!data) throw new HttpError(404, 'Login not found');
-  if (data.role !== 'client') throw new HttpError(400, 'Admin logins are managed from your own account settings');
+  if (role && data.role !== role) throw new HttpError(400, role === 'admin' ? 'This is not an admin login' : 'Use the matching section for this login');
   return data;
 }
 
 export default handler(async (req, body) => {
-  await requireAdmin(req);
+  const me = await requireAdmin(req);
   const sb = serviceClient();
   const A = sb.auth.admin;
 
   switch (body.action) {
-    case 'logins_list': {
-      const { data: profiles, error } = await sb.from('profiles').select('*').eq('role', 'client');
-      if (error) throw new HttpError(500, error.message);
-      const banned = {};
-      for (let page = 1; page < 50; page++) {
-        const { data, error: e } = await A.listUsers({ page, perPage: 1000 });
-        if (e) throw new HttpError(500, e.message);
-        for (const u of data.users) banned[u.id] = !!(u.banned_until && new Date(u.banned_until) > new Date());
-        if (data.users.length < 1000) break;
+    /* ---------- Clients (create with owner login · delete everything) ---------- */
+    case 'client_create': {
+      const name = String(body.business_name || '').trim().slice(0, 80);
+      if (!name) throw new HttpError(400, 'Business name required');
+      const gstin = String(body.gstin || '').trim().toUpperCase() || null;
+      if (gstin && !GSTIN_RE.test(gstin)) throw new HttpError(400, 'GSTIN format is not valid');
+      const pin = String(body.pincode || '').replace(/\D/g, '') || null;
+      if (pin && !/^\d{6}$/.test(pin)) throw new HttpError(400, 'Pincode must be 6 digits');
+      const row = { business_name: name, owner_name: cleanName(body.owner_name), plan_status: String(body.plan_status || 'Trial').slice(0, 20), gst_enabled: body.gst_enabled !== false,
+        gstin, address: String(body.address || '').trim().slice(0, 200) || null, place: String(body.place || '').trim().slice(0, 60) || null, pincode: pin, state_code: Number(body.state_code) || null };
+      let login = null;
+      if (body.login) login = { loginId: checkLoginId(body.login.login_id), password: checkPassword(body.login.password), displayName: cleanName(body.login.display_name || body.owner_name) };
+      if (login && await loginTaken(sb, login.loginId)) throw new HttpError(409, 'This User ID is already used — choose another');
+      const { data: client, error } = await sb.from('clients').insert(row).select().single();
+      if (error) throw new HttpError(400, error.message);
+      if (login) {
+        try { await createLogin(sb, { ...login, role: 'client', clientId: client.id, meta: { client: client.business_name } }); }
+        catch (e) { await sb.from('clients').delete().eq('id', client.id); throw e; }
       }
-      return { logins: profiles.map((p) => ({ user_id: p.user_id, client_id: p.client_id, login_id: p.login_id, disabled: !!banned[p.user_id], created_at: p.created_at })) };
+      return { ok: true, client, login_id: login ? login.loginId : null };
+    }
+    case 'client_delete': {
+      const { data: client } = await sb.from('clients').select('id,business_name').eq('id', body.client_id).maybeSingle();
+      if (!client) throw new HttpError(404, 'Client not found');
+      if (String(body.confirm || '').trim().toLowerCase() !== String(client.business_name).trim().toLowerCase()) throw new HttpError(400, 'Type the exact business name to confirm');
+      const removed = { logins: 0 };
+      const { data: people } = await sb.from('profiles').select('user_id').eq('client_id', client.id).in('role', ['client', 'staff']);
+      for (const p of people || []) { const { error } = await A.deleteUser(p.user_id); if (!error) removed.logins++; }
+      for (const t of ['payments', 'bills', 'items', 'parties', 'warehouses', 'client_ewb_credentials', 'profiles']) {
+        const { error, count } = await sb.from(t).delete({ count: 'exact' }).eq('client_id', client.id);
+        if (error && !/does not exist|relation/i.test(error.message)) throw new HttpError(500, `Could not delete ${t}: ${error.message}`);
+        removed[t] = count || 0;
+      }
+      const { error } = await sb.from('clients').delete().eq('id', client.id);
+      if (error) throw new HttpError(500, error.message);
+      return { ok: true, removed };
     }
 
+    /* ---------- Shop Owner logins ---------- */
+    case 'logins_list': {
+      const { data: profiles, error } = await sb.from('profiles').select('*').in('role', ['client', 'staff']);
+      if (error) throw new HttpError(500, error.message);
+      const banned = await bannedMap(sb);
+      const staffCount = {};
+      for (const p of profiles) if (p.role === 'staff') staffCount[p.client_id] = (staffCount[p.client_id] || 0) + 1;
+      return {
+        logins: profiles.filter((p) => p.role === 'client').map((p) => ({ user_id: p.user_id, client_id: p.client_id, login_id: p.login_id, display_name: p.display_name, disabled: !!banned[p.user_id], created_at: p.created_at })),
+        staff_count: staffCount,
+      };
+    }
     case 'login_create': {
-      const login_id = checkLogin(body.login_id);
-      const password = checkPassword(body.password);
       if (body.client_id === undefined || body.client_id === null || body.client_id === '') throw new HttpError(400, 'client_id required');
       const { data: client } = await sb.from('clients').select('id,business_name').eq('id', body.client_id).maybeSingle();
       if (!client) throw new HttpError(404, 'Client not found');
-      const { data: taken } = await sb.from('profiles').select('user_id').eq('login_id', login_id).maybeSingle();
-      if (taken) throw new HttpError(409, 'This User ID is already used');
-      const { data: created, error } = await A.createUser({ email: loginToEmail(login_id), password, email_confirm: true, user_metadata: { login_id, client: client.business_name } });
-      if (error) throw new HttpError(400, error.message);
-      const { error: pErr } = await sb.from('profiles').insert({ user_id: created.user.id, role: 'client', client_id: client.id, login_id });
-      if (pErr) { await A.deleteUser(created.user.id); throw new HttpError(500, pErr.message); }
-      return { ok: true, user_id: created.user.id, login_id };
+      const loginId = checkLoginId(body.login_id);
+      const userId = await createLogin(sb, { loginId, password: checkPassword(body.password), role: 'client', clientId: client.id, displayName: cleanName(body.display_name), meta: { client: client.business_name } });
+      return { ok: true, user_id: userId, login_id: loginId };
     }
-
     case 'login_password': {
-      await clientProfile(sb, body.user_id);
+      await profileOf(sb, body.user_id, 'client');
       const { error } = await A.updateUserById(body.user_id, { password: checkPassword(body.password) });
       if (error) throw new HttpError(400, error.message);
       return { ok: true };
     }
-
     case 'login_rename': {
-      await clientProfile(sb, body.user_id);
-      const login_id = checkLogin(body.login_id);
-      const { data: taken } = await sb.from('profiles').select('user_id').eq('login_id', login_id).maybeSingle();
-      if (taken && taken.user_id !== body.user_id) throw new HttpError(409, 'This User ID is already used');
-      const { error } = await A.updateUserById(body.user_id, { email: loginToEmail(login_id), email_confirm: true, user_metadata: { login_id } });
-      if (error) throw new HttpError(400, error.message);
-      const { error: pErr } = await sb.from('profiles').update({ login_id }).eq('user_id', body.user_id);
-      if (pErr) throw new HttpError(500, pErr.message);
-      return { ok: true, login_id };
+      await profileOf(sb, body.user_id, 'client');
+      const loginId = checkLoginId(body.login_id);
+      await renameLogin(sb, body.user_id, loginId);
+      return { ok: true, login_id: loginId };
     }
-
     case 'login_disable':
     case 'login_enable': {
-      await clientProfile(sb, body.user_id);
+      await profileOf(sb, body.user_id, 'client');
       const { error } = await A.updateUserById(body.user_id, { ban_duration: body.action === 'login_disable' ? '876000h' : 'none' });
       if (error) throw new HttpError(400, error.message);
       return { ok: true };
     }
-
     case 'login_delete': {
-      await clientProfile(sb, body.user_id);
+      await profileOf(sb, body.user_id, 'client');
       const { error } = await A.deleteUser(body.user_id);
       if (error) throw new HttpError(400, error.message);
       return { ok: true };
     }
 
-    case 'ewb_get': {
-      const { data } = await sb.from('client_ewb_credentials').select('ewb_gstin,ewb_username,ewb_password,updated_at').eq('client_id', body.client_id).maybeSingle();
-      const cfg = ewbConfig();
-      return { configured: !!(data && data.ewb_username && data.ewb_password), ewb_gstin: data?.ewb_gstin || '', ewb_username: data?.ewb_username || '', updated_at: data?.updated_at || null, mode: cfg.mode, env: cfg.env };
+    /* ---------- Admin Accounts ---------- */
+    case 'admins_list': {
+      const { data, error } = await sb.from('profiles').select('user_id,login_id,display_name,created_at').eq('role', 'admin').order('created_at');
+      if (error) throw new HttpError(500, error.message);
+      const banned = await bannedMap(sb);
+      return { admins: data.map((a) => ({ ...a, disabled: !!banned[a.user_id], self: a.user_id === me.user.id })) };
+    }
+    case 'admin_create': {
+      const loginId = checkAdminId(body.login_id);
+      const userId = await createLogin(sb, { loginId, password: checkPassword(body.password), role: 'admin', displayName: cleanName(body.display_name) });
+      return { ok: true, user_id: userId, login_id: loginId };
+    }
+    case 'admin_password': {
+      await profileOf(sb, body.user_id, 'admin');
+      const { error } = await A.updateUserById(body.user_id, { password: checkPassword(body.password) });
+      if (error) throw new HttpError(400, error.message);
+      return { ok: true, self: body.user_id === me.user.id };
+    }
+    case 'admin_rename': {
+      await profileOf(sb, body.user_id, 'admin');
+      const loginId = checkAdminId(body.login_id);
+      await renameLogin(sb, body.user_id, loginId);
+      return { ok: true, login_id: loginId, self: body.user_id === me.user.id };
+    }
+    case 'admin_update': {
+      await profileOf(sb, body.user_id, 'admin');
+      const { error } = await sb.from('profiles').update({ display_name: cleanName(body.display_name) }).eq('user_id', body.user_id);
+      if (error) throw new HttpError(500, error.message);
+      return { ok: true };
+    }
+    case 'admin_delete': {
+      await profileOf(sb, body.user_id, 'admin');
+      if (body.user_id === me.user.id) throw new HttpError(400, 'You cannot delete your own admin account');
+      const { data: all } = await sb.from('profiles').select('user_id').eq('role', 'admin');
+      if ((all || []).length <= 1) throw new HttpError(400, 'At least one admin must remain');
+      const { error } = await A.deleteUser(body.user_id);
+      if (error) throw new HttpError(400, error.message);
+      return { ok: true };
     }
 
+    /* ---------- E-Way API credentials ---------- */
+    case 'ewb_get': {
+      const { data } = await sb.from('client_ewb_credentials').select('ewb_gstin,ewb_username,ewb_password,updated_at').eq('client_id', body.client_id).maybeSingle();
+      const cfg = await loadEwbConfig(sb);
+      return { configured: !!(data && data.ewb_username && data.ewb_password), ewb_gstin: data?.ewb_gstin || '', ewb_username: data?.ewb_username || '', updated_at: data?.updated_at || null, mode: cfg.mode, env: cfg.env };
+    }
     case 'ewb_set': {
       const gstin = String(body.ewb_gstin || '').trim().toUpperCase();
       if (gstin && !GSTIN_RE.test(gstin)) throw new HttpError(400, 'GSTIN format is not valid');
@@ -107,12 +161,41 @@ export default handler(async (req, body) => {
       if (error) throw new HttpError(500, error.message);
       return { ok: true };
     }
-
     case 'ewb_status': {
-      const cfg = ewbConfig();
-      return { mode: cfg.mode, env: cfg.env, gsp_configured: cfg.mode === 'live' ? !!(cfg.base && cfg.publicKey) : true };
+      const cfg = await loadEwbConfig(sb);
+      return { mode: cfg.mode, env: cfg.env, raw_mode: cfg.rawMode, gsp_configured: cfg.mode === 'live' ? !!(cfg.base && cfg.publicKey) : true };
     }
-
+    case 'ewb_config_get': {   // secrets are never returned — only "set" / source
+      const r = await readEwbSettings(sb);
+      const fields = {};
+      for (const f of EWB_FIELDS) fields[f.key] = { source: r[f.key].source, value: f.secret ? '' : String(r[f.key].value ?? ''), set: !!String(r[f.key].value ?? '').trim() && String(r[f.key].value) !== '{}' };
+      return { fields };
+    }
+    case 'ewb_config_set': {
+      const { data } = await sb.from('ewb_config').select('settings').eq('id', 1).maybeSingle();
+      const cur = (data && data.settings) || {};
+      const inp = body.settings || {};
+      for (const f of EWB_FIELDS) {
+        if (!(f.key in inp)) continue;
+        let v = String(inp[f.key] ?? '').trim();
+        if (f.secret && v === '' && !inp[`clear_${f.key}`]) continue;           // blank secret = keep old
+        if (f.key === 'mode' && v && !['simulator', 'sandbox', 'live'].includes(v)) throw new HttpError(400, 'Mode must be simulator, sandbox or live');
+        if (f.key === 'provider_url' && v && !/^https:\/\/[^\s]+$/i.test(v)) throw new HttpError(400, 'Provider URL must start with https://');
+        if (f.key === 'gsp_headers' && v) { try { const j = JSON.parse(v); if (typeof j !== 'object' || Array.isArray(j)) throw 0; } catch { throw new HttpError(400, 'Extra headers must be a JSON object like {"X-Token":"abc"}'); } }
+        if (f.key === 'public_key' && v && !/BEGIN PUBLIC KEY/.test(v)) throw new HttpError(400, 'Public key must be PEM text (-----BEGIN PUBLIC KEY----- …)');
+        if (v === '') delete cur[f.key]; else cur[f.key] = v;
+      }
+      const { error } = await sb.from('ewb_config').upsert({ id: 1, settings: cur, updated_at: new Date().toISOString() }, { onConflict: 'id' });
+      if (error) throw new HttpError(500, error.message);
+      return { ok: true };
+    }
+    case 'ewb_test': {
+      const cfg = await loadEwbConfig(sb);
+      if (cfg.mode === 'simulator') return { ok: true, detail: 'Simulator mode — no provider call. Switch mode to sandbox/live to test real login.' };
+      const { data: cred } = await sb.from('client_ewb_credentials').select('*').eq('client_id', body.client_id).maybeSingle();
+      if (!cred || !cred.ewb_username || !cred.ewb_password || !cred.ewb_gstin) throw new HttpError(422, 'Is client ka E-Way API username/password/GSTIN save nahi hai');
+      return await testAuth(sb, cred, cfg);
+    }
     default:
       throw new HttpError(400, 'Unknown action');
   }
