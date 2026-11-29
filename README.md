@@ -1,7 +1,7 @@
 # Pree Khata v4 — Billing, Stock & E-Way Bill portal (production) 
 
 Static frontend (Tailwind + Supabase JS, no build step) + Vercel API functions in `/api`.
-**No demo data anywhere** — clients, warehouses, items, parties and staff are added from the app.
+**No demo data anywhere** — clients, warehouses, items, parties and staff are added from the app. 
 
 ```
 index.html          app shell (sidebar, header, login screen container)
