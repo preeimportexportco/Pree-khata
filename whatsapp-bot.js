@@ -1,398 +1,537 @@
 /* =====================================================================
-   Pree Khata — whatsapp-bot.js
-   WhatsApp Business chat simulator + Live Bills.
-   - Hindi/Hinglish parsing (Roman + Devanagari), e.g. "Ramesh ko 10 bori cement 380 ka diya"
-   - Real mic via Web Speech API (hi-IN) with automatic demo fallback
-   - "1 = Haan" confirm → stock deduction in `items` → INSERT into `bills` → udhaar update in `parties`
+   Pree Khata — whatsapp-bot.js  (Dashboard)
+   • Blue shop hero (shop, GST badge, warehouse switcher) + 3 KPI cards
+   • Voice / Chat Billing: natural Hindi/Hinglish/English (parser.js), optional AI (/api/parse-bill),
+     inline pickers when an item / party is unsure, "+ Add new item / party" on the spot,
+     "1 = Haan" confirm → stock deduction (items) → INSERT bills → udhaar (parties)
+   • Live Bills (one row per invoice) with Collect (payments) and Print
    ===================================================================== */
 (function (PK) {
   'use strict';
   const { esc, rs, nf, r2, num } = PK.u;
+  const P = () => PK.parser;
 
-  /* ---------------- 1. Devanagari → Roman (best-effort) ---------------- */
-  const DEV_NUM = { 'एक': 1, 'दो': 2, 'तीन': 3, 'चार': 4, 'पांच': 5, 'पाँच': 5, 'छह': 6, 'छः': 6, 'सात': 7, 'आठ': 8, 'नौ': 9, 'दस': 10, 'बारह': 12, 'पंद्रह': 15, 'बीस': 20, 'पच्चीस': 25, 'तीस': 30, 'चालीस': 40, 'पचास': 50, 'सौ': 100 };
-  const DEV_WORD = { 'को': 'ko', 'ने': 'ne', 'का': 'ka', 'के': 'ke', 'की': 'ki', 'और': 'aur', 'नकद': 'cash', 'नगद': 'cash', 'कैश': 'cash', 'जमा': 'jama', 'दिया': 'diya', 'दिए': 'diye', 'दिये': 'diye', 'रुपये': 'rupaye', 'रुपए': 'rupaye', 'रेट': 'rate', 'से': 'se', 'हां': 'haan', 'हाँ': 'haan', 'नहीं': 'nahi' };
-  const VOW = { 'अ': 'a', 'आ': 'aa', 'इ': 'i', 'ई': 'ee', 'उ': 'u', 'ऊ': 'oo', 'ए': 'e', 'ऐ': 'ai', 'ओ': 'o', 'औ': 'au', 'ऋ': 'ri', 'ऑ': 'o' };
-  const MAT = { 'ा': 'a', 'ि': 'i', 'ी': 'ee', 'ु': 'u', 'ू': 'oo', 'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au', 'ृ': 'ri', 'ॉ': 'o', 'ॅ': 'e' };
-  const CON = { 'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'ङ': 'n', 'च': 'ch', 'छ': 'chh', 'ज': 'j', 'झ': 'jh', 'ञ': 'n', 'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n', 'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n', 'प': 'p', 'फ': 'ph', 'ब': 'b', 'भ': 'bh', 'म': 'm', 'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 'sh', 'ष': 'sh', 'स': 's', 'ह': 'h' };
-  const NUKTA = { 'क': 'q', 'ख': 'kh', 'ग': 'g', 'ज': 'z', 'ड': 'r', 'ढ': 'rh', 'फ': 'f' };
+  const ui = { warehouse: null, billsFilter: 'today', billsSearch: '' };
+  const chats = {};
+  let aiOff = false;
+  const now = () => new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 
-  function translitWord(w) {
-    let out = '';
-    const ch = [...w];
-    for (let i = 0; i < ch.length; i++) {
-      const c = ch[i];
-      if (CON[c]) {
-        let base = CON[c];
-        if (ch[i + 1] === '़') { base = NUKTA[c] || base; i++; }
-        const n = ch[i + 1];
-        if (MAT[n]) { out += base + MAT[n]; i++; }
-        else if (n === '्') { out += base; i++; }
-        else if (n === undefined) out += base;
-        else out += base + 'a';
-      } else if (VOW[c]) out += VOW[c];
-      else if (c === 'ं' || c === 'ँ') out += 'n';
-      else if (c === 'ः') out += 'h';
-      else out += c;
+  /* ---------------- helpers ---------------- */
+  function scopedItems() {
+    const S = PK.state;
+    return ui.warehouse && ui.warehouse !== 'all' ? S.items.filter((i) => String(i.warehouse_id) === String(ui.warehouse)) : S.items;
+  }
+  function invoiceKey(b) { return b.invoice_no ? `inv|${b.invoice_no}` : `${b.sale_date}|${b.party_name}|${b.whatsapp_message || b.id}`; }
+  function groupInvoices(rows) {
+    const m = new Map();
+    for (const b of rows) {
+      const k = invoiceKey(b);
+      const g = m.get(k) || { key: k, invoice_no: b.invoice_no, sale_date: b.sale_date, party_name: b.party_name, client_id: b.client_id, rows: [], total: 0, gst: 0, by: b.created_by_name, cash: PK.u.isCash(b.whatsapp_message), ewb: false };
+      g.rows.push(b); g.total = r2(g.total + num(b.total_amount)); g.gst = r2(g.gst + num(b.gst_amount));
+      if (b.eway_bill_no && b.eway_status !== 'CANCELLED') g.ewb = true;
+      m.set(k, g);
     }
-    return out;
+    return [...m.values()];
   }
-  function toRoman(text) {
-    const t = String(text).replace(/[०-९]/g, (d) => '०१२३४५६७८९'.indexOf(d));
-    return t.split(/(\s+|,)/).map((w) => {
-      if (DEV_NUM[w] !== undefined) return String(DEV_NUM[w]);
-      if (DEV_WORD[w]) return DEV_WORD[w];
-      return /[ऀ-ॿ]/.test(w) ? translitWord(w) : w;
-    }).join('');
+  /** Invoice-level payment state (stored on every row by the database functions). */
+  function payState(g) {
+    const r0 = g.rows[0];
+    let status = r0.payment_status;
+    if (!status) status = PK.u.isCash(r0.whatsapp_message) ? 'paid' : 'udhaar';          // bills made before v4
+    const paid = status === 'paid' && !num(r0.paid_amount) ? g.total : num(r0.paid_amount);
+    return { status, paid, due: Math.max(0, r2(g.total - paid)) };
   }
-
-  /* ---------------- 2. Fuzzy matching ---------------- */
-  const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '')
-    .replace(/ee|ii/g, 'i').replace(/oo|uu/g, 'u').replace(/aa/g, 'a').replace(/sh/g, 's').replace(/ph/g, 'f')
-    .replace(/w/g, 'v').replace(/c(?=[eiy])/g, 's').replace(/c/g, 'k').replace(/q/g, 'k').replace(/z/g, 'j')
-    .replace(/(.)\1+/g, '$1');
-  function lev(a, b) {
-    if (Math.abs(a.length - b.length) > 2) return 9;
-    const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-    for (let j = 1; j <= b.length; j++) d[0][j] = j;
-    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    return d[a.length][b.length];
-  }
-  const similar = (a, b) => {
-    if (!a || !b) return false;
-    if (a === b) return true;
-    const sk = (s) => s.replace(/[aeiouy]/g, '');           // consonant skeleton: paint/pent → pnt
-    if (sk(a).length >= 3 && sk(a) === sk(b)) return true;
-    const L = Math.min(a.length, b.length);
-    if (L >= 6) return lev(a, b) <= 2;
-    if (L >= 4) return lev(a, b) <= 1;
-    return false;
+  const statusOf = (g) => {
+    const s = payState(g);
+    return s.status === 'paid' ? ['green', 'Paid'] : s.status === 'partial' ? ['blue', `Partial · ${rs(s.due)} baaki`] : s.status === 'pending' ? ['amber', 'Payment pending'] : ['red', 'Udhaar'];
   };
-  const itemWords = (it) => [...new Set(String(it.name).split(/[\s\-/]+/).map(norm))].filter((w) => w.length > 2 && !/\d/.test(w));
+  PK.payState = payState;
 
-  /* ---------------- 3. Parser ---------------- */
-  function parse(raw, ctx) {
-    const roman = toRoman(raw);
-    const t = roman.toLowerCase().replace(/₹/g, ' ₹').replace(/\s+/g, ' ').trim();
-    const tokens = t.split(/[\s,]+/).map(norm).filter(Boolean);
+  /* ---------------- Invoice / print (shared: PK.showInvoice, PK.showBill) ---------------- */
+  PK.showInvoice = async (rows) => {
+    if (!rows || !rows.length) return;
+    const b0 = rows[0];
+    const c = PK.state.clients.find((x) => String(x.id) === String(b0.client_id)) || PK.client() || {};
+    const g = groupInvoices(rows)[0];
+    const ps = payState(g), paid = ps.paid;
+    const party = PK.state.parties.find((p) => p.name === b0.party_name);
+    const lines = rows.map((b) => { const total = num(b.total_amount), gst = num(b.gst_amount), taxable = r2(total - gst); return { b, total, gst, taxable, pct: taxable > 0 ? Math.round((gst / taxable) * 100) : 0 }; });
+    const taxable = r2(lines.reduce((s, l) => s + l.taxable, 0));
+    const [tone, label] = statusOf(g);
+    const share = `*${c.business_name || ''}*\nBill: ${b0.invoice_no || PK.u.shortId(b0.id)}\nDate: ${PK.u.fmtDate(b0.sale_date)}\nParty: ${b0.party_name}\n\n${lines.map((l) => `• ${nf(l.b.qty)} × ${l.b.item_name} @ ${rs(l.b.rate)} = ${rs(l.total)}`).join('\n')}\n\n*Total: ${rs(g.total)}*\n\nDhanyavaad!`;
+    const m = PK.modal({ title: 'Bill / Invoice', wide: true, body: `
+      <div class="print-area border border-slate-200 rounded-2xl p-4 sm:p-6 text-[15px]">
+        <div class="flex flex-wrap justify-between gap-3 border-b-2 border-slate-800 pb-3">
+          <div class="flex items-center gap-3">${PK.logoHTML(c, 56)}
+            <div><div class="font-head text-2xl font-extrabold leading-tight">${esc(c.business_name)}</div>
+            <div class="text-sm text-slate-600">${esc([c.address, c.place, c.pincode].filter(Boolean).join(', ') || c.owner_name || '')}</div>
+            ${g.gst > 0 && c.gstin ? `<div class="text-xs text-slate-500 font-mono">GSTIN ${esc(c.gstin)}</div>` : ''}</div>
+          </div>
+          <div class="text-right">
+            <div class="font-head text-lg font-bold uppercase">${g.gst > 0 ? 'Tax Invoice' : 'Bill / Estimate'}</div>
+            <div class="text-sm font-bold">No. ${esc(b0.invoice_no || PK.u.shortId(b0.id))}</div>
+            <div class="text-sm text-slate-600 whitespace-nowrap">${esc(PK.u.fmtDate(b0.sale_date))}</div>
+          </div>
+        </div>
+        <div class="py-3 text-sm"><span class="text-slate-500">Bill To:</span> <b>${esc(b0.party_name)}</b>${party && party.phone ? ' · ' + esc(party.phone) : ''}${party && party.gstin ? ` · <span class="font-mono">${esc(party.gstin)}</span>` : ''}</div>
+        <div class="overflow-x-auto"><table class="w-full text-sm">
+          <thead><tr class="bg-slate-100"><th class="p-2 text-left">#</th><th class="p-2 text-left">Item</th><th class="p-2 text-right">Qty</th><th class="p-2 text-right">Rate</th><th class="p-2 text-right">Taxable</th><th class="p-2 text-right">GST</th><th class="p-2 text-right">Amount</th></tr></thead>
+          <tbody>${lines.map((l, i) => `<tr class="border-b border-slate-200"><td class="p-2">${i + 1}</td><td class="p-2 font-medium">${esc(l.b.item_name)}</td><td class="p-2 text-right whitespace-nowrap">${nf(l.b.qty)}</td><td class="p-2 text-right whitespace-nowrap">${rs(l.b.rate)}</td><td class="p-2 text-right whitespace-nowrap">${rs(l.taxable)}</td><td class="p-2 text-right whitespace-nowrap">${l.pct}% · ${rs(l.gst)}</td><td class="p-2 text-right font-semibold whitespace-nowrap">${rs(l.total)}</td></tr>`).join('')}</tbody>
+        </table></div>
+        <div class="flex flex-wrap justify-between gap-4 mt-4">
+          <div class="text-sm max-w-sm"><div class="text-slate-500">Amount in words</div><div class="font-semibold">${esc(PK.u.inWords(g.total))}</div>
+            <div class="mt-2">${PK.badge(tone, label)}${paid > 0 && ps.status !== 'paid' ? ` <span class="text-xs text-slate-500">Mila ${rs(paid)}</span>` : ''}</div></div>
+          <div class="text-sm min-w-[220px]">
+            <div class="flex justify-between"><span>Taxable value</span><span>${rs(taxable)}</span></div>
+            ${g.gst > 0 ? `<div class="flex justify-between"><span>CGST</span><span>${rs(g.gst / 2)}</span></div><div class="flex justify-between"><span>SGST</span><span>${rs(g.gst - r2(g.gst / 2))}</span></div>` : ''}
+            <div class="flex justify-between border-t-2 border-slate-800 mt-1 pt-1 text-lg font-bold"><span>Kul / Total</span><span>${rs(g.total)}</span></div>
+          </div>
+        </div>
+        <div class="mt-4 text-sm"><span class="text-slate-500">Generated by:</span> <b>${esc(b0.created_by_name || 'Unknown (purana bill)')}</b>${b0.edited_by_name ? ` · <span class="text-slate-500">Edited by</span> <b>${esc(b0.edited_by_name)}</b>` : ''}${b0.eway_bill_no && b0.eway_status !== 'CANCELLED' ? ` · <span class="text-slate-500">E-Way</span> <b class="font-mono">${esc(b0.eway_bill_no)}</b>` : ''}</div>
+        ${b0.whatsapp_message ? `<div class="mt-1 text-xs text-slate-500">Entry: “${esc(b0.whatsapp_message)}”</div>` : ''}
+      </div>
+      <div class="flex flex-wrap gap-2 mt-4 no-print">
+        <button data-print class="${PK.cls.btn} bg-ink text-white hover:bg-slate-700">Print Bill</button>
+        ${party && party.phone ? `<a class="${PK.cls.btn} bg-emerald-600 text-white hover:bg-emerald-700" target="_blank" rel="noopener" href="https://wa.me/91${esc(String(party.phone).replace(/\D/g, '').slice(-10))}?text=${encodeURIComponent(share)}">Send on WhatsApp</a>` : ''}
+      </div>` });
+    m.el.querySelector('[data-print]').onclick = () => window.print();
+  };
+  PK.showBill = async (b) => {
+    if (!b) return;
+    if (b.invoice_no) { try { const rows = await PK.db.run(PK.sb.from('bills').select('*').eq('client_id', b.client_id).eq('invoice_no', b.invoice_no)); if (rows.length) return PK.showInvoice(rows); } catch (e) {} }
+    PK.showInvoice([b]);
+  };
 
-    // party
-    let party = null, best = 0;
-    for (const p of ctx.parties) {
-      const parts = String(p.name).split(/\s+/).map(norm).filter(Boolean);
-      const hit = parts.filter((pp) => tokens.some((tk) => similar(tk, pp))).length;
-      const first = parts[0] && tokens.slice(0, 4).some((tk) => similar(tk, parts[0]));
-      const score = hit + (first ? 1 : 0);
-      if (score > best) { best = score; party = p; }
-    }
-    let newPartyName = null;
-    if (!party) {
-      const m = roman.match(/^\s*([A-Za-z .]+?)\s+(?:ji\s+)?(ko|ne)\s/i);
-      if (m) newPartyName = m[1].trim().replace(/\b\w/g, (c) => c.toUpperCase());
-    }
-    const cash = /\b(cash|nakad|nagad|upi|paid)\b/.test(t);
-    const after = t.replace(/^.*?\s(ko|ne)\s/, '');
-    const segs = after.split(/\s+aur\s+|\s+and\s+|,|\s\+\s/).map((s) => s.trim()).filter(Boolean);
-
-    const lines = [], unknown = [];
-    for (const seg of segs) {
-      const segTok = seg.split(/\s+/).map(norm);
-      let item = null, score = 0;
-      for (const it of ctx.items) {
-        const s = itemWords(it).filter((w) => segTok.some((tk) => similar(tk, w))).length;
-        if (s > score || (s === score && s > 0 && num(it.stock) > num(item.stock))) { item = it; score = s; }
-      }
-      const s = seg.replace(/\d+(\.\d+)?\s*(mm|inch|")/g, ' ');
-      const nums = [...s.matchAll(/\d+(?:\.\d+)?/g)].map((m) => ({ v: parseFloat(m[0]), i: m.index }));
-      if (!item) { if (nums.length) unknown.push(seg); continue; }
-      let rate = null, rateIdx = -1;
-      const m1 = s.match(/(?:₹|rs\.?|@|rate)\s*(\d+(?:\.\d+)?)/);
-      const m2 = s.match(/(\d+(?:\.\d+)?)\s*(?:rs|rupaye|rupay|rupee|rupees|ka|ke|ki|\/-)(?![a-z])/);
-      if (m1) { rate = parseFloat(m1[1]); rateIdx = m1.index + m1[0].indexOf(m1[1]); }
-      else if (m2) { rate = parseFloat(m2[1]); rateIdx = m2.index; }
-      const others = nums.filter((n) => n.i !== rateIdx);
-      const qty = others.length ? others[0].v : 1;
-      if (rate === null && others.length >= 2) rate = others[1].v;
-      if (rate === null) rate = num(item.rate);
-      lines.push({ item, qty, rate, gst: num(item.gst_percent) });
-    }
-
-    if (!lines.length) {
-      const amt = t.match(/\d+(?:\.\d+)?/);
-      if (/(jama|payment|bhugtan|paise|paisa|received|mil gaye|mile)/.test(t) && amt) {
-        if (!party) return { type: 'error', msg: 'Party nahi mili. Pehle party ka naam sahi likhiye.' };
-        return { type: 'payment', party, amount: parseFloat(amt[0]), raw };
-      }
-      if (unknown.length) return { type: 'error', msg: `"${unknown[0]}" — yeh item is godown ke stock mein nahi mila.` };
-      return { type: 'error', msg: 'Samajh nahi aaya. Aise likhiye: "Ramesh ko 10 bori cement 380 ka diya"' };
-    }
-    if (!party && !newPartyName) return { type: 'error', msg: 'Party ka naam nahi mila. Aise likhiye: "Ramesh ko 10 bori cement diya"' };
-
-    const need = {};
-    lines.forEach((l) => (need[l.item.id] = (need[l.item.id] || 0) + l.qty));
-    const shortages = ctx.items.filter((it) => need[it.id] > num(it.stock)).map((it) => `${it.name}: sirf ${nf(it.stock)} ${it.unit} bacha hai`);
-    return { type: 'sale', party, partyName: party ? party.name : newPartyName, lines, cash, shortages, unknown, raw, roman };
+  /* ---------------- "X ne [ ____ ] diye" — payment against a bill ---------------- */
+  async function recordInvoicePayment(g, amount, mode) {
+    const { data, error } = await PK.sb.rpc('pk_record_payment', { p_client: String(PK.state.clientId), p_invoice: g.invoice_no, p_party_name: g.party_name, p_amount: amount, p_mode: mode || 'cash', p_note: null });
+    if (error) throw new Error(error.message);
+    await PK.loadClientData();
+    PK.emit('bill:saved');
+    return data;
+  }
+  const payResultText = (party, r) => (r.status === 'paid' ? `✅ ${party} se poora ${rs(r.paid)} mil gaya — bill Paid.`
+    : r.status === 'partial' ? `✅ ${party} ne ${rs(r.paid)} diye. Baaki ${rs(r.remaining)} udhaar mein gaya.`
+    : `📒 Poora ${rs(r.remaining)} ${party} ke udhaar mein gaya.`);
+  function payForm(g, done) {
+    const ps = payState(g);
+    if (!g.invoice_no) return PK.toast('Purane bill (bina invoice no.) par Parties → Jama se payment lijiye', 'warn');
+    const m = PK.modal({ title: ps.status === 'pending' ? 'Payment confirm kariye' : `Collect – ${g.party_name}`, body: `
+      <form class="space-y-3">
+        <div class="bg-slate-50 rounded-xl p-3 text-sm grid grid-cols-3 gap-2 text-center">
+          <div><div class="text-xs text-slate-500">Bill</div><b>${rs(g.total)}</b></div><div><div class="text-xs text-slate-500">Mila</div><b>${rs(ps.paid)}</b></div><div><div class="text-xs text-slate-500">Baaki</div><b class="text-red-600">${rs(ps.due)}</b></div>
+        </div>
+        <label class="block text-lg"><b>${esc(g.party_name)}</b> ne <input name="amt" type="number" min="0" step="any" inputmode="decimal" class="inline-block w-36 h-11 px-3 mx-1 rounded-xl border-2 border-dashed border-wa text-center font-bold bg-white focus:outline-none focus:ring-2 focus:ring-wa/40" placeholder="${esc(String(ps.due))}"> diye</label>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" data-fill="${ps.due}" class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800">Poora ${rs(ps.due)}</button>
+          ${ps.status === 'pending' ? `<button type="button" data-fill="0" class="${PK.cls.btnSm} bg-red-50 text-red-700">Kuch nahi (sab udhaar)</button>` : ''}
+          <select name="mode" class="h-9 rounded-lg border border-slate-300 px-2 text-sm bg-white"><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="other">Other</option></select>
+        </div>
+        <p class="text-xs text-slate-500">${ps.status === 'pending' ? 'Poora amount = Paid. Kam amount = baaki apne aap udhaar mein.' : 'Mila hua amount party ke udhaar se kam ho jayega.'}</p>
+        <p data-err class="text-sm text-red-700 hidden"></p>
+        <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">Confirm Payment</button>
+      </form>` });
+    const f = m.el.querySelector('form');
+    m.el.querySelectorAll('[data-fill]').forEach((b) => (b.onclick = () => { f.elements.amt.value = b.dataset.fill; f.elements.amt.focus(); }));
+    setTimeout(() => f.elements.amt.focus(), 40);
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const raw = f.elements.amt.value.trim();
+      const amt = raw === '' ? NaN : num(raw);
+      const err = m.el.querySelector('[data-err]');
+      if (!Number.isFinite(amt) || amt < 0 || (amt === 0 && ps.status !== 'pending')) { err.textContent = 'Amount likhiye'; err.classList.remove('hidden'); return; }
+      const btn = f.querySelector('button:not([type=button])'); btn.disabled = true;
+      try { const r = await recordInvoicePayment(g, amt, f.elements.mode.value); m.close(); PK.toast(payResultText(g.party_name, r)); if (done) done(r); }
+      catch (x) { err.textContent = x.message; err.classList.remove('hidden'); btn.disabled = false; }
+    };
   }
 
-  function calc(lines, gstOn) {
-    const out = lines.map((l) => {
-      const taxable = r2(l.qty * l.rate);
-      const tax = gstOn ? r2((taxable * l.gst) / 100) : 0;
-      return { ...l, taxable, tax, amount: r2(taxable + tax) };
-    });
-    return { lines: out, taxable: r2(out.reduce((s, l) => s + l.taxable, 0)), tax: r2(out.reduce((s, l) => s + l.tax, 0)), total: r2(out.reduce((s, l) => s + l.amount, 0)) };
+  /* ---------------- Edit / Delete a bill (shop owner + admin; staff cannot) ---------------- */
+  const canManageBills = () => PK.isAdmin() || PK.isOwner();
+  function editForm(g, done) {
+    const ps = payState(g);
+    const m = PK.modal({ title: `Edit bill ${g.invoice_no || ''}`, wide: true, body: `
+      <form class="space-y-3">
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Party</span>
+          <input name="party" list="pk-party-list" class="${PK.cls.input}" value="${esc(g.party_name)}">
+          <datalist id="pk-party-list">${PK.state.parties.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist></label>
+        <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">Item</th><th class="${PK.cls.th}">Qty</th><th class="${PK.cls.th}">Rate (₹)</th><th class="${PK.cls.th} text-right">Total</th></tr></thead>
+          <tbody>${g.rows.map((r, i) => { const tx = num(r.total_amount) - num(r.gst_amount); const pct = tx > 0 ? (num(r.gst_amount) / tx) * 100 : 0; return `<tr class="border-b border-slate-100" data-row="${i}" data-pct="${pct}">
+            <td class="${PK.cls.td} font-semibold">${esc(r.item_name)}<div class="text-xs text-slate-500">GST ${Math.round(pct)}%</div></td>
+            <td class="${PK.cls.td}"><input data-q type="number" min="0" step="any" class="w-24 h-10 px-2 rounded-lg border border-slate-300 bg-white" value="${esc(r.qty)}" aria-label="Qty ${esc(r.item_name)}"></td>
+            <td class="${PK.cls.td}"><input data-r type="number" min="0" step="any" class="w-28 h-10 px-2 rounded-lg border border-slate-300 bg-white" value="${esc(r.rate)}" aria-label="Rate ${esc(r.item_name)}"></td>
+            <td class="${PK.cls.td} text-right font-semibold" data-t>${rs(r.total_amount)}</td></tr>`; }).join('')}</tbody></table></div>
+        <div class="flex justify-between font-bold text-lg"><span>Naya total</span><span data-total>${rs(g.total)}</span></div>
+        ${ps.paid > 0 ? `<p class="text-xs text-slate-500">Is bill par ${rs(ps.paid)} mil chuke hain — total isse kam nahi ho sakta.</p>` : ''}
+        <p class="text-xs text-slate-500">Stock aur udhaar apne aap adjust ho jayenge. Item badalna ho to bill delete karke naya banaiye.</p>
+        <p data-err class="text-sm text-red-700 hidden"></p>
+        <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">Save changes</button>
+      </form>` });
+    const f = m.el.querySelector('form');
+    const recalc = () => {
+      let t = 0;
+      f.querySelectorAll('[data-row]').forEach((tr) => { const q = num(tr.querySelector('[data-q]').value), r = num(tr.querySelector('[data-r]').value), pct = num(tr.dataset.pct); const tx = r2(q * r), v = r2(tx + r2((tx * pct) / 100)); tr.querySelector('[data-t]').textContent = rs(v); t += v; });
+      f.querySelector('[data-total]').textContent = rs(t);
+    };
+    f.addEventListener('input', recalc);
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const lines = [...f.querySelectorAll('[data-row]')].map((tr) => ({ id: String(g.rows[Number(tr.dataset.row)].id), qty: num(tr.querySelector('[data-q]').value), rate: num(tr.querySelector('[data-r]').value) }));
+      const err = m.el.querySelector('[data-err]');
+      if (lines.some((l) => l.qty <= 0)) { err.textContent = 'Qty 0 se zyada honi chahiye (poora item hatana ho to bill delete kariye)'; err.classList.remove('hidden'); return; }
+      const btn = f.querySelector('button'); btn.disabled = true;
+      const { error } = await PK.sb.rpc('pk_edit_invoice', { p_client: String(PK.state.clientId), p_invoice: g.invoice_no || null, p_bill_id: g.invoice_no ? null : String(g.rows[0].id), p_party_name: f.elements.party.value.trim(), p_lines: lines });
+      if (error) { err.textContent = error.message; err.classList.remove('hidden'); btn.disabled = false; return; }
+      await PK.loadClientData(); m.close(); PK.toast('Bill update ho gaya'); if (done) done();
+    };
+  }
+  async function deleteBill(g, done) {
+    const ps = payState(g);
+    const ok = await PK.confirm({ title: `Delete bill ${g.invoice_no || ''}?`, html: `<b>${esc(g.party_name)}</b> · ${rs(g.total)}<br>${g.rows.map((r) => `${nf(r.qty)} × ${esc(r.item_name)}`).join(', ')}<br><br>Stock wapas jud jayega${ps.status === 'udhaar' || ps.status === 'partial' ? `, party ka ${rs(ps.due)} udhaar hat jayega` : ''}${ps.paid > 0 ? ` aur ${rs(ps.paid)} ki payment entry bhi hat jayegi` : ''}. Yeh wapas nahi hoga.` });
+    if (!ok) return;
+    const { data, error } = await PK.sb.rpc('pk_delete_invoice', { p_client: String(PK.state.clientId), p_invoice: g.invoice_no || null, p_bill_id: g.invoice_no ? null : String(g.rows[0].id) });
+    if (error) return PK.toast(error.message, 'error');
+    await PK.loadClientData(); PK.emit('bill:saved'); PK.toast(`Bill delete ho gaya · ${data.deleted_lines} item ka stock wapas`); if (done) done();
   }
 
-  /* ---------------- 4. Commit to Supabase ---------------- */
-  // Invoice no. (max 16 chars, NIC-safe): <2 initials><YYMMDD>-<4 random>, e.g. SH261128-K3F9
+  /* ---------------- Saving ---------------- */
   function newInvoiceNo(c) {
     const ini = String(c.business_name || 'PK').replace(/[^A-Za-z ]/g, '').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase().padEnd(2, 'K');
     const d = new Date(), p = (n) => String(n).padStart(2, '0');
     const rnd = Array.from(crypto.getRandomValues(new Uint8Array(4)), (x) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[x % 32]).join('');
     return `${ini}${String(d.getFullYear()).slice(2)}${p(d.getMonth() + 1)}${p(d.getDate())}-${rnd}`;
   }
-
+  function computeLines(d, gstOn) {
+    return d.lines.map((l) => {
+      const rr = P().resolveRate(l, l.item);
+      const taxable = r2(l.qty * rr.rate), gstPct = num(l.item && l.item.gst_percent);
+      const tax = gstOn ? r2((taxable * gstPct) / 100) : 0;
+      return { ...l, rate: rr.rate, kind: rr.kind, guessed: rr.guessed, taxable, tax, gstPct, amountTotal: r2(taxable + tax) };
+    });
+  }
   async function commitSale(d) {
     const c = PK.client();
-    const moved = [];
-    const restore = async () => { for (const l of moved) await PK.db.adjust('items', l.item.id, 'stock', l.qty).catch(() => {}); };
-    try {
-      for (const l of d.calc.lines) { await PK.db.adjust('items', l.item.id, 'stock', -l.qty, { min: 0 }); moved.push(l); }
-    } catch (e) { await restore(); throw e; }
-
-    const sale_date = PK.saleDateNow();
-    const invoice_no = newInvoiceNo(c);
-    const rows = d.calc.lines.map((l) => ({
-      client_id: c.id, invoice_no,
-      // audit trail — the database trigger re-stamps these from the real login, so they can't be faked
-      created_by_user_id: PK.state.session && PK.state.session.user ? PK.state.session.user.id : null, created_by_name: PK.myName(), warehouse_id: l.item.warehouse_id, party_name: d.partyName, item_name: l.item.name,
-      qty: l.qty, rate: l.rate, gst_amount: l.tax, total_amount: l.amount, whatsapp_message: d.raw, sale_date,
-    }));
-    let inserted;
-    try { inserted = await PK.db.run(PK.sb.from('bills').insert(rows).select()); }
-    catch (e) { await restore(); throw e; }
-
-    try {
-      if (d.party && !d.cash) await PK.db.adjust('parties', d.party.id, 'udhaar_balance', d.calc.total);
-      if (!d.party) await PK.db.run(PK.sb.from('parties').insert({ client_id: c.id, name: d.partyName, phone: null, udhaar_balance: d.cash ? 0 : d.calc.total }));
-    } catch (e) { PK.toast('Bill saved, but udhaar update failed — please fix in Parties', 'warn'); }
-
+    const lines = computeLines(d, !!c.gst_enabled);
+    const partyName = d.party.match ? d.party.match.name : d.party.newName;
+    const { data, error } = await PK.sb.rpc('pk_create_sale', {
+      p_client: String(c.id), p_party_name: partyName, p_payment: d.payMode === 'udhaar' ? 'udhaar' : 'pending', p_message: d.raw,
+      p_lines: lines.map((l) => ({ item_id: String(l.item.id), qty: l.qty, rate: l.rate })),
+    });
+    if (error) throw new Error(error.message);
     await PK.loadClientData();
-    return inserted;
+    PK.emit('bill:saved');
+    return data;
   }
   async function commitPayment(d) {
-    const left = await PK.db.adjust('parties', d.party.id, 'udhaar_balance', -d.amount, { min: 0, clamp: true });
+    const { data, error } = await PK.sb.rpc('pk_record_payment', { p_client: String(PK.state.clientId), p_invoice: null, p_party_name: d.party.match.name, p_amount: d.amount, p_mode: 'cash', p_note: d.raw });
+    if (error) throw new Error(error.message);
     await PK.loadClientData();
-    return left;
+    return data.party_udhaar;
   }
 
-  /* ---------------- 5. Bill / invoice modal (shared: PK.showBill) ---------------- */
-  PK.showBill = (b) => {
-    const c = PK.state.clients.find((x) => String(x.id) === String(b.client_id)) || PK.client() || {};
-    const total = num(b.total_amount), gst = num(b.gst_amount), taxable = r2(total - gst), q = num(b.qty);
-    const gstPct = taxable > 0 ? Math.round((gst / taxable) * 100) : 0;
-    const cash = PK.u.isCash(b.whatsapp_message);
-    const party = PK.state.parties.find((p) => p.name === b.party_name);
-    const share = `*${c.business_name || ''}*\nBill: ${b.invoice_no || PK.u.shortId(b.id)}\nDate: ${PK.u.fmtDate(b.sale_date)}\nParty: ${b.party_name}\n\n${nf(q)} × ${b.item_name} @ ${rs(b.rate)}${gst ? ` + GST ${rs(gst)}` : ''}\n*Total: ${rs(total)}*\n\nDhanyavaad!`;
-    const m = PK.modal({
-      title: 'Bill / Invoice', wide: true, body: `
-      <div class="print-area border border-stone-300 rounded-xl p-4 sm:p-6 text-[15px]">
-        <div class="flex flex-wrap justify-between gap-3 border-b-2 border-stone-800 pb-3">
-          <div class="flex items-center gap-3">${PK.logoHTML(c, 56)}
-            <div><div class="font-head text-2xl font-extrabold leading-tight">${esc(c.business_name)}</div>
-            <div class="text-sm text-stone-600">${esc(c.owner_name || '')} · Godown: ${esc(PK.whName(b.warehouse_id))}</div></div>
-          </div>
-          <div class="text-right">
-            <div class="font-head text-lg font-bold uppercase">${gst > 0 ? 'Tax Invoice' : 'Bill / Estimate'}</div>
-            <div class="text-sm font-bold">No. ${esc(b.invoice_no || PK.u.shortId(b.id))}</div>
-            <div class="text-sm text-stone-600 whitespace-nowrap">${esc(PK.u.fmtDate(b.sale_date))}</div>
-          </div>
-        </div>
-        <div class="py-3 text-sm"><span class="text-stone-500">Bill To:</span> <b>${esc(b.party_name)}</b>${party && party.phone ? ' · ' + esc(party.phone) : ''}</div>
-        <div class="overflow-x-auto"><table class="w-full text-sm">
-          <thead><tr class="bg-stone-100"><th class="p-2 text-left">Item</th><th class="p-2 text-right">Qty</th><th class="p-2 text-right">Rate</th><th class="p-2 text-right">Taxable</th><th class="p-2 text-right">GST</th><th class="p-2 text-right">Amount</th></tr></thead>
-          <tbody><tr class="border-b border-stone-200"><td class="p-2 font-medium">${esc(b.item_name)}</td><td class="p-2 text-right">${nf(q)}</td><td class="p-2 text-right whitespace-nowrap">${rs(b.rate)}</td><td class="p-2 text-right whitespace-nowrap">${rs(taxable)}</td><td class="p-2 text-right whitespace-nowrap">${gstPct}% · ${rs(gst)}</td><td class="p-2 text-right font-semibold whitespace-nowrap">${rs(total)}</td></tr></tbody>
-        </table></div>
-        <div class="flex flex-wrap justify-between gap-4 mt-4">
-          <div class="text-sm max-w-sm"><div class="text-stone-500">Amount in words</div><div class="font-semibold">${esc(PK.u.inWords(total))}</div>
-            <div class="mt-2">${cash ? PK.badge('green', 'PAID – Cash') : PK.badge('red', 'UDHAAR – Payment baaki')}</div>
-            ${b.eway_bill_no && b.eway_status !== 'CANCELLED' ? `<div class="mt-2 text-xs">E-Way Bill: <b>${esc(b.eway_bill_no)}</b> · ${esc(b.vehicle_no || '')}${b.eway_mode && b.eway_mode !== 'production' ? ` <span class="text-amber-700">(${esc(b.eway_mode)})</span>` : ''}</div>` : ''}
-          </div>
-          <div class="text-sm min-w-[220px]">
-            <div class="flex justify-between"><span>Taxable value</span><span>${rs(taxable)}</span></div>
-            ${gst > 0 ? `<div class="flex justify-between"><span>CGST</span><span>${rs(gst / 2)}</span></div><div class="flex justify-between"><span>SGST</span><span>${rs(gst - r2(gst / 2))}</span></div>` : ''}
-            <div class="flex justify-between border-t-2 border-stone-800 mt-1 pt-1 text-lg font-bold"><span>Kul / Total</span><span>${rs(total)}</span></div>
-          </div>
-        </div>
-        <div class="mt-4 text-sm"><span class="text-stone-500">Generated by:</span> <b>${esc(b.created_by_name || 'Unknown (purana bill)')}</b>${b.eway_generated_by ? ` <span class="text-stone-500">· E-Way by</span> <b>${esc(b.eway_generated_by)}</b>` : ''}</div>
-        ${b.whatsapp_message ? `<div class="mt-1 text-xs text-stone-500">WhatsApp entry: “${esc(b.whatsapp_message)}”</div>` : ''}
-      </div>
-      <div class="flex flex-wrap gap-2 mt-4 no-print">
-        <button data-print class="${PK.cls.btn} bg-ink text-white hover:bg-stone-700">Print Bill</button>
-        ${party && party.phone ? `<a class="${PK.cls.btn} bg-wa text-white hover:bg-wa-dark" target="_blank" rel="noopener" href="https://wa.me/91${esc(String(party.phone).replace(/\D/g, '').slice(-10))}?text=${encodeURIComponent(share)}">Send on WhatsApp</a>` : ''}
-      </div>`,
-    });
-    m.el.querySelector('[data-print]').onclick = () => window.print();
-  };
-
-  /* ---------------- 6. View ---------------- */
-  const chats = {};      // chat history per client (kept while the page is open)
-  const ui = { warehouse: '', billsFilter: 'today', billsSearch: '' };
-
+  /* ---------------- View ---------------- */
   PK.register('bot', {
     async render(root) {
-      const c = PK.client();
-      if (!c) { root.innerHTML = `<div class="${PK.cls.card} p-6">No client selected. Add a client in the Super Admin Portal first.</div>`; return; }
-      const S = PK.state;
-      if (!ui.warehouse || !S.warehouses.some((w) => String(w.id) === ui.warehouse)) ui.warehouse = S.warehouses[0] ? String(S.warehouses[0].id) : 'all';
+      const c = PK.client(), S = PK.state;
+      if (!c) { root.innerHTML = ''; return; }
+      if (ui.warehouse === null || (ui.warehouse !== 'all' && !S.warehouses.some((w) => String(w.id) === String(ui.warehouse)))) ui.warehouse = S.warehouses.length === 1 ? String(S.warehouses[0].id) : 'all';
       const key = String(c.id);
-      chats[key] = chats[key] || [{ from: 'bot', time: now(), text: `Namaste ${(c.owner_name || '').split(' ')[0] || ''} ji! Sale ka message likhiye ya mic dabakar boliye — main bill bana dunga.` }];
+      const first = ((PK.state.profile && PK.state.profile.display_name) || c.owner_name || '').split(' ')[0];
+      chats[key] = chats[key] || [{ from: 'bot', time: now(), text: `Namaste${first ? ' ' + first + ' ji' : ''}! Bolkar ya likhkar bill banaiye — jaise "Ramesh ko 10 carton engine 1000 ka diya". Main samajh kar confirm karunga.` }];
 
+      const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
       root.innerHTML = `
-      <div class="grid lg:grid-cols-5 gap-5">
-        <section class="lg:col-span-2 rounded-2xl overflow-hidden shadow-sm border border-stone-200 bg-white flex flex-col">
-          <div class="bg-wa-dark text-white px-4 py-3 flex items-center gap-3">
-            ${PK.logoHTML(c, 40)}
-            <div class="flex-1"><div class="font-head text-lg font-bold leading-tight">${esc(c.business_name)}</div><div class="text-xs text-emerald-100">WhatsApp Business · Pree Khata Bot</div></div>
-            <span class="text-xs font-bold px-2 py-1 rounded-full ${c.gst_enabled ? 'bg-white/20' : 'bg-amber-400 text-ink'}">GST ${c.gst_enabled ? 'ON' : 'OFF'}</span>
-          </div>
-          <label class="flex items-center gap-2 px-3 py-2 bg-emerald-50 text-sm border-b border-stone-200">Godown / Warehouse:
-            <select id="wb-wh" class="h-9 border border-stone-300 rounded-lg px-2 bg-white flex-1">
-              ${S.warehouses.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}<option value="all">Sab godown / All</option>
-            </select>
-          </label>
-          <div id="wb-msgs" class="chatbg h-[380px] overflow-y-auto p-3 space-y-2"></div>
-          <div id="wb-samples" class="border-t border-stone-200 bg-stone-50 px-3 pt-2 pb-1 flex gap-2 overflow-x-auto"></div>
-          <div id="wb-listen" class="px-3 pt-2 bg-stone-50 hidden" role="status" aria-live="polite"></div>
-          <form id="wb-form" class="flex items-center gap-2 p-3 bg-stone-50">
-            <input id="wb-input" autocomplete="off" class="flex-1 h-12 px-4 rounded-full border border-stone-300 text-base bg-white focus:outline-none focus:ring-2 focus:ring-wa" placeholder='Likhiye ya boliye: "Ramesh ko 10 bori cement 380 ka diya"'>
-            <button type="button" id="wb-mic" aria-label="Speak in Hindi" class="w-12 h-12 rounded-full grid place-items-center flex-none bg-white border border-stone-300 text-stone-700 hover:bg-stone-100">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
-            </button>
-            <button type="submit" aria-label="Send" class="w-12 h-12 rounded-full bg-wa text-white grid place-items-center flex-none hover:bg-wa-dark">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5 21 12 3 3.5l2.5 7L15 12l-9.5 1.5z"/></svg>
-            </button>
-          </form>
-          <p id="wb-note" class="px-4 pb-2 -mt-1 bg-stone-50 text-xs text-amber-700 hidden"></p>
-        </section>
-
-        <section class="lg:col-span-3 space-y-4">
-          <div id="wb-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
-          <div class="${PK.cls.card} p-3 sm:p-5">
-            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <h2 class="font-head text-xl font-bold">Live Bills <span class="text-xs font-body text-emerald-700 align-middle" id="wb-live"></span></h2>
-              <div class="flex gap-2 flex-wrap">
-                <input id="wb-bsearch" class="${PK.cls.input} !h-10 max-w-[200px]" placeholder="Search party / item / staff" value="${esc(ui.billsSearch)}">
-                <select id="wb-bfilter" class="h-10 border border-stone-300 rounded-lg px-2 bg-white">
-                  <option value="today">Aaj / Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option>
-                </select>
+      <div class="space-y-5">
+        <section class="hero rounded-3xl p-5 sm:p-7 shadow-lg shadow-blue-600/20 relative overflow-hidden">
+          <div class="absolute -right-10 -bottom-16 w-56 h-56 rounded-full bg-white/10"></div><div class="absolute right-24 -top-12 w-32 h-32 rounded-full bg-white/10"></div>
+          <div class="relative flex flex-wrap items-center justify-between gap-4">
+            <div class="flex items-center gap-4">
+              <div class="bg-white rounded-2xl p-1 shadow">${PK.logoHTML(c, 52)}</div>
+              <div>
+                <div class="opacity-80 text-sm">${esc(today)}</div>
+                <h1 class="font-head text-2xl sm:text-3xl font-extrabold leading-tight">${esc(c.business_name)}</h1>
+                <div class="flex flex-wrap items-center gap-2 mt-1.5">
+                  <span class="px-2.5 py-0.5 rounded-full text-xs font-bold ${c.gst_enabled ? 'bg-emerald-400/90 text-emerald-950' : 'bg-black/15'}">GST ${c.gst_enabled ? 'ON' : 'OFF'}</span>
+                  ${c.plan_status && c.plan_status !== 'Active' ? `<span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-300 text-amber-950">${esc(c.plan_status)}</span>` : ''}
+                  ${c.owner_name ? `<span class="text-xs opacity-80">${esc(c.owner_name)}</span>` : ''}
+                </div>
               </div>
             </div>
-            <div id="wb-bills" class="overflow-x-auto text-sm text-stone-400">Loading…</div>
+            <div class="relative">
+              ${S.warehouses.length ? `<label class="block text-xs opacity-80 mb-1" for="wb-wh">Warehouse / Godown</label>
+                <select id="wb-wh" class="h-11 min-w-[200px] rounded-xl bg-black/10 border border-white/40 px-3 font-semibold focus:outline-none focus:ring-2 focus:ring-white/60" style="color:inherit">
+                  <option value="all" class="text-ink">Sab godown / All</option>${S.warehouses.map((w) => `<option value="${esc(w.id)}" class="text-ink">${esc(w.name)}</option>`).join('')}</select>`
+              : `<button data-go="stock" class="h-11 px-4 rounded-xl bg-white text-wa-dark font-bold">+ Pehla warehouse banaiye</button>`}
+            </div>
           </div>
         </section>
+
+        <div id="wb-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-4"></div>
+
+        <div class="grid lg:grid-cols-12 gap-5 items-start">
+          <section class="lg:col-span-5 ${PK.cls.card} overflow-hidden flex flex-col">
+            <div class="px-4 py-3 border-b border-slate-100 flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-blue-50 text-wa grid place-items-center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
+              <div class="flex-1"><div class="font-head font-bold leading-tight">Voice / Chat Billing</div><div class="text-xs text-slate-500">Hindi · Hinglish · English — bolo ya likho</div></div>
+              <span id="wb-ai" class="text-[11px] font-bold px-2 py-1 rounded-full bg-slate-100 text-slate-500">Smart parser</span>
+            </div>
+            <div id="wb-msgs" class="chatbg h-[400px] overflow-y-auto p-3 space-y-2"></div>
+            <div id="wb-samples" class="border-t border-slate-100 bg-white px-3 pt-2 pb-1 flex gap-2 overflow-x-auto"></div>
+            <div id="wb-listen" class="px-3 pt-2 hidden" role="status" aria-live="polite"></div>
+            <form id="wb-form" class="flex items-center gap-2 p-3">
+              <input id="wb-input" autocomplete="off" class="flex-1 h-12 px-4 rounded-full border border-slate-300 text-base bg-white focus:outline-none focus:ring-2 focus:ring-wa/40 focus:border-wa" placeholder="Bolo ya likho: party, maal, qty, rate…">
+              <button type="button" id="wb-mic" aria-label="Speak in Hindi" class="w-12 h-12 rounded-full grid place-items-center flex-none bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+              <button type="submit" aria-label="Send" class="w-12 h-12 rounded-full bg-wa text-white grid place-items-center flex-none hover:bg-wa-dark">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5 21 12 3 3.5l2.5 7L15 12l-9.5 1.5z"/></svg></button>
+            </form>
+            <p id="wb-note" class="px-4 pb-3 -mt-1 text-xs text-amber-700 hidden"></p>
+          </section>
+
+          <section class="lg:col-span-7 ${PK.cls.card} p-4 sm:p-5">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h2 class="font-head text-lg font-bold">Live Bills <span class="text-xs font-body text-emerald-600 align-middle" id="wb-live"></span></h2>
+              <div class="flex gap-2 flex-wrap">
+                <input id="wb-bsearch" class="${PK.cls.input} !h-10 max-w-[200px]" placeholder="Party / item / staff" value="${esc(ui.billsSearch)}">
+                <select id="wb-bfilter" class="h-10 border border-slate-300 rounded-xl px-2 bg-white"><option value="today">Aaj / Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
+              </div>
+            </div>
+            <div id="wb-bills" class="overflow-x-auto text-sm text-slate-400">Loading…</div>
+          </section>
+        </div>
       </div>`;
 
       const $ = (s) => root.querySelector(s);
-      $('#wb-wh').value = ui.warehouse;
-      $('#wb-wh').onchange = (e) => { ui.warehouse = e.target.value; renderSamples(); };
+      root.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => PK.show(b.dataset.go)));
+      if ($('#wb-wh')) { $('#wb-wh').value = ui.warehouse; $('#wb-wh').onchange = (e) => { ui.warehouse = e.target.value; drawKpis(); renderSamples(); }; }
       $('#wb-bfilter').value = ui.billsFilter;
       $('#wb-bfilter').onchange = (e) => { ui.billsFilter = e.target.value; loadBills(); };
       $('#wb-bsearch').oninput = PK.u.debounce((e) => { ui.billsSearch = e.target.value; drawBills(); }, 200);
 
-      let bills = [];
-      const ctx = () => ({
-        parties: S.parties,
-        items: ui.warehouse === 'all' ? S.items : S.items.filter((i) => String(i.warehouse_id) === ui.warehouse),
-      });
-
       /* KPIs */
-      function drawKpis(todaySale) {
+      let todaySale = 0, todayCount = 0;
+      function drawKpis() {
+        const its = scopedItems();
         const udhaar = S.parties.reduce((s, p) => s + num(p.udhaar_balance), 0);
-        const low = S.items.filter((i) => num(i.stock) < PK.C.LOW_STOCK);
-        const card = (label, value, sub, tone) => `<div class="${PK.cls.card} p-4"><div class="text-sm font-semibold text-stone-500">${label}</div><div class="font-head font-extrabold leading-none mt-2 whitespace-nowrap ${tone}" style="font-size:clamp(24px,3.4vw,34px)">${value}</div><div class="text-xs text-stone-500 mt-1 truncate">${sub}</div></div>`;
+        const low = its.filter((i) => num(i.stock) < PK.C.LOW_STOCK).length;
+        const card = (bg, ic, label, value, sub, go) => `<button data-go="${go}" class="text-left rounded-2xl p-5 ${bg} border border-white hover:shadow-md transition">
+            <div class="flex items-center justify-between"><span class="text-sm font-semibold text-slate-600">${label}</span><span class="w-9 h-9 rounded-xl bg-white/80 grid place-items-center">${ic}</span></div>
+            <div class="font-head font-extrabold mt-3 leading-none whitespace-nowrap" style="font-size:clamp(24px,3vw,32px)">${value}</div>
+            <div class="text-xs text-slate-500 mt-2 truncate">${sub}</div></button>`;
         $('#wb-kpis').innerHTML =
-          card('Aaj ki Bikri / Today\'s Sale', rs(todaySale), 'Is client ke aaj ke bills', 'text-emerald-700') +
-          card('Kul Udhaar / Pending', rs(udhaar), `${S.parties.filter((p) => num(p.udhaar_balance) > 0).length} parties se lena hai`, 'text-red-700') +
-          card('Kam Stock / Low Stock', `${low.length} item`, esc(low.map((i) => i.name).slice(0, 4).join(', ') || 'Sab theek hai'), low.length ? 'text-amber-700' : 'text-emerald-700');
+          card('bg-blue-50', '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2"><path d="M3 17l6-6 4 4 8-8M14 7h7v7"/></svg>', "Aaj ki Bikri / Today's Sale", rs(todaySale), `${nf(todayCount)} bill aaj`, 'reports') +
+          card('bg-amber-50', '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>', 'Baaki Udhaar / Pending', rs(udhaar), `${nf(S.parties.filter((p) => num(p.udhaar_balance) > 0).length)} parties se lena hai`, 'parties') +
+          card('bg-emerald-50', '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="2"><path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="m3 8 9 5 9-5"/></svg>', 'Total Items', nf(its.length), low ? `${nf(low)} item ka stock kam hai` : (its.length ? 'Sab stock theek hai' : 'Stock mein item add kariye'), 'stock');
+        root.querySelectorAll('#wb-kpis [data-go]').forEach((b) => (b.onclick = () => PK.show(b.dataset.go)));
       }
 
       /* Live bills */
+      let invoices = [];
       async function loadBills() {
         const days = ui.billsFilter === 'today' ? 0 : Number(ui.billsFilter) - 1;
         const [gte, lt] = PK.dateBounds(PK.u.addDays(PK.u.today(), -days), PK.u.today());
-        bills = await PK.db.all(() => PK.sb.from('bills').select('*').eq('client_id', c.id).gte('sale_date', gte).lt('sale_date', lt).order('sale_date', { ascending: false }), 5000);
-        let todaySale = bills.filter((b) => PK.u.dayKey(b.sale_date) === PK.u.today()).reduce((s, b) => s + num(b.total_amount), 0);
-        if (ui.billsFilter !== 'today') {
+        const rows = await PK.db.all(() => PK.sb.from('bills').select('*').eq('client_id', c.id).gte('sale_date', gte).lt('sale_date', lt).order('sale_date', { ascending: false }), 5000);
+        invoices = groupInvoices(rows);
+        const todayInv = invoices.filter((g) => PK.u.dayKey(g.sale_date) === PK.u.today());
+        if (ui.billsFilter === 'today') { todaySale = todayInv.reduce((s, g) => s + g.total, 0); todayCount = todayInv.length; }
+        else {
           const [g2, l2] = PK.dateBounds(PK.u.today(), PK.u.today());
-          const t = await PK.db.run(PK.sb.from('bills').select('total_amount').eq('client_id', c.id).gte('sale_date', g2).lt('sale_date', l2));
-          todaySale = t.reduce((s, b) => s + num(b.total_amount), 0);
+          const t = await PK.db.run(PK.sb.from('bills').select('total_amount,invoice_no').eq('client_id', c.id).gte('sale_date', g2).lt('sale_date', l2));
+          todaySale = t.reduce((s, b) => s + num(b.total_amount), 0); todayCount = new Set(t.map((b) => b.invoice_no || Math.random())).size;
         }
-        drawKpis(todaySale);
-        drawBills();
+        drawKpis(); drawBills();
       }
       function drawBills() {
+        const el = $('#wb-bills'); if (!el) return;
         const q = ui.billsSearch.trim().toLowerCase();
-        const rows = bills.filter((b) => !q || `${b.party_name} ${b.item_name} ${b.created_by_name || ''}`.toLowerCase().includes(q));
-        const el = $('#wb-bills');
-        if (!el) return;
-        el.classList.remove('text-stone-400');
-        if (!rows.length) { el.innerHTML = '<p class="text-stone-500 py-8 text-center">Koi bill nahi. Chat se pehla bill banaiye.</p>'; return; }
-        el.innerHTML = `<table class="w-full"><thead><tr class="border-b border-stone-200">
-          <th class="${PK.cls.th}">Date</th><th class="${PK.cls.th}">Party</th><th class="${PK.cls.th}">Item</th><th class="${PK.cls.th} text-right">Qty × Rate</th><th class="${PK.cls.th} text-right">GST</th><th class="${PK.cls.th} text-right">Total</th><th class="${PK.cls.th}">Status</th><th class="${PK.cls.th}">Generated by</th><th></th></tr></thead>
-          <tbody>${rows.map((b) => `<tr class="border-b border-stone-100 ${num(b.total_amount) > PK.C.EWAY_LIMIT && !b.eway_bill_no ? 'bg-amber-50' : ''}">
-            <td class="${PK.cls.td} whitespace-nowrap">${esc(PK.u.fmtDate(b.sale_date))}</td>
-            <td class="${PK.cls.td} font-semibold">${esc(b.party_name)}</td>
-            <td class="${PK.cls.td}">${esc(b.item_name)} <span class="text-xs text-stone-400">${esc(PK.whName(b.warehouse_id))}</span></td>
-            <td class="${PK.cls.td} text-right whitespace-nowrap">${nf(b.qty)} × ${rs(b.rate)}</td>
-            <td class="${PK.cls.td} text-right whitespace-nowrap">${rs(b.gst_amount)}</td>
-            <td class="${PK.cls.td} text-right font-bold whitespace-nowrap">${rs(b.total_amount)}</td>
-            <td class="${PK.cls.td}">${PK.u.isCash(b.whatsapp_message) ? PK.badge('green', 'Cash') : PK.badge('red', 'Udhaar')} ${num(b.total_amount) > PK.C.EWAY_LIMIT ? (b.eway_bill_no ? PK.badge('blue', 'EWB') : PK.badge('amber', 'EWB due')) : ''}</td>
-            <td class="${PK.cls.td} text-sm whitespace-nowrap">${esc(b.created_by_name || '—')}</td>
-            <td class="${PK.cls.td} text-right"><button data-bill="${esc(b.id)}" class="${PK.cls.btnSm} bg-stone-100 hover:bg-stone-200 whitespace-nowrap">View / Print</button></td>
-          </tr>`).join('')}</tbody></table>`;
-        el.querySelectorAll('[data-bill]').forEach((btn) => (btn.onclick = () => PK.showBill(bills.find((b) => String(b.id) === btn.dataset.bill))));
+        const list = invoices.filter((g) => !q || `${g.party_name} ${g.by || ''} ${g.invoice_no || ''} ${g.rows.map((r) => r.item_name).join(' ')}`.toLowerCase().includes(q));
+        el.classList.remove('text-slate-400');
+        if (!list.length) { el.innerHTML = `<div class="py-12 text-center text-slate-500"><div class="font-semibold">Koi bill nahi</div><div class="text-sm">Voice / Chat Billing se pehla bill banaiye.</div></div>`; return; }
+        el.innerHTML = `<table class="w-full"><thead><tr class="border-b border-slate-200">
+          <th class="${PK.cls.th}">Bill</th><th class="${PK.cls.th}">Party</th><th class="${PK.cls.th}">Items</th><th class="${PK.cls.th} text-right">Total</th><th class="${PK.cls.th}">Status</th><th class="${PK.cls.th}">By</th><th></th></tr></thead>
+          <tbody>${list.map((g, i) => { const ps = payState(g); const [tone, label] = statusOf(g); const due = ps.status !== 'paid' && !!g.invoice_no; return `<tr class="border-b border-slate-100 align-top ${g.total > PK.C.EWAY_LIMIT && !g.ewb ? 'bg-amber-50/60' : ''}">
+            <td class="${PK.cls.td} whitespace-nowrap"><div class="font-mono text-xs font-semibold">${esc(g.invoice_no || '—')}</div><div class="text-xs text-slate-500">${esc(PK.u.fmtDate(g.sale_date))}</div></td>
+            <td class="${PK.cls.td} font-semibold">${esc(g.party_name)}</td>
+            <td class="${PK.cls.td} text-slate-600">${g.rows.map((r) => `${nf(r.qty)} × ${esc(r.item_name)}`).join('<br>')}</td>
+            <td class="${PK.cls.td} text-right font-bold whitespace-nowrap">${rs(g.total)}${g.total > PK.C.EWAY_LIMIT ? `<div class="text-[11px] font-semibold ${g.ewb ? 'text-emerald-600' : 'text-amber-700'}">${g.ewb ? 'E-Way ✓' : 'E-Way due'}</div>` : ''}</td>
+            <td class="${PK.cls.td}">${PK.badge(tone, label)}</td>
+            <td class="${PK.cls.td} text-xs whitespace-nowrap">${esc(g.by || '—')}</td>
+            <td class="${PK.cls.td} text-right"><div class="flex justify-end gap-1.5">
+              ${due ? `<button data-collect="${i}" class="${PK.cls.btnSm} bg-emerald-50 text-emerald-700 hover:bg-emerald-100">Collect</button>` : ''}
+              <button data-print="${i}" class="${PK.cls.btnSm} bg-blue-50 text-wa-dark hover:bg-blue-100">Print</button>
+              ${canManageBills() ? `<button data-bedit="${i}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200" aria-label="Edit bill">Edit</button><button data-bdel="${i}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100" aria-label="Delete bill">Delete</button>` : ''}</div></td>
+          </tr>`; }).join('')}</tbody></table>`;
+        el.querySelectorAll('[data-print]').forEach((b) => (b.onclick = () => PK.showInvoice(list[Number(b.dataset.print)].rows)));
+        el.querySelectorAll('[data-collect]').forEach((b) => (b.onclick = () => payForm(list[Number(b.dataset.collect)], () => loadBills())));
+        el.querySelectorAll('[data-bedit]').forEach((b) => (b.onclick = () => editForm(list[Number(b.dataset.bedit)], () => { drawKpis(); loadBills(); })));
+        el.querySelectorAll('[data-bdel]').forEach((b) => (b.onclick = () => deleteBill(list[Number(b.dataset.bdel)], () => { drawKpis(); loadBills(); })));
       }
 
-      /* Chat */
+      /* ---------------- Chat ---------------- */
       const msgsEl = $('#wb-msgs');
-      function now() { return new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }); }
-      function push(m) { chats[key].push({ time: now(), ...m }); drawMsgs(); }
+      const push = (m) => { chats[key].push({ time: now(), ...m }); drawMsgs(); };
+      const ctx = () => ({ items: scopedItems(), parties: S.parties });
       function drawMsgs() {
         msgsEl.innerHTML = chats[key].map((m, idx) => `
           <div class="flex ${m.from === 'me' ? 'justify-end' : 'justify-start'}">
-            <div class="max-w-[88%] rounded-xl px-3 py-2 shadow-sm ${m.from === 'me' ? 'bg-wa-bubble rounded-tr-sm' : 'bg-white rounded-tl-sm'}">
-              ${m.kind === 'confirm' ? confirmHTML(m, idx) : `<p class="text-[15px] whitespace-pre-wrap">${esc(m.text)}</p>`}
-              <div class="text-[11px] text-stone-500 text-right mt-0.5">${esc(m.time)}</div>
+            <div class="max-w-[92%] rounded-2xl px-3 py-2 shadow-sm ${m.from === 'me' ? 'bg-wa text-white rounded-tr-md' : 'bg-white rounded-tl-md'}">
+              ${m.kind === 'confirm' ? cardHTML(m, idx) : m.kind === 'paycard' ? payCardHTML(m, idx) : m.kind === 'typing' ? '<p class="text-sm text-slate-500">Samajh raha hoon…</p>' : `<p class="text-[15px] whitespace-pre-wrap">${esc(m.text)}</p>`}
+              <div class="text-[11px] ${m.from === 'me' ? 'text-blue-100' : 'text-slate-400'} text-right mt-0.5">${esc(m.time)}</div>
             </div>
           </div>`).join('');
-        msgsEl.querySelectorAll('[data-yes]').forEach((b) => (b.onclick = () => decide(Number(b.dataset.yes), true)));
-        msgsEl.querySelectorAll('[data-no]').forEach((b) => (b.onclick = () => decide(Number(b.dataset.no), false)));
         msgsEl.scrollTop = msgsEl.scrollHeight;
       }
-      function confirmHTML(m, idx) {
-        const d = m.data;
-        let body = '';
-        if (d.type === 'payment') {
-          body = `<p><b>${esc(d.party.name)}</b> se <b>${rs(d.amount)}</b> jama (payment received). Udhaar: ${rs(d.party.udhaar_balance)} → <b>${rs(Math.max(0, num(d.party.udhaar_balance) - d.amount))}</b>. Confirm?</p>`;
-        } else {
-          const first = esc(String(d.partyName).split(' ')[0]);
-          body = (d.party ? '' : `<p class="text-amber-700 text-sm mb-1">Nayi party: <b>${esc(d.partyName)}</b> (confirm par add hogi)</p>`) +
-            d.calc.lines.map((l) => `<p><b>${first}</b> – ${nf(l.qty)} ${esc(l.item.unit)} ${esc(l.item.name)} × ${rs(l.rate)}${d.gstOn ? ` + ${l.gst}% GST` : ''} = <b>${rs(l.amount)}</b> <span class="text-xs text-stone-500">(${esc(PK.whName(l.item.warehouse_id))})</span></p>`).join('') +
-            (d.calc.lines.length > 1 ? `<p class="font-bold mt-1">Kul / Total = ${rs(d.calc.total)}</p>` : '') +
-            `<p class="text-sm text-stone-600 mt-1">${d.cash ? 'Payment: Cash' : 'Payment: Udhaar mein'}${d.gstOn ? '' : ' · GST OFF'}</p>` +
-            (d.roman !== d.raw && /[ऀ-ॿ]/.test(d.raw) ? `<p class="text-xs text-stone-400">Samjha: “${esc(d.roman)}”</p>` : '') +
-            (d.unknown.length ? `<p class="text-sm text-amber-700">Chhoda gaya (item nahi mila): ${esc(d.unknown.join(', '))}</p>` : '') +
-            (d.shortages.length ? `<p class="text-sm text-red-700 font-semibold mt-1">Stock kam hai — ${esc(d.shortages.join('; '))}</p>` : '') +
-            `${d.calc.total > PK.C.EWAY_LIMIT ? '<p class="text-xs text-amber-700 mt-1">₹50,000 se zyada — E-Way Bill lagega.</p>' : ''}<p class="mt-1">Confirm?</p>`;
+      const chip = (attrs, label, tone = 'blue') => `<button type="button" ${attrs} class="text-xs font-semibold rounded-full px-2.5 py-1 border ${tone === 'blue' ? 'border-blue-200 bg-blue-50 text-wa-dark hover:bg-blue-100' : tone === 'green' ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}">${label}</button>`;
+
+      function partyBlock(d, idx) {
+        const p = d.party;
+        if (p.match && !p.changing) return `<div class="text-sm"><span class="text-slate-500">Party:</span> <b>${esc(p.match.name)}</b> ${chip(`data-act="party-change" data-i="${idx}"`, 'badlo', 'gray')}</div>`;
+        if (p.newName && !p.changing) return `<div class="text-sm"><span class="text-slate-500">Party:</span> <b>${esc(p.newName)}</b> <span class="text-xs text-amber-700">(nayi — save par add hogi)</span> ${chip(`data-act="party-change" data-i="${idx}"`, 'badlo', 'gray')}</div>`;
+        const cands = (p.candidates || []).slice(0, 3);
+        return `<div class="rounded-xl bg-amber-50 border border-amber-200 p-2 text-sm space-y-1.5">
+          <div>${p.spoken ? `Party <b>“${esc(p.spoken)}”</b> pakki nahi — chuniye:` : 'Party ka naam nahi mila — chuniye ya likhiye:'}</div>
+          <div class="flex flex-wrap gap-1.5">${cands.map((cnd) => chip(`data-act="party-pick" data-i="${idx}" data-pid="${esc(cnd.party.id)}"`, `${esc(cnd.party.name)} · ${Math.round(cnd.score * 100)}%`)).join('')}
+            ${p.spoken ? chip(`data-act="party-new" data-i="${idx}"`, `+ Nayi party “${esc(p.spoken)}”`, 'green') : ''}</div>
+          <div class="flex gap-1.5"><input data-party-input="${idx}" class="flex-1 h-9 px-2 rounded-lg border border-slate-300 text-sm" placeholder="Party ka naam"><button type="button" data-act="party-typed" data-i="${idx}" class="${PK.cls.btnSm} bg-white border border-slate-300">OK</button></div>
+        </div>`;
+      }
+      function lineBlock(d, l, li, idx, gstOn) {
+        if (l.adding) {
+          const unit = l.unit || 'Piece';
+          return `<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-2 text-sm space-y-2" data-newitem="${idx}-${li}">
+            <div class="font-semibold">Naya item add kariye</div>
+            <input data-f="name" class="w-full h-9 px-2 rounded-lg border border-slate-300" value="${esc(l.spoken)}" placeholder="Item name">
+            <div class="grid grid-cols-2 gap-1.5">
+              <select data-f="unit" class="h-9 px-2 rounded-lg border border-slate-300">${[...new Set([unit, ...PK.C.UNITS])].map((u) => `<option>${esc(u)}</option>`).join('')}</select>
+              <input data-f="rate" type="number" min="0" step="any" class="h-9 px-2 rounded-lg border border-slate-300" placeholder="Rate ₹" value="${l.amount && (l.qty <= 1 || l.amountKind !== 'total') ? esc(l.amount) : l.amount ? esc(r2(l.amount / l.qty)) : ''}">
+              <select data-f="gst" class="h-9 px-2 rounded-lg border border-slate-300">${PK.C.GSTS.map((g) => `<option value="${g}" ${g === 18 ? 'selected' : ''}>GST ${g}%</option>`).join('')}</select>
+              <input data-f="stock" type="number" min="0" step="any" class="h-9 px-2 rounded-lg border border-slate-300" placeholder="Opening stock" value="${esc(l.qty)}">
+              <select data-f="wh" class="h-9 px-2 rounded-lg border border-slate-300 col-span-2">${S.warehouses.map((w) => `<option value="${esc(w.id)}" ${String(w.id) === String(ui.warehouse) ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>
+            </div>
+            <div class="flex gap-1.5">${chip(`data-act="item-save" data-i="${idx}" data-l="${li}"`, 'Save & use', 'green')}${chip(`data-act="item-cancel" data-i="${idx}" data-l="${li}"`, 'Cancel', 'gray')}</div>
+          </div>`;
         }
-        const blocked = d.type === 'sale' && d.shortages.length > 0;
-        const foot = m.status === 'pending'
-          ? `<div class="flex gap-2 mt-2"><button data-yes="${idx}" ${blocked ? 'disabled' : ''} class="${PK.cls.btn} bg-wa text-white hover:bg-wa-dark">1 = Haan</button><button data-no="${idx}" class="${PK.cls.btn} bg-white border border-stone-300">2 = Nahi</button></div>`
-          : m.status === 'saving' ? '<p class="mt-2 text-sm text-stone-500">Saving to Supabase…</p>'
-          : `<p class="mt-2 text-sm font-semibold ${m.status === 'done' ? 'text-emerald-700' : 'text-stone-500'}">${m.status === 'done' ? '✓ Confirmed' : m.status === 'failed' ? 'Save failed' : 'Cancelled'}</p>`;
-        return `<div class="text-[15px]">${body}${foot}</div>`;
+        if (!l.item || l.changing) {
+          const cands = (l.candidates || []).slice(0, 4);
+          return `<div class="rounded-xl bg-amber-50 border border-amber-200 p-2 text-sm space-y-1.5">
+            <div><b>“${esc(l.spoken)}”</b> ${nf(l.qty)} ${esc(l.unit || '')} — ${cands.length ? 'kaunsa item?' : 'stock mein nahi mila'}</div>
+            <div class="flex flex-wrap gap-1.5">${cands.map((cnd) => chip(`data-act="item-pick" data-i="${idx}" data-l="${li}" data-iid="${esc(cnd.item.id)}"`, `${esc(cnd.item.name)} · ${Math.round(cnd.score * 100)}%`)).join('')}
+              ${S.warehouses.length ? chip(`data-act="item-new" data-i="${idx}" data-l="${li}"`, '+ Naya item add karo', 'green') : '<span class="text-xs text-slate-500">Naya item ke liye pehle warehouse banaiye</span>'}
+              ${chip(`data-act="item-drop" data-i="${idx}" data-l="${li}"`, 'Hatao', 'gray')}</div>
+          </div>`;
+        }
+        const it = l.item, rr = P().resolveRate(l, it);
+        const taxable = r2(l.qty * rr.rate), tax = gstOn ? r2((taxable * num(it.gst_percent)) / 100) : 0;
+        const short = num(it.stock) < l.qty;
+        const toggle = l.amount !== null && l.amount !== undefined && Number(l.qty) !== 1
+          ? `<div class="flex flex-wrap items-center gap-1.5 mt-1 ${rr.guessed ? 'p-1.5 rounded-lg bg-blue-50' : ''}">${rr.guessed ? '<span class="text-[11px] text-wa-dark font-semibold">₹' + nf(l.amount) + ' =</span>' : ''}
+              ${chip(`data-act="kind" data-k="rate" data-i="${idx}" data-l="${li}"`, `${rr.kind === 'rate' ? '● ' : ''}per ${esc(it.unit || 'unit')}`, rr.kind === 'rate' ? 'blue' : 'gray')}
+              ${chip(`data-act="kind" data-k="total" data-i="${idx}" data-l="${li}"`, `${rr.kind === 'total' ? '● ' : ''}poora total`, rr.kind === 'total' ? 'blue' : 'gray')}</div>` : '';
+        return `<div class="text-sm py-1 border-b border-slate-100 last:border-0">
+          <div class="flex justify-between gap-2"><span><b>${nf(l.qty)} ${esc(it.unit || '')}</b> ${esc(it.name)} × ${rs(rr.rate)}${gstOn ? ` + ${num(it.gst_percent)}% GST` : ''}</span><b class="whitespace-nowrap">${rs(taxable + tax)}</b></div>
+          <div class="text-[11px] text-slate-500">${esc(PK.whName(it.warehouse_id))} · stock ${nf(it.stock)}${l.score && l.score < 0.97 ? ` · match ${Math.round(l.score * 100)}%` : ''} ${chip(`data-act="item-change" data-i="${idx}" data-l="${li}"`, 'badlo', 'gray')}</div>
+          ${short ? `<div class="text-xs font-semibold text-red-600">Stock kam hai — sirf ${nf(it.stock)} ${esc(it.unit || '')}</div>` : ''}${toggle}</div>`;
+      }
+      function cardHTML(m, idx) {
+        const d = m.data, gstOn = !!c.gst_enabled;
+        const head = d.ai ? '<div class="text-[11px] font-bold text-violet-600 mb-1">AI se samjha</div>' : '';
+        if (d.intent === 'payment') {
+          const ok = !!d.party.match && d.amount > 0;
+          return `<div class="text-[15px] space-y-2">${head}${partyBlock(d, idx)}
+            <div>Payment mila: <b>${rs(d.amount)}</b>${d.party.match ? ` · udhaar ${rs(d.party.match.udhaar_balance)} → <b>${rs(Math.max(0, num(d.party.match.udhaar_balance) - d.amount))}</b>` : ''}</div>
+            ${foot(m, idx, ok)}</div>`;
+        }
+        const partyOk = !!(d.party.match || d.party.newName) && !d.party.changing;
+        const linesOk = d.lines.length && d.lines.every((l) => l.item && !l.changing && !l.adding);
+        const calc = linesOk ? computeLines(d, gstOn) : [];
+        const total = r2(calc.reduce((s, l) => s + l.amountTotal, 0));
+        const stockOk = calc.every((l) => num(l.item.stock) >= l.qty);
+        return `<div class="text-[15px] space-y-2 min-w-[240px]">${head}${partyBlock(d, idx)}
+          <div>${d.lines.map((l, li) => lineBlock(d, l, li, idx, gstOn)).join('')}</div>
+          ${linesOk ? `<div class="flex justify-between font-bold border-t border-slate-200 pt-1"><span>Kul / Total</span><span>${rs(total)}</span></div>` : ''}
+          <div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Payment:</span>
+            ${chip(`data-act="mode" data-m="udhaar" data-i="${idx}"`, `${d.payMode === 'udhaar' ? '● ' : ''}Udhaar`, d.payMode === 'udhaar' ? 'blue' : 'gray')}
+            ${chip(`data-act="mode" data-m="ask" data-i="${idx}"`, `${d.payMode !== 'udhaar' ? '● ' : ''}Kitna mila? (save ke baad poochho)`, d.payMode !== 'udhaar' ? 'blue' : 'gray')}
+            ${!gstOn ? '<span class="text-slate-400">· GST OFF</span>' : ''}</div>
+          ${total > PK.C.EWAY_LIMIT ? '<div class="text-xs text-amber-700">₹50,000 se zyada — E-Way Bill lagega.</div>' : ''}
+          ${foot(m, idx, partyOk && linesOk && stockOk)}</div>`;
+      }
+      /* Case B card: "Ramesh ne [ ____ ] diye" */
+      function payCardHTML(m, idx) {
+        const d = m.data;
+        if (m.status === 'saving') return '<p class="text-sm text-slate-500">Saving…</p>';
+        if (m.status !== 'pending') return `<p class="text-[15px]">${esc(d.result || '')}</p>`;
+        return `<div class="text-[15px] space-y-2 min-w-[240px]">
+          <div class="text-xs text-slate-500">Bill ${esc(d.invoice_no)} · ${rs(d.total)}</div>
+          <label class="block"><b>${esc(d.party)}</b> ne <input data-payamt="${idx}" type="number" min="0" step="any" inputmode="decimal" aria-label="Amount received" class="inline-block w-32 h-10 px-2 mx-1 rounded-xl border-2 border-dashed border-wa text-center font-bold bg-white focus:outline-none focus:ring-2 focus:ring-wa/40" placeholder="${esc(String(d.total))}" value="${d.prefill ? esc(String(d.total)) : ''}"> diye</label>
+          <div class="flex flex-wrap gap-1.5 items-center">${chip(`data-pfill="${idx}" data-v="${d.total}"`, `Poora ${rs(d.total)}`, 'green')}${chip(`data-pfill="${idx}" data-v="0"`, 'Kuch nahi — sab udhaar', 'gray')}
+            <select data-paymode="${idx}" aria-label="Payment mode" class="h-8 rounded-lg border border-slate-300 px-1 text-xs bg-white"><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option></select></div>
+          <button data-paycon="${idx}" class="${PK.cls.btn} min-h-[40px] bg-wa text-white hover:bg-wa-dark">Confirm Payment</button>
+          <div class="text-[11px] text-slate-500">Poora = Paid · kam = baaki udhaar mein</div></div>`;
+      }
+      function foot(m, idx, ok) {
+        if (m.status === 'pending') return `<div class="flex gap-2 pt-1"><button data-yes="${idx}" ${ok ? '' : 'disabled'} class="${PK.cls.btn} min-h-[40px] bg-wa text-white hover:bg-wa-dark">1 = Haan</button><button data-no="${idx}" class="${PK.cls.btn} min-h-[40px] bg-white border border-slate-300">2 = Nahi</button></div>${ok ? '' : '<div class="text-[11px] text-slate-500">Upar ki cheezein chunne ke baad confirm hoga</div>'}`;
+        if (m.status === 'saving') return '<p class="text-sm text-slate-500">Saving…</p>';
+        return `<p class="text-sm font-semibold ${m.status === 'done' ? 'text-emerald-600' : 'text-slate-500'}">${m.status === 'done' ? '✓ Confirmed' : m.status === 'failed' ? 'Save failed' : 'Cancelled'}</p>`;
+      }
+
+      msgsEl.addEventListener('click', async (e) => {
+        const pf = e.target.closest('[data-pfill]'); if (pf) { const inp = msgsEl.querySelector(`[data-payamt="${pf.dataset.pfill}"]`); if (inp) { inp.value = pf.dataset.v; inp.focus(); } return; }
+        const pc = e.target.closest('[data-paycon]'); if (pc) return confirmPayCard(Number(pc.dataset.paycon));
+        const y = e.target.closest('[data-yes]'); if (y) return decide(Number(y.dataset.yes), true);
+        const n = e.target.closest('[data-no]'); if (n) return decide(Number(n.dataset.no), false);
+        const a = e.target.closest('[data-act]'); if (!a) return;
+        const m = chats[key][Number(a.dataset.i)]; if (!m || m.status !== 'pending') return;
+        const d = m.data, l = a.dataset.l !== undefined ? d.lines[Number(a.dataset.l)] : null;
+        switch (a.dataset.act) {
+          case 'party-change': d.party.changing = true; break;
+          case 'party-pick': d.party.match = S.parties.find((p) => String(p.id) === a.dataset.pid) || null; d.party.newName = null; d.party.changing = false; break;
+          case 'party-new': d.party.match = null; d.party.newName = d.party.spoken; d.party.changing = false; break;
+          case 'party-typed': {
+            const v = (msgsEl.querySelector(`[data-party-input="${a.dataset.i}"]`) || {}).value || '';
+            if (!v.trim()) return;
+            const mp = P().matchParty(v, S.parties);
+            const exact = S.parties.find((p) => p.name.toLowerCase() === v.trim().toLowerCase());
+            d.party.spoken = v.trim().replace(/\b\w/g, (ch) => ch.toUpperCase()); d.party.candidates = mp.candidates;
+            if (exact) { d.party.match = exact; d.party.newName = null; d.party.changing = false; } else { d.party.match = null; d.party.newName = null; }
+            break;
+          }
+          case 'item-change': l.changing = true; if (!l.candidates || !l.candidates.length) l.candidates = P().matchItem(l.phrase || l.spoken, ctx().items).candidates; break;
+          case 'item-pick': l.item = S.items.find((i) => String(i.id) === a.dataset.iid) || null; l.changing = false; l.score = 1; break;
+          case 'item-new': l.adding = true; break;
+          case 'item-cancel': l.adding = false; break;
+          case 'item-drop': d.lines.splice(Number(a.dataset.l), 1); if (!d.lines.length) { m.status = 'cancelled'; push({ from: 'bot', text: 'Koi item nahi bacha — entry cancel.' }); return; } break;
+          case 'item-save': {
+            const box = msgsEl.querySelector(`[data-newitem="${a.dataset.i}-${a.dataset.l}"]`);
+            const g = (f) => box.querySelector(`[data-f="${f}"]`).value;
+            const row = { client_id: c.id, warehouse_id: g('wh'), name: g('name').trim(), unit: g('unit'), rate: num(g('rate')), gst_percent: num(g('gst')), stock: num(g('stock')) };
+            if (!row.name || row.rate <= 0) return PK.toast('Item ka naam aur rate daaliye', 'warn');
+            try {
+              const [created] = await PK.db.run(PK.sb.from('items').insert(row).select());
+              await PK.loadClientData();
+              l.item = PK.state.items.find((i) => String(i.id) === String(created.id)) || created; l.adding = false; l.changing = false; l.score = 1;
+              if (l.amountKind !== 'total') l.amount = l.amount ?? row.rate;
+              PK.toast(`${row.name} stock mein add ho gaya`); drawKpis();
+            } catch (x) { return; }
+            break;
+          }
+          case 'kind': l.kindOverride = a.dataset.k; break;
+          case 'mode': d.payMode = a.dataset.m === 'udhaar' ? 'udhaar' : 'ask'; break;
+          default: return;
+        }
+        drawMsgs();
+      });
+
+      async function confirmPayCard(idx) {
+        const m = chats[key][idx]; if (!m || m.status !== 'pending') return;
+        const inp = msgsEl.querySelector(`[data-payamt="${idx}"]`), raw = inp ? inp.value.trim() : '';
+        if (raw === '') { if (inp) inp.focus(); return PK.toast('Kitne paise mile — amount likhiye (0 = sab udhaar)', 'warn'); }
+        const amt = num(raw), mode = (msgsEl.querySelector(`[data-paymode="${idx}"]`) || {}).value || 'cash';
+        m.status = 'saving'; drawMsgs();
+        try {
+          const r = await recordInvoicePayment({ invoice_no: m.data.invoice_no, party_name: m.data.party }, amt, mode);
+          m.status = 'done'; m.data.result = payResultText(m.data.party, r); drawMsgs(); await loadBills();
+        } catch (x) { m.status = 'pending'; drawMsgs(); PK.toast(x.message, 'error'); }
       }
       async function decide(idx, yes) {
         const m = chats[key][idx];
@@ -400,51 +539,76 @@
         if (!yes) { m.status = 'cancelled'; push({ from: 'bot', text: 'Theek hai, entry cancel kar di.' }); return; }
         m.status = 'saving'; drawMsgs();
         try {
-          if (m.data.type === 'payment') {
+          if (m.data.intent === 'payment') {
             const left = await commitPayment(m.data);
-            m.status = 'done';
-            push({ from: 'bot', text: `✅ ${m.data.party.name} se ${rs(m.data.amount)} jama ho gaye. Baaki udhaar: ${rs(left)}` });
+            m.status = 'done'; push({ from: 'bot', text: `✅ ${m.data.party.match.name} se ${rs(m.data.amount)} jama. Baaki udhaar: ${rs(left)}` });
           } else {
-            const rows = await commitSale(m.data);
+            const r = await commitSale(m.data);
             m.status = 'done';
-            push({ from: 'bot', text: `✅ Bill save ho gaya (by ${PK.myName()}) — ${rs(m.data.calc.total)}. Stock kam kar diya${m.data.cash ? ', cash mein mark kiya' : `, ${m.data.partyName} ke udhaar mein joda`}.` });
-            if (rows && rows[0] && rows.length === 1) PK.showBill(rows[0]);
+            if (r.status === 'udhaar') {
+              push({ from: 'bot', text: `📒 Bill ${r.invoice_no} save (by ${PK.myName()}) — ${rs(r.total)} ${r.party_name} ke udhaar mein joda. Stock kam ho gaya.` });
+            } else {
+              push({ from: 'bot', text: `✅ Bill ${r.invoice_no} save (by ${PK.myName()}) — ${rs(r.total)}. Stock kam ho gaya. Ab batayiye kitne paise mile:` });
+              push({ from: 'bot', kind: 'paycard', status: 'pending', data: { invoice_no: r.invoice_no, party: r.party_name, total: Number(r.total), prefill: !!m.data.cash } });
+            }
           }
           await loadBills();
-        } catch (e) {
-          m.status = 'failed';
-          push({ from: 'bot', text: `❌ Save nahi hua: ${e.message || e}` });
-        }
+        } catch (e) { m.status = 'failed'; push({ from: 'bot', text: `❌ Save nahi hua: ${e.message || e}` }); }
       }
-      function send(text) {
+
+      async function understand(text) {
+        const local = P().parse(text, ctx());
+        if (P().quality(local) >= 1 || aiOff) return local;
+        const typing = { from: 'bot', kind: 'typing' }; chats[key].push(typing); drawMsgs();
+        try {
+          const r = await Promise.race([
+            PK.api('parse-bill', { text, items: ctx().items.map((i) => ({ name: i.name, unit: i.unit })), parties: S.parties.map((p) => ({ name: p.name })) }),
+            new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 10000)),
+          ]);
+          const ai = P().fromStructured(r.result || {}, text, ctx());
+          setAiBadge(true);
+          return P().quality(ai) > P().quality(local) ? ai : local;
+        } catch (e) {
+          if (e.code === 'NO_AI' || e.status === 501 || e.status === 404) { aiOff = true; setAiBadge(false); }
+          return local;
+        } finally { const i = chats[key].indexOf(typing); if (i >= 0) chats[key].splice(i, 1); }
+      }
+      function setAiBadge(on) { const b = $('#wb-ai'); if (b) { b.textContent = on ? 'AI + Smart parser' : 'Smart parser'; b.className = `text-[11px] font-bold px-2 py-1 rounded-full ${on ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-500'}`; } }
+
+      async function send(text) {
         text = String(text || '').trim();
         if (!text) return;
         $('#wb-input').value = '';
         push({ from: 'me', text });
-        const lt = toRoman(text).toLowerCase().trim();
+        const lt = P().toRoman(text).toLowerCase().trim();
         const pending = () => { for (let i = chats[key].length - 1; i >= 0; i--) if (chats[key][i].status === 'pending') return i; return -1; };
-        if (/^(1|haan|ha|han|yes|ok)$/.test(lt)) { const p = pending(); p >= 0 ? decide(p, true) : push({ from: 'bot', text: 'Koi entry confirm ke liye pending nahi hai.' }); return; }
+        if (/^(1|haan|ha|han|yes|ok|haan ji)$/.test(lt)) { const p = pending(); p >= 0 ? decide(p, true) : push({ from: 'bot', text: 'Koi entry confirm ke liye pending nahi hai.' }); return; }
         if (/^(2|nahi|nahin|na|no|cancel)$/.test(lt)) { const p = pending(); p >= 0 ? decide(p, false) : push({ from: 'bot', text: 'Koi entry pending nahi hai.' }); return; }
-        const cx = ctx();
-        if (!cx.items.length) { push({ from: 'bot', text: 'Is godown mein koi item nahi hai. "Stock & Warehouses" tab mein item add kariye.' }); return; }
-        const res = parse(text, cx);
-        if (res.type === 'error') { push({ from: 'bot', text: res.msg }); return; }
-        if (res.type === 'sale') { res.gstOn = !!c.gst_enabled; res.calc = calc(res.lines, res.gstOn); }
+        const res = await understand(text);
+        if (res.intent === 'unknown') {
+          push({ from: 'bot', text: S.items.length ? 'Samajh nahi aaya 🙏 Party, item aur quantity boliye — jaise "Ramesh ko 10 bori cement 380 ka diya" ya "Ramesh ne 2000 jama kiye".' : 'Pehle "Stock & Warehouses" mein warehouse aur items add kariye, phir bill banaiye.' });
+          return;
+        }
+        if (res.intent === 'payment' && !res.amount) { push({ from: 'bot', text: 'Kitne paise mile? Amount ke saath boliye — "Ramesh ne 2000 jama kiye".' }); return; }
+        res.party.newName = null;
+        res.payMode = res.credit ? 'udhaar' : 'ask';   // Case A: "udhaar" spoken → credit · Case B: ask how much was paid
         push({ from: 'bot', kind: 'confirm', status: 'pending', data: res });
       }
+
       function samples() {
-        const it = ctx().items, p = S.parties;
-        if (!it.length) return [];
-        const pn = (i) => (p[i % Math.max(p.length, 1)] ? String(p[i % p.length].name).split(' ')[0] : 'Ramesh');
-        const out = [`${pn(0)} ko 10 ${it[0].unit} ${it[0].name} ${num(it[0].rate)} ka diya`];
-        if (it[1]) out.push(`${pn(1)} ko 2 ${it[1].unit} ${it[1].name}${it[2] ? ` aur 5 ${it[2].unit} ${it[2].name}` : ''} diya`);
-        out.push(`${pn(2)} ko 3 ${it[0].unit} ${it[0].name} cash`);
-        if (p[0]) out.push(`${pn(0)} ne 2000 jama kiye`);
+        const it = scopedItems(), p = S.parties;
+        if (!it.length || !p.length) return [];
+        const pn = (i) => String(p[i % p.length].name).split(' ')[0];
+        const out = [`${pn(0)} ko 10 ${it[0].unit || 'piece'} ${it[0].name} ${num(it[0].rate) || 100} ka diya`];
+        if (it[1]) out.push(`aaj ${pn(1)} ko 2 ${it[1].unit || ''} ${it[1].name} aur 1 ${it[0].unit || ''} ${it[0].name} cash`);
+        if (p.length) out.push(`${pn(0)} ne 500 jama kiye`);
         return out;
       }
       function renderSamples() {
-        $('#wb-samples').innerHTML = samples().map((s) => `<button type="button" class="flex-none text-sm bg-white border border-wa/40 text-wa-dark rounded-full px-3 py-1.5 hover:bg-emerald-50 whitespace-nowrap">${esc(s)}</button>`).join('');
-        $('#wb-samples').querySelectorAll('button').forEach((b) => (b.onclick = () => send(b.textContent)));
+        const s = samples(), box = $('#wb-samples');
+        box.classList.toggle('hidden', !s.length);
+        box.innerHTML = s.map((x) => `<button type="button" class="flex-none text-xs bg-slate-50 border border-slate-200 text-slate-600 rounded-full px-3 py-1.5 hover:bg-blue-50 hover:text-wa-dark whitespace-nowrap">${esc(x)}</button>`).join('');
+        box.querySelectorAll('button').forEach((b) => (b.onclick = () => send(b.textContent)));
       }
       $('#wb-form').onsubmit = (e) => { e.preventDefault(); stopVoice(); setNote(''); send($('#wb-input').value); };
 
@@ -453,17 +617,17 @@
       const micBtn = $('#wb-mic'), listenEl = $('#wb-listen'), inputEl = $('#wb-input');
       function setNote(t) { const n = $('#wb-note'); if (!n) return; n.textContent = t; n.classList.toggle('hidden', !t); }
       function setMode(m) {
-        mode = m;
-        const on = m !== 'idle';
-        micBtn.className = `w-12 h-12 rounded-full grid place-items-center flex-none ${on ? 'bg-red-500 text-white listening' : 'bg-white border border-stone-300 text-stone-700 hover:bg-stone-100'}`;
+        mode = m; const on = m !== 'idle';
+        micBtn.className = `w-12 h-12 rounded-full grid place-items-center flex-none ${on ? 'bg-red-500 text-white listening' : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'}`;
         micBtn.setAttribute('aria-pressed', String(on));
         listenEl.classList.toggle('hidden', !on);
         listenEl.innerHTML = on ? `<span class="inline-flex items-center gap-2 bg-red-500 text-white text-sm font-semibold rounded-full pl-2 pr-3 py-1"><span class="w-3 h-3 rounded-full bg-white listening"></span>Listening... Boliye...${m === 'demo' ? ' (demo)' : ' <span class="font-normal opacity-90">· rokne ke liye mic dabaiye</span>'}</span>` : '';
       }
       function demo(note) {
-        setNote(note); setMode('demo');
-        clearTimeout(demoT);
-        demoT = setTimeout(() => { setMode('idle'); const s = samples(); inputEl.value = s.length ? s[Math.floor(Math.random() * s.length)] : ''; inputEl.focus(); }, 1400);
+        const s = samples();
+        if (!s.length) { setNote(`${note.replace(' - using demo voice', '')} — abhi likhkar bill banaiye`); return; }
+        setNote(note); setMode('demo'); clearTimeout(demoT);
+        demoT = setTimeout(() => { setMode('idle'); inputEl.value = s[Math.floor(Math.random() * s.length)]; inputEl.focus(); }, 1400);
       }
       function stopVoice() { if (mode === 'web' && rec) { try { rec.stop(); } catch (e) { setMode('idle'); } } }
       micBtn.onclick = () => {
@@ -475,11 +639,7 @@
         try { rec = new SR(); rec.lang = 'hi-IN'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1; }
         catch (e) { webBlocked = true; return demo('Mic blocked in preview - using demo voice'); }
         let failed = false;
-        rec.onresult = (e) => {
-          let fin = '', interim = '';
-          for (let i = 0; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) fin += r[0].transcript; else interim += r[0].transcript; }
-          inputEl.value = (fin + ' ' + interim).replace(/\s+/g, ' ').trim();
-        };
+        rec.onresult = (e) => { let fin = '', interim = ''; for (let i = 0; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) fin += r[0].transcript; else interim += r[0].transcript; } inputEl.value = (fin + ' ' + interim).replace(/\s+/g, ' ').trim(); };
         rec.onerror = (e) => {
           failed = true;
           if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(e.error)) { webBlocked = true; demo('Mic blocked in preview - using demo voice'); }
@@ -487,30 +647,23 @@
           else if (e.error === 'aborted') setMode('idle');
           else { webBlocked = true; demo(`Voice service unavailable (${e.error}) - using demo voice`); }
         };
-        rec.onend = () => { if (!failed && mode === 'web') setMode('idle'); };
+        rec.onend = () => { if (!failed && mode === 'web') { setMode('idle'); if (inputEl.value.trim()) send(inputEl.value); } };
         setNote(''); inputEl.value = ''; setMode('web');
         try { rec.start(); } catch (e) { webBlocked = true; demo('Mic blocked in preview - using demo voice'); }
       };
 
-      /* Realtime: refresh Live Bills when any device inserts a bill for this client */
+      /* Realtime */
       let channel = null;
       try {
         channel = PK.sb.channel('bills-' + key)
           .on('postgres_changes', { event: '*', schema: 'public', table: 'bills', filter: `client_id=eq.${c.id}` }, PK.u.debounce(() => loadBills().catch(() => {}), 400))
-          .subscribe((status) => { const l = $('#wb-live'); if (l) l.textContent = status === 'SUBSCRIBED' ? '● live' : ''; });
-      } catch (e) { /* realtime optional */ }
-      PK.onLeave(() => {
-        clearTimeout(demoT);
-        try { rec && rec.abort(); } catch (e) {}
-        if (channel) PK.sb.removeChannel(channel);
-      });
+          .subscribe((st) => { const l = $('#wb-live'); if (l) l.textContent = st === 'SUBSCRIBED' ? '● live' : ''; });
+      } catch (e) { /* optional */ }
+      PK.onLeave(() => { clearTimeout(demoT); try { rec && rec.abort(); } catch (e) {} if (channel) PK.sb.removeChannel(channel); });
 
-      renderSamples();
-      drawMsgs();
+      if (aiOff) setAiBadge(false);
+      drawKpis(); renderSamples(); drawMsgs();
       await loadBills();
     },
   });
-
-  // exposed for testing / reuse
-  PK.bot = { parse, calc, toRoman };
 })(window.PK);

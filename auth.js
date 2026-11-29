@@ -31,7 +31,7 @@
 
   function pwField(name, id) {
     return `<div class="relative"><input id="${id}" name="${name}" type="password" required autocomplete="current-password" class="${PK.cls.input} pr-24">
-      <button type="button" data-eye="${id}" class="absolute right-1 top-1 h-9 px-3 text-sm font-semibold text-stone-500 rounded-md hover:bg-stone-100" aria-controls="${id}">Dikhao</button></div>`;
+      <button type="button" data-eye="${id}" class="absolute right-1 top-1 h-9 px-3 text-sm font-semibold text-slate-500 rounded-md hover:bg-slate-100" aria-controls="${id}">Dikhao</button></div>`;
   }
 
   PK.auth.showLogin = (message = '', mode = 'user') => {
@@ -41,38 +41,38 @@
     scr.classList.remove('hidden');
     const b = PK.state.brand || {};
     const logo = b.logo_url && /^(https:\/\/|data:image\/)/.test(b.logo_url)
-      ? `<img src="${esc(b.logo_url)}" alt="" class="w-20 h-20 rounded-2xl object-contain bg-white border border-stone-200 mx-auto">`
+      ? `<img src="${esc(b.logo_url)}" alt="" class="w-20 h-20 rounded-2xl object-contain bg-white border border-slate-200 mx-auto">`
       : '<div class="w-20 h-20 rounded-2xl bg-wa text-white grid place-items-center font-head font-extrabold text-4xl mx-auto">P</div>';
     scr.innerHTML = `
       <div class="min-h-screen grid place-items-center px-4 py-10 chatbg">
-        <div class="w-full max-w-sm bg-white rounded-3xl shadow-xl border border-stone-200 p-6 sm:p-8">
+        <div class="w-full max-w-sm bg-white rounded-3xl shadow-xl border border-slate-200 p-6 sm:p-8">
           ${logo}
           <h1 class="font-head text-3xl font-extrabold text-center mt-4 leading-none">${esc(b.brand_name || 'Pree Khata')}</h1>
-          <p class="text-center text-sm text-stone-500 mt-1 mb-6">Billing · Stock · E-Way Bill</p>
+          <p class="text-center text-sm text-slate-500 mt-1 mb-6">Billing · Stock · E-Way Bill</p>
 
           <form id="user-form" class="space-y-4" autocomplete="on" aria-label="User / Client / Staff login">
-            <div class="text-sm font-bold text-stone-600">User / Client / Staff Login</div>
-            <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">User ID</span>
+            <div class="text-sm font-bold text-slate-600">User / Client / Staff Login</div>
+            <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">User ID</span>
               <input name="login" required autocomplete="username" autocapitalize="none" spellcheck="false" class="${PK.cls.input}" placeholder="e.g. sharma.hardware"></label>
-            <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Password</span>${pwField('password', 'pw-user')}</label>
+            <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Password</span>${pwField('password', 'pw-user')}</label>
             <div data-err class="text-sm text-red-700 hidden" role="alert"></div>
             <button type="submit" class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark text-lg">Login</button>
           </form>
 
           <div class="text-center mt-4">
-            <button type="button" id="toggle-admin" aria-expanded="false" aria-controls="admin-form" class="text-sm font-semibold text-stone-600 underline underline-offset-4 hover:text-ink min-h-[44px] px-2">Login as admin</button>
+            <button type="button" id="toggle-admin" aria-expanded="false" aria-controls="admin-form" class="text-sm font-semibold text-slate-600 underline underline-offset-4 hover:text-ink min-h-[44px] px-2">Login as admin</button>
           </div>
 
-          <form id="admin-form" class="space-y-4 hidden mt-2 pt-4 border-t border-stone-200" autocomplete="on" aria-label="Admin login">
-            <div class="text-sm font-bold text-stone-600">Admin Login</div>
-            <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Admin ID</span>
+          <form id="admin-form" class="space-y-4 hidden mt-2 pt-4 border-t border-slate-200" autocomplete="on" aria-label="Admin login">
+            <div class="text-sm font-bold text-slate-600">Admin Login</div>
+            <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Admin ID</span>
               <input name="login" required autocomplete="username" autocapitalize="none" spellcheck="false" class="${PK.cls.input}" placeholder="email ya admin username"></label>
-            <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Password</span>${pwField('password', 'pw-admin')}</label>
+            <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Password</span>${pwField('password', 'pw-admin')}</label>
             <div data-err class="text-sm text-red-700 hidden" role="alert"></div>
-            <button type="submit" class="${PK.cls.btn} w-full bg-ink text-white hover:bg-stone-700 text-lg">Admin Login</button>
+            <button type="submit" class="${PK.cls.btn} w-full bg-ink text-white hover:bg-slate-700 text-lg">Admin Login</button>
           </form>
 
-          <p class="text-xs text-center text-stone-400 mt-6">User ID aur password aapke shop owner / Pree Khata team deti hai.</p>
+          <p class="text-xs text-center text-slate-400 mt-6">User ID aur password aapke shop owner / Pree Khata team deti hai.</p>
         </div>
       </div>`;
 
@@ -137,8 +137,8 @@
     if (!PK.isAdmin()) return PK.toast('Password badalne ke liye apne shop owner / Pree Khata team se sampark kariye', 'warn');
     const m = PK.modal({ title: 'Change my password', body: `
       <form class="space-y-3">
-        <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">New password (min 8)</span><input name="p1" type="password" minlength="8" required autocomplete="new-password" class="${PK.cls.input}"></label>
-        <label class="block"><span class="block text-sm font-semibold text-stone-600 mb-1">Repeat new password</span><input name="p2" type="password" minlength="8" required autocomplete="new-password" class="${PK.cls.input}"></label>
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">New password (min 8)</span><input name="p1" type="password" minlength="8" required autocomplete="new-password" class="${PK.cls.input}"></label>
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Repeat new password</span><input name="p2" type="password" minlength="8" required autocomplete="new-password" class="${PK.cls.input}"></label>
         <p data-err class="text-sm text-red-700 hidden"></p>
         <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">Save password</button>
       </form>` });

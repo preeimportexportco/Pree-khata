@@ -1,81 +1,111 @@
-# Pree Khata v3 — Billing, Stock & E-Way Bill portal
+# Pree Khata v4 — Billing, Stock & E-Way Bill portal (production)
 
-Static frontend (Tailwind + Supabase JS) + two Vercel API functions. No build step.
+Static frontend (Tailwind + Supabase JS, no build step) + Vercel API functions in `/api`.
+**No demo data anywhere** — clients, warehouses, items, parties and staff are added from the app.
 
 ```
-index.html          app shell + login screen
-config.js           Supabase client, roles, helpers, router        ← paste publishable key here
-auth.js             login screen: User/Client/Staff login + "Login as admin" (email or admin username)
-staff.js            Staff Logins page for the Shop Owner (and admin): cashier / operator IDs
-whatsapp-bot.js     WhatsApp/voice bill entry + Live Bills
-masters.js          Stock & Warehouses (HSN) · Parties / Udhaar (GSTIN, address)
-reports.js          Warehouse / Day / Client sales · Warehouse stock
-eway-bill.js        E-Way Bills via NIC (generate · change vehicle · cancel · print)
-admin-portal.js     Super Admin: clients, plans, GST, logos, owner logins, Admin Accounts, E-Way API logins
-                    (loaded ONLY after an admin logs in — never sent to clients/staff)
-api/admin.js        server: owner logins, Admin Accounts (add / reset / change ID), E-Way credentials
-api/staff.js        server: Shop Owner (or admin) manages that shop's staff logins
-api/eway.js         server: builds NIC payload, calls GSP, saves E-Way Bill no. on bills
-api/_lib/*.js       shared server code + NIC encryption (RSA + AES-256)
-supabase/setup.sql  run once (re-run after updates): columns, roles, security rules, bill audit trigger
-supabase/fix-admin.sql  make an existing Supabase user the Super Admin (fixes admin login)
+index.html          app shell (sidebar, header, login screen container)
+theme.js            applies the saved theme / font / custom CSS (all users + login page)
+config.js           Supabase client, roles, router, fresh-token API helper, Server check
+shell.js            mobile sidebar, global search, notification bell
+auth.js             login: User/Client/Staff  +  "Login as admin" (email or admin username)
+parser.js           natural Hindi / Hinglish / English bill understanding (offline, instant)
+whatsapp-bot.js     Dashboard: shop hero, KPIs, Voice/Chat Billing, Live Bills (Collect · Print · Edit · Delete)
+masters.js          Stock & Warehouses (add/edit/delete) · Parties / Udhaar (add/edit/delete, jama, reminder)
+reports.js          Warehouse / Day / Staff / Client sales · Warehouse stock
+eway-bill.js        E-Way Bills: generate · change vehicle · cancel · print
+staff.js            Staff Logins (shop owner + admin)
+admin-portal.js     Super Admin (loaded only for admins): clients, Login as Client, logins, admins, brand, E-Way config
+appearance.js       Super Admin: 8 themes, custom colours, .json/.css import/export, fonts + font upload
+api/admin.js        clients create/delete, owner logins, admin accounts, E-Way config + test
+api/staff.js        staff logins (owner: own shop only)
+api/eway.js         NIC E-Way Bill via GSP (or simulator)
+api/parse-bill.js   optional Gemini bill understanding (fallback = parser.js)
+api/health.js       configuration check (no secrets returned)
+api/_lib/common.js  token verification + env checks      api/_lib/nic-ewb.js  NIC encryption + config
+supabase/setup.sql           run first (safe to re-run)
+supabase/fix-admin.sql       make preeimportexportco@gmail.com the Super Admin
+supabase/clean-demo-data.sql wipe all demo/test business data, keep admins
 ```
 
-## 1. Supabase (5 minutes)
-1. **SQL Editor** → paste and run `supabase/setup.sql`. (Safe to re-run. It removes any old "allow all" policies.)
-2. **Authentication → Users → Add user** → your email + password, tick *Auto Confirm*.
-3. Open `supabase/fix-admin.sql`, put your email at the top, run it. It confirms the email, creates/repairs your admin profile and prints the result.
-4. Log in with **Login as admin** → your full email (e.g. preeimportexportco@gmail.com) + password.
-5. **Authentication → Sign In / Providers → Email** → turn **off** "Allow new users to sign up".
-6. (Optional) **Database → Publications → supabase_realtime** → enable `bills` (live bill refresh).
+## 1. Supabase
+1. SQL Editor → run **`supabase/setup.sql`** (v4; re-run safe, inserts no demo data).
+2. Authentication → Users → Add user → `preeimportexportco@gmail.com` + password (Auto Confirm).
+3. Run **`supabase/fix-admin.sql`**.
+4. *(Optional, once)* Run **`supabase/clean-demo-data.sql`** to remove old demo clients (e.g. Gupta Traders), bills, items, warehouses, parties and staff logins. Admins are kept. It stops safely if the admin is missing.
+5. Authentication → Sign In / Providers → Email → turn **off** "Allow new users to sign up".
+6. *(Optional)* Database → Publications → `supabase_realtime` → enable `bills` (live refresh).
 
-## 2. Code
-- `config.js` → replace `PASTE_YOUR_SB_PUBLISHABLE_KEY_HERE` with your **publishable/anon** key.
+## 2. Code → GitHub → Vercel
+- `config.js` → paste your **publishable** key (`sb_publishable_…` or legacy anon key) in `SUPABASE_KEY`.
 - Push the folder to GitHub → import in Vercel (Framework: *Other*, no build command).
 
-## 3. Vercel environment variables (Settings → Environment Variables)
+## 3. Vercel → Settings → Environment Variables (then **Redeploy**)
 | Name | Value |
 |---|---|
-| `SUPABASE_URL` | `https://vwkavmngvqjrfiiksml.supabase.co` |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API → **service_role / secret** key (never put this in config.js) |
-| `LOGIN_EMAIL_DOMAIN` | `login.preekhata.app` (must match `PK.LOGIN_DOMAIN` in config.js) |
-| `EWB_MODE` | `simulator` for now → `live` once your GSP is ready |
+| `SUPABASE_URL` | exactly the same URL as in `config.js`, e.g. `https://abcdefghijklmnopqrst.supabase.co` (no `/rest/v1`, no trailing `/`) |
+| `SUPABASE_SERVICE_ROLE_KEY` | the **secret** key (`sb_secret_…` or legacy `service_role`) of the **same** project |
+| `LOGIN_EMAIL_DOMAIN` | `login.preekhata.app` (must equal `PK.LOGIN_DOMAIN` in config.js) |
+| `GEMINI_API_KEY` | *(optional)* Google AI Studio key for AI bill understanding |
+| `GEMINI_MODEL` | *(optional)* default `gemini-3.6-flash` (falls back to 3.5 / 2.5 flash) |
+| `EWB_*` | *(optional)* see section 6 — or fill the panel instead |
 
-Redeploy after adding variables.
+### "Session expired" fixed
+The browser always sends a **fresh** token (auto-refreshes and retries once). The server verifies it directly with Supabase Auth and tells you exactly what's wrong instead of "Session expired":
+- the login comes from a **different project** than `SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY` is the **public** key, or a key from another project
+- the URL format is wrong
+- env changes were made but **not redeployed**
 
-## 4. Roles
-| Role | Logs in from | Sees | Can manage |
+Click **Super Admin → Server check** (or open `/api/health`) for a ✓ / ✕ list.
+
+## 4. Roles & CRUD
+| | Super Admin | Shop Owner | Staff |
 |---|---|---|---|
-| Super Admin | **Login as admin** (email or admin username) | all clients | clients, plans, GST, logos, owner logins, staff logins, admin accounts |
-| Shop Owner (`client`) | User / Client / Staff login | own shop | own shop's **Staff Logins** |
-| Staff (`staff`) | User / Client / Staff login | own shop | nothing (makes bills, parties, stock) |
+| Clients (add with User ID + password, edit, delete, **Login as Client**) | ✓ | – | – |
+| Staff logins (add, edit, reset, disable, delete) | any shop | own shop | – |
+| Warehouses / Items / Parties — add & edit | ✓ | ✓ | ✓ |
+| Warehouses / Items / Parties — delete | ✓ | ✓ | – |
+| Bills — create, Collect payment | ✓ | ✓ | ✓ |
+| Bills — Edit / Delete (stock & udhaar auto-restored) | ✓ | ✓ | – |
+| Appearance, brand, E-Way config, admin accounts | ✓ | – | – |
 
-Every bill stores **who made it** (`created_by_user_id`, `created_by_name`). The database trigger sets it from the real login, so it can't be faked. It shows on bill rows, the bill preview, E-Way list/slip and the **Staff-wise** report.
+Every bill shows **Generated by** (and **Edited by**). These are set by the database from the real login, so they can't be faked.
 
-## 5. Owner logins
-Admin → **Super Admin Portal** → client row → **+ Create login** (User ID + auto password) → copy / send on WhatsApp.
-**Manage** = reset password, change User ID, disable/enable, delete. Clients have no option to change these.
-Setting a client's plan to **Suspended** also blocks all its data.
+## 5. Voice / Chat billing
+- Speak or type naturally: *"aaj humne ramesh ko 10 carton c8i ev engine 10000 rupay ke diye"*. Filler words are ignored, items and parties are fuzzy-matched, and unsure matches get a pick-list or **+ Add new item / party** right in the chat.
+- **Price meaning:** if it's unclear whether a price is per unit or the total, the card shows a **per unit / poora total** toggle.
+- **"udhaar" said** → the bill is saved as Udhaar and added to the party ledger.
+- **"udhaar" not said** → the bill is saved as *Payment pending* and the chat asks **"Ramesh ne [ ____ ] diye"**:
+  - full amount → **Paid**
+  - partial amount → the rest goes to udhaar
+  - 0 → everything goes to udhaar
+- Sale, stock, udhaar and payment are saved together in **one database transaction** (`pk_create_sale`, `pk_record_payment`, `pk_edit_invoice`, `pk_delete_invoice`).
+- **With `GEMINI_API_KEY`:** the AI is asked only when the offline parser is unsure. Without the key, the offline parser alone handles everything.
 
-## 6. Real government E-Way Bills
-1. Sign up with a GSP that offers NIC pass-through E-Way APIs (e.g. ClearTax EWB-GSP, Vayana, Adaequare, TaxPro, Cygnet). Get: base URL, their public key (PEM), their auth header/token.
-2. Each client (GSTIN) logs in to **ewaybillgst.gov.in → Registration → For GSP** → selects your GSP → creates an **API username + password**.
-3. Admin → client → **Edit** → fill GSTIN, address, place, pincode, state, and the **E-Way API username/password** (stored server-side only).
-4. Items need **HSN** (Stock → Edit). Parties need address, place, pincode, state (GSTIN if registered; otherwise sent as URP).
-5. Vercel env:
+## 6. E-Way Bill API (plug-and-play)
+Fill **Super Admin → E-Way Bill API Config** (or Vercel env). Env values win and show as "locked":
 
-| Name | Example |
+| Panel field | Env variable |
 |---|---|
-| `EWB_MODE` | `live` |
-| `EWB_ENV` | `sandbox` while testing, then `production` |
-| `EWB_BASE_URL` | e.g. `https://api-sandbox.clear.in/ewb-gsp/v1.03` |
-| `EWB_AUTH_PATH` | `/auth` (some GSPs: `/authenticate`) |
-| `EWB_API_PATH` | `/ewayapi` |
-| `EWB_AUTH_STYLE` | `v103` (whole payload encrypted) or `legacy` |
-| `EWB_PUBLIC_KEY` | PEM from GSP, newlines as `\n` |
-| `EWB_GSP_HEADERS` | e.g. `{"X-CT-Auth-Token":"your-token"}` |
+| Mode `simulator` / `sandbox` / `live` | `EWB_MODE` |
+| Provider / GSP base URL | `EWB_PROVIDER_URL` |
+| Client ID / Client Secret | `EWB_CLIENT_ID` / `EWB_CLIENT_SECRET` |
+| Auth path / API path | `EWB_AUTH_PATH` / `EWB_API_PATH` |
+| Auth style `v103` / `legacy` | `EWB_AUTH_STYLE` |
+| Public key (PEM) | `EWB_PUBLIC_KEY` |
+| Extra headers (JSON) | `EWB_GSP_HEADERS` |
 
-Test in your GSP's sandbox with their test GSTINs first. Each GSP has small differences in paths and headers, so the settings above are configurable. Check them against your GSP's docs during sandbox testing. The slip shows **SIMULATOR**, **GSP SANDBOX** or **NIC LIVE**, so test bills are never mistaken for real ones.
+Then, for each client:
+1. Get the client's E-Way API username and password from ewaybillgst.gov.in → Registration → For GSP.
+2. Enter them under Super Admin → client → **Edit**.
+3. Click **Test connection** in the E-Way config panel.
 
-## Admin login not working?
-Run `supabase/fix-admin.sql` with your email. Common causes it fixes: email typed in a different letter case in the old insert (it silently inserted 0 rows), email not confirmed, or the old `login_id 'admin'` row clashing. The login screen also shows the exact Supabase error under the message.
+Bills are stamped SIMULATOR / GSP SANDBOX / NIC LIVE, so test bills are never mistaken for real ones.
+
+## 7. Appearance (Super Admin only)
+- **Themes:** 8 presets (Ocean Blue default, Emerald Vyapar, Royal Indigo, Midnight Dark Pro, Charcoal Gold, Teal Mint, Warm Amber, Crimson Enterprise) plus custom colours (primary, background, sidebar, card, text).
+- **Import / export:** import a `.json` theme or a `.css` file, export the current theme, add custom CSS, or reset to default.
+- **Fonts:** Inter, Poppins, Plus Jakarta Sans, Roboto, Noto Sans, any Google Fonts URL, or upload `.ttf/.otf/.woff/.woff2` (max 1 MB).
+- **Saving:** settings are saved in `app_settings.appearance` and apply to everyone, including the login page. Preview changes stay on your screen only until you click **Save for everyone**.
+- **Brand:** Super Admin → *Change my logo / name* · *Reset logo & name*.

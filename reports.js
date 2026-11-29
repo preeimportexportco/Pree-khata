@@ -20,16 +20,16 @@
         r = [...r].sort((a, b) => { const A = val(a), B = val(b); return (typeof A === 'number' && typeof B === 'number' ? A - B : String(A).localeCompare(String(B))) * st.dir; });
       }
       el.querySelector('[data-tb]').innerHTML = r.length
-        ? `<table class="w-full text-sm"><thead><tr class="border-b border-stone-200">${cols.map((c) => `<th class="${PK.cls.th} ${c.num ? 'text-right' : ''}"><button data-sort="${esc(c.key)}" class="hover:text-ink">${esc(c.label)}${st.sort === c.key ? (st.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead>
-           <tbody>${r.map((row) => `<tr class="border-b border-stone-100 ${row._rowCls || ''}">${cols.map((c) => `<td class="${PK.cls.td} ${c.num ? 'text-right whitespace-nowrap' : ''} ${c.cls || ''}">${c.html ? c.html(row) : esc(c.fmt ? c.fmt(row[c.key], row) : row[c.key])}</td>`).join('')}</tr>`).join('')}</tbody>
-           ${footer ? `<tfoot><tr class="border-t-2 border-stone-800 font-bold">${cols.map((c) => `<td class="${PK.cls.td} ${c.num ? 'text-right whitespace-nowrap' : ''}">${footer(r)[c.key] ?? ''}</td>`).join('')}</tr></tfoot>` : ''}</table>`
-        : `<p class="text-stone-500 py-8 text-center">${esc(empty)}</p>`;
+        ? `<table class="w-full text-sm"><thead><tr class="border-b border-slate-200">${cols.map((c) => `<th class="${PK.cls.th} ${c.num ? 'text-right' : ''}"><button data-sort="${esc(c.key)}" class="hover:text-ink">${esc(c.label)}${st.sort === c.key ? (st.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}</tr></thead>
+           <tbody>${r.map((row) => `<tr class="border-b border-slate-100 ${row._rowCls || ''}">${cols.map((c) => `<td class="${PK.cls.td} ${c.num ? 'text-right whitespace-nowrap' : ''} ${c.cls || ''}">${c.html ? c.html(row) : esc(c.fmt ? c.fmt(row[c.key], row) : row[c.key])}</td>`).join('')}</tr>`).join('')}</tbody>
+           ${footer ? `<tfoot><tr class="border-t-2 border-slate-800 font-bold">${cols.map((c) => `<td class="${PK.cls.td} ${c.num ? 'text-right whitespace-nowrap' : ''}">${footer(r)[c.key] ?? ''}</td>`).join('')}</tr></tfoot>` : ''}</table>`
+        : `<p class="text-slate-500 py-8 text-center">${esc(empty)}</p>`;
       el.querySelectorAll('[data-sort]').forEach((b) => (b.onclick = () => { st.dir = st.sort === b.dataset.sort ? -st.dir : -1; st.sort = b.dataset.sort; draw(); }));
       el._visible = r;
     }
     el.innerHTML = `<div class="flex flex-wrap gap-2 justify-between mb-3">
         <input data-tq class="${PK.cls.input} !h-10 max-w-xs" placeholder="Is table mein search…" value="${esc(st.q)}">
-        <button data-csv class="${PK.cls.btnSm} bg-stone-100 hover:bg-stone-200">Export CSV</button>
+        <button data-csv class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Export CSV</button>
       </div><div data-tb class="overflow-x-auto"></div>`;
     el.querySelector('[data-tq]').oninput = PK.u.debounce((e) => { st.q = e.target.value; draw(); }, 150);
     el.querySelector('[data-csv]').onclick = () => PK.u.downloadCSV(csvName, cols.map((c) => ({ label: c.label, csv: (row) => (c.csv ? c.csv(row) : c.text ? c.text(row) : row[c.key]) })), el._visible || rows);
@@ -94,26 +94,26 @@
       root.innerHTML = `
         <div class="space-y-4">
           <div class="flex flex-wrap items-end justify-between gap-2">
-            <div><h1 class="font-head text-3xl font-extrabold leading-none">Reports</h1><p class="text-sm text-stone-500 mt-1">Bikri aur stock ki report — filter lagaiye, CSV nikaliye</p></div>
+            <div><h1 class="font-head text-3xl font-extrabold leading-none">Reports</h1><p class="text-sm text-slate-500 mt-1">Bikri aur stock ki report — filter lagaiye, CSV nikaliye</p></div>
           </div>
           <form id="rf" class="${PK.cls.card} p-3 sm:p-4 grid gap-3 grid-cols-2 md:grid-cols-6 items-end">
-            <label class="col-span-2 md:col-span-1 ${admin ? '' : 'hidden'}"><span class="block text-xs font-semibold text-stone-500 mb-1">Client</span>
+            <label class="col-span-2 md:col-span-1 ${admin ? '' : 'hidden'}"><span class="block text-xs font-semibold text-slate-500 mb-1">Client</span>
               <select name="client" class="${PK.cls.input}">${admin ? '<option value="all">All clients</option>' : ''}${PK.state.clients.filter((c) => admin || String(c.id) === F.client).map((c) => `<option value="${esc(c.id)}">${esc(c.business_name)}</option>`).join('')}</select></label>
-            <label class="col-span-2 md:col-span-1"><span class="block text-xs font-semibold text-stone-500 mb-1">Warehouse / Godown</span>
+            <label class="col-span-2 md:col-span-1"><span class="block text-xs font-semibold text-slate-500 mb-1">Warehouse / Godown</span>
               <select name="warehouse" class="${PK.cls.input}"><option value="all">All warehouses</option>${whOpts.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}${F.client === 'all' ? ' · ' + esc(clientName(w.client_id)) : ''}</option>`).join('')}</select></label>
-            <label><span class="block text-xs font-semibold text-stone-500 mb-1">From</span><input type="date" name="from" class="${PK.cls.input}" value="${esc(F.from)}"></label>
-            <label><span class="block text-xs font-semibold text-stone-500 mb-1">To</span><input type="date" name="to" class="${PK.cls.input}" value="${esc(F.to)}"></label>
-            <label class="col-span-2 md:col-span-1"><span class="block text-xs font-semibold text-stone-500 mb-1">Party / Item / Staff</span><input name="q" class="${PK.cls.input}" placeholder="e.g. Ramesh, cement, Ramu" value="${esc(F.q)}"></label>
+            <label><span class="block text-xs font-semibold text-slate-500 mb-1">From</span><input type="date" name="from" class="${PK.cls.input}" value="${esc(F.from)}"></label>
+            <label><span class="block text-xs font-semibold text-slate-500 mb-1">To</span><input type="date" name="to" class="${PK.cls.input}" value="${esc(F.to)}"></label>
+            <label class="col-span-2 md:col-span-1"><span class="block text-xs font-semibold text-slate-500 mb-1">Party / Item / Staff</span><input name="q" class="${PK.cls.input}" placeholder="e.g. Ramesh, cement, Ramu" value="${esc(F.q)}"></label>
             <div class="col-span-2 md:col-span-1 flex gap-2 flex-wrap">
-              ${[['Aaj', 0], ['7d', 6], ['30d', 29], ['FY', 'fy']].map(([l, d]) => `<button type="button" data-range="${d}" class="${PK.cls.btnSm} bg-stone-100 hover:bg-stone-200">${l}</button>`).join('')}
+              ${[['Aaj', 0], ['7d', 6], ['30d', 29], ['FY', 'fy']].map(([l, d]) => `<button type="button" data-range="${d}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">${l}</button>`).join('')}
             </div>
           </form>
           <div id="r-kpis" class="grid grid-cols-2 md:grid-cols-4 gap-3"></div>
           <section class="${PK.cls.card}">
-            <div class="flex overflow-x-auto border-b border-stone-200" role="tablist">
-              ${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${F.tab === k}" class="flex-none px-4 min-h-[50px] font-head font-bold border-b-4 whitespace-nowrap ${F.tab === k ? 'border-wa text-wa-dark' : 'border-transparent text-stone-500 hover:text-ink'}">${l}</button>`).join('')}
+            <div class="flex overflow-x-auto border-b border-slate-200" role="tablist">
+              ${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${F.tab === k}" class="flex-none px-4 min-h-[50px] font-head font-bold border-b-4 whitespace-nowrap ${F.tab === k ? 'border-wa text-wa-dark' : 'border-transparent text-slate-500 hover:text-ink'}">${l}</button>`).join('')}
             </div>
-            <div id="r-body" class="p-3 sm:p-5 text-stone-400">Loading…</div>
+            <div id="r-body" class="p-3 sm:p-5 text-slate-400">Loading…</div>
           </section>
         </div>`;
 
@@ -138,8 +138,8 @@
       root.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { F.tab = b.dataset.tab; PK.show('reports'); }));
 
       const body = root.querySelector('#r-body');
-      body.classList.remove('text-stone-400');
-      const kpi = (l, v, s = '') => `<div class="${PK.cls.card} p-4"><div class="text-xs font-semibold text-stone-500">${l}</div><div class="font-head font-extrabold text-2xl mt-1 whitespace-nowrap">${v}</div><div class="text-xs text-stone-500">${s}</div></div>`;
+      body.classList.remove('text-slate-400');
+      const kpi = (l, v, s = '') => `<div class="${PK.cls.card} p-4"><div class="text-xs font-semibold text-slate-500">${l}</div><div class="font-head font-extrabold text-2xl mt-1 whitespace-nowrap">${v}</div><div class="text-xs text-slate-500">${s}</div></div>`;
 
       if (F.tab === 'stock') {
         const items = await fetchItems();
@@ -226,7 +226,7 @@
             { key: 'invoice_no', label: 'Invoice', fmt: (v) => v || '—' }, { key: 'wh', label: 'Warehouse' }, { key: 'party_name', label: 'Party' }, { key: 'item_name', label: 'Item' },
             { key: 'created_by_name', label: 'Generated by', fmt: (v) => v || '—' },
             { key: 'qty', label: 'Qty', num: true, fmt: (v) => nf(v), sortVal: (r) => num(r.qty) }, money('rate', 'Rate'), money('gst_amount', 'GST'), money('total_amount', 'Total'),
-            { key: 'view', label: '', html: (r) => `<button data-v="${esc(r.id)}" class="${PK.cls.btnSm} bg-stone-100 hover:bg-stone-200">View</button>`, text: () => '', csv: () => '' },
+            { key: 'view', label: '', html: (r) => `<button data-v="${esc(r.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">View</button>`, text: () => '', csv: () => '' },
           ],
         });
         det.addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) PK.showBill(bills.find((x) => String(x.id) === b.dataset.v)); });

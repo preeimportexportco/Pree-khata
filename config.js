@@ -9,7 +9,7 @@ window.PK = window.PK || {};
 
   /* ---------- 1. Supabase credentials ---------- */
   const SUPABASE_URL = 'https://qkyznuktlhdsvymxgjua.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
+  const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
 
   // Client logins use a User ID; Supabase Auth needs an email, so "sharma" becomes "sharma@<LOGIN_DOMAIN>".
   // MUST match LOGIN_EMAIL_DOMAIN in Vercel env (default below). No emails are ever sent to it.
@@ -93,15 +93,15 @@ const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
 
   /* ---------- 4. Shared UI classes ---------- */
   PK.cls = {
-    input: 'w-full h-11 px-3 rounded-lg border border-stone-300 bg-white text-base focus:outline-none focus:ring-2 focus:ring-wa',
-    btn: 'inline-flex items-center justify-center gap-1 rounded-lg font-semibold px-4 min-h-[44px] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-wa disabled:opacity-40 disabled:cursor-not-allowed',
+    input: 'w-full h-11 px-3 rounded-xl border border-slate-300 bg-white text-base focus:outline-none focus:ring-2 focus:ring-wa/40 focus:border-wa',
+    btn: 'inline-flex items-center justify-center gap-1 rounded-xl font-semibold px-4 min-h-[44px] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-wa disabled:opacity-40 disabled:cursor-not-allowed',
     btnSm: 'inline-flex items-center justify-center rounded-lg font-semibold px-3 min-h-[36px] text-sm transition disabled:opacity-40 disabled:cursor-not-allowed',
-    card: 'bg-white rounded-2xl border border-stone-200 shadow-sm',
-    th: 'py-2 pr-3 text-left text-stone-500 font-semibold whitespace-nowrap',
+    card: 'bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,.04),0_4px_16px_rgba(15,23,42,.04)]',
+    th: 'py-2.5 pr-3 text-left text-slate-500 font-semibold text-xs uppercase tracking-wide whitespace-nowrap',
     td: 'py-2 pr-3 align-top',
   };
   PK.badge = (tone, text) => {
-    const t = { green: 'bg-emerald-100 text-emerald-800', red: 'bg-red-100 text-red-700', amber: 'bg-amber-100 text-amber-800', gray: 'bg-stone-200 text-stone-700', blue: 'bg-sky-100 text-sky-800' }[tone] || '';
+    const t = { green: 'bg-emerald-100 text-emerald-800', red: 'bg-red-100 text-red-700', amber: 'bg-amber-100 text-amber-800', gray: 'bg-slate-200 text-slate-700', blue: 'bg-sky-100 text-sky-800' }[tone] || '';
     return `<span class="inline-block px-2 py-0.5 rounded-full text-xs font-bold whitespace-nowrap ${t}">${u.esc(text)}</span>`;
   };
   PK.planBadge = (p) => PK.badge({ Active: 'green', Trial: 'blue', 'Payment Due': 'amber', Suspended: 'red' }[p] || 'gray', p || '—');
@@ -123,9 +123,9 @@ const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
     wrap.className = 'fixed inset-0 z-50 bg-black/50 flex items-start sm:items-center justify-center p-3 overflow-y-auto modal-wrap';
     wrap.innerHTML = `
       <div class="bg-white rounded-2xl shadow-2xl w-full ${wide ? 'max-w-3xl' : 'max-w-md'} my-6" role="dialog" aria-modal="true">
-        <div class="flex items-center justify-between px-5 py-3 border-b border-stone-200 no-print">
+        <div class="flex items-center justify-between px-5 py-3 border-b border-slate-200 no-print">
           <h3 class="font-head text-xl font-bold">${u.esc(title)}</h3>
-          <button data-close class="w-10 h-10 rounded-full hover:bg-stone-100 text-2xl leading-none" aria-label="Close">×</button>
+          <button data-close class="w-10 h-10 rounded-full hover:bg-slate-100 text-2xl leading-none" aria-label="Close">×</button>
         </div>
         <div class="p-5" data-body>${body}</div>
       </div>`;
@@ -138,6 +138,15 @@ const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
     if (first) setTimeout(() => first.focus(), 30);
     return { el: wrap.querySelector('[data-body]'), close };
   };
+
+  /** Confirmation popup → resolves true/false. */
+  PK.confirm = ({ title = 'Pakka?', html = '', okLabel = 'Haan, delete kariye', danger = true } = {}) => new Promise((resolve) => {
+    const m = PK.modal({ title, body: `<div class="space-y-4"><div class="text-sm">${html}</div><div class="flex gap-2"><button data-ok class="${PK.cls.btn} flex-1 ${danger ? 'bg-red-600 hover:bg-red-700' : 'bg-wa hover:bg-wa-dark'} text-white">${okLabel}</button><button data-no class="${PK.cls.btn} bg-slate-100">Cancel</button></div></div>` });
+    let done = false; const fin = (v) => { if (done) return; done = true; m.close(); resolve(v); };
+    m.el.querySelector('[data-ok]').onclick = () => fin(true);
+    m.el.querySelector('[data-no]').onclick = () => fin(false);
+    const wrap = m.el.closest('.modal-wrap'); if (wrap) wrap.addEventListener('click', (e) => { if (e.target === wrap || e.target.closest('[data-close]')) { done = true; resolve(false); } });
+  });
 
   /* ---------- 6. Event bus ---------- */
   const handlers = {};
@@ -195,18 +204,54 @@ const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
     },
   };
 
-  /** Call a Vercel API function with the logged-in user's token. Throws Error with .details. */
+  /**
+   * Call a Vercel API function (/api/<name>) as the logged-in user.
+   * Always sends the FRESH access token: getSession() auto-refreshes an expired token;
+   * on a 401 we force refreshSession() once and retry. Throws Error with .details / .status.
+   */
+  PK.freshToken = async (force = false) => {
+    let session = null;
+    if (force) { const { data } = await PK.sb.auth.refreshSession(); session = data && data.session; }
+    if (!session) { const { data } = await PK.sb.auth.getSession(); session = data && data.session; }
+    if (session && session.expires_at && session.expires_at * 1000 < Date.now() + 30e3 && !force) {
+      const { data } = await PK.sb.auth.refreshSession(); if (data && data.session) session = data.session;
+    }
+    if (session) PK.state.session = session;
+    return session ? session.access_token : '';
+  };
   PK.api = async (name, body) => {
-    const { data } = await PK.sb.auth.getSession();
-    const token = data && data.session ? data.session.access_token : '';
-    let r;
-    try {
-      r = await fetch(`${PK.API_BASE}/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body || {}) });
-    } catch (e) { const err = new Error('Server se connect nahi ho paya. Internet check kariye.'); throw err; }
-    let j = {};
-    try { j = await r.json(); } catch (e) { j = { error: r.status === 404 ? 'API not found — deploy the /api folder on Vercel (it does not run from a local file).' : `Server error (HTTP ${r.status})` }; }
-    if (!r.ok || j.error) { const err = new Error(j.error || `HTTP ${r.status}`); err.details = j.details; err.status = r.status; throw err; }
+    const call = async (token) => {
+      let r;
+      try {
+        r = await fetch(`${PK.API_BASE}/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body || {}) });
+      } catch (e) { const err = new Error('Server se connect nahi ho paya. Internet check kariye.'); err.status = 0; throw err; }
+      let j = {};
+      try { j = await r.json(); } catch (e) { j = { error: r.status === 404 ? 'API not found — deploy the /api folder on Vercel (it does not run from a local file).' : `Server error (HTTP ${r.status})` }; }
+      return { r, j };
+    };
+    let token = await PK.freshToken();
+    if (!token) { const err = new Error('Login session nahi mila — dobara login kariye.'); err.status = 401; throw err; }
+    let { r, j } = await call(token);
+    if (r.status === 401) {                       // token rejected → refresh once and retry
+      token = await PK.freshToken(true);
+      if (token) ({ r, j } = await call(token));
+    }
+    if (!r.ok || j.error) {
+      const err = new Error(j.error || `HTTP ${r.status}`); err.details = j.details; err.status = r.status; err.code = j.code;
+      throw err;
+    }
     return j;
+  };
+
+  /** Shows the server configuration check (api/health) in a modal. */
+  PK.serverCheck = async () => {
+    const m = PK.modal({ title: 'Server check', body: '<p class="text-slate-500">Checking…</p>' });
+    let token = ''; try { token = await PK.freshToken(); } catch (e) {}
+    let j;
+    try { const r = await fetch(`${PK.API_BASE}/health`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{}' }); j = await r.json(); }
+    catch (e) { j = { checks: [{ name: 'API reachable', ok: false, detail: 'Could not reach /api/health — is the /api folder deployed on Vercel?' }] }; }
+    m.el.innerHTML = `<ul class="space-y-2">${(j.checks || []).map((c) => `<li class="flex gap-2 items-start"><span class="mt-0.5 font-bold ${c.ok ? 'text-emerald-600' : 'text-red-600'}">${c.ok ? '✓' : '✕'}</span><div><div class="font-semibold">${u.esc(c.name)}</div>${c.detail ? `<div class="text-sm text-slate-600">${u.esc(c.detail)}</div>` : ''}</div></li>`).join('')}</ul>
+      <p class="text-xs text-slate-500 mt-4">Vercel mein environment variable badalne ke baad <b>Redeploy</b> zaroor kariye.</p>`;
   };
 
   PK.role = () => (PK.state.profile ? PK.state.profile.role : null);   // 'admin' | 'client' (shop owner) | 'staff'
@@ -222,11 +267,12 @@ const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
   let adminLoaded = null;
   PK.loadAdminModule = () => {
     if (!PK.isAdmin()) return Promise.resolve(false);
-    if (!adminLoaded) adminLoaded = new Promise((res, rej) => {
+    const load = (src) => new Promise((res, rej) => {
       const s = document.createElement('script');
-      s.src = 'admin-portal.js?v=3'; s.onload = () => res(true); s.onerror = () => { adminLoaded = null; rej(new Error('admin-portal.js load nahi hua')); };
+      s.src = `${src}?v=4`; s.onload = () => res(true); s.onerror = () => rej(new Error(`${src} load nahi hua`));
       document.body.appendChild(s);
     });
+    if (!adminLoaded) adminLoaded = Promise.all([load('admin-portal.js'), load('appearance.js')]).catch((e) => { adminLoaded = null; throw e; });
     return adminLoaded;
   };
 
@@ -267,6 +313,7 @@ const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
 
   PK.setClient = async (id, { support = false, rerender = true } = {}) => {
     if (!PK.isAdmin()) { id = PK.state.profile ? PK.state.profile.client_id : null; support = false; }
+    else support = !!id;
     PK.state.clientId = id;
     PK.state.support = support;
     try { localStorage.setItem('pk.client', String(id)); } catch (e) {}
@@ -283,7 +330,7 @@ const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
 
   PK.logoHTML = (c, size = 40) => {
     if (c && c.logo_url && /^(https:\/\/|data:image\/)/.test(c.logo_url)) {
-      return `<img src="${u.esc(c.logo_url)}" alt="" class="rounded-xl object-contain bg-white border border-stone-200" style="width:${size}px;height:${size}px">`;
+      return `<img src="${u.esc(c.logo_url)}" alt="" class="rounded-xl object-contain bg-white border border-slate-200" style="width:${size}px;height:${size}px">`;
     }
     const letter = u.esc(((c && c.business_name) || 'P').trim().charAt(0).toUpperCase());
     return `<div class="rounded-xl bg-wa text-white grid place-items-center font-head font-extrabold" style="width:${size}px;height:${size}px;font-size:${size * 0.45}px">${letter}</div>`;
@@ -294,29 +341,56 @@ const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
   PK.register = (name, view) => { PK.views[name] = view; };
   let leaveFn = null;
   PK.onLeave = (fn) => { leaveFn = fn; };
+  // views that need a selected shop (admin must "Login as Client" first)
+  const CLIENT_VIEWS = ['bot', 'stock', 'parties', 'eway', 'staff'];
 
   PK.show = async (name) => {
-    if (name === 'admin' && PK.isAdmin() && !PK.views.admin) { try { await PK.loadAdminModule(); } catch (e) { PK.toast(e.message, 'error'); } }
-    if (!PK.views[name]) name = 'bot';
+    if ((name === 'admin' || name === 'appearance') && PK.isAdmin() && !PK.views[name]) { try { await PK.loadAdminModule(); } catch (e) { PK.toast(e.message, 'error'); } }
+    if (!PK.views[name]) name = PK.isAdmin() && !PK.state.clientId ? 'admin' : 'bot';
     if (PK.views[name].adminOnly && !PK.isAdmin()) name = 'bot';
     if (PK.views[name].managersOnly && !PK.canManageStaff()) name = 'bot';
+    if ((name === 'admin' || name === 'appearance') && PK.isAdmin() && PK.state.clientId) {   // admin pages leave client view
+      PK.state.clientId = null; PK.state.support = false; PK.state.warehouses = []; PK.state.items = []; PK.state.parties = [];
+      try { localStorage.removeItem('pk.client'); } catch (e) {}
+      PK.renderChrome(); PK.emit('client:changed', null);
+    }
     if (leaveFn) { try { leaveFn(); } catch (e) {} leaveFn = null; }
     PK.state.view = name;
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
-    document.querySelectorAll('[data-view]').forEach((b) => {
-      const on = b.dataset.view === name;
-      b.setAttribute('aria-current', on ? 'page' : 'false');
-      b.classList.toggle('border-wa', on); b.classList.toggle('text-wa-dark', on);
-      b.classList.toggle('border-transparent', !on); b.classList.toggle('text-stone-500', !on);
-    });
+    document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-current', b.dataset.view === name ? 'page' : 'false'));
+    PK.emit('view:changed', name);
     const el = document.getElementById('view');
-    el.innerHTML = '<div class="py-16 text-center text-stone-400">Loading…</div>';
+    if (PK.isAdmin() && !PK.state.clientId && CLIENT_VIEWS.includes(name)) {
+      el.innerHTML = `<div class="${PK.cls.card} p-8 max-w-xl mx-auto mt-6 text-center">
+        <h2 class="font-head text-2xl font-bold mb-2">Pehle ek client chuniye</h2>
+        <p class="text-slate-600 mb-4">Super Admin Panel mein kisi bhi client ki row par <b>Login as Client</b> dabaiye.</p>
+        <button data-go-admin class="${PK.cls.btn} bg-wa text-white hover:bg-wa-dark">Open Super Admin Panel</button></div>`;
+      el.querySelector('[data-go-admin]').onclick = () => PK.show('admin');
+      return;
+    }
+    el.innerHTML = '<div class="py-16 text-center text-slate-400">Loading…</div>';
     try { await PK.views[name].render(el); }
     catch (e) { console.error(e); el.innerHTML = `<div class="${PK.cls.card} p-6 text-red-700">Could not load this section: ${u.esc(e.message || e)}</div>`; }
   };
   PK.rerender = () => PK.show(PK.state.view);
 
-  /* ---------- 10. Header / support banner ---------- */
+  /** Super Admin: jump straight into a client's portal (no password needed — admin RLS). */
+  PK.loginAsClient = async (id, view = 'bot') => {
+    if (!PK.isAdmin()) return;
+    await PK.setClient(id, { support: true, rerender: false });
+    window.scrollTo(0, 0);
+    PK.show(view);
+  };
+  PK.backToAdmin = () => {
+    PK.state.clientId = null; PK.state.support = false;
+    PK.state.warehouses = []; PK.state.items = []; PK.state.parties = [];
+    try { localStorage.removeItem('pk.client'); } catch (e) {}
+    PK.renderChrome(); PK.emit('client:changed', null);
+    PK.show('admin');
+  };
+
+  /* ---------- 10. Header / sidebar / banner ---------- */
+  const initials = (s) => String(s || '?').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   PK.renderChrome = () => {
     const c = PK.client();
     const admin = PK.isAdmin();
@@ -325,43 +399,40 @@ const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
     const b = PK.state.brand || {};
     const bl = document.getElementById('brand-logo');
     if (bl) bl.innerHTML = b.logo_url && /^(https:\/\/|data:image\/)/.test(b.logo_url)
-      ? `<img src="${u.esc(b.logo_url)}" alt="" class="w-9 h-9 rounded-xl object-contain bg-white border border-stone-200">`
-      : '<div class="w-9 h-9 rounded-xl bg-wa text-white grid place-items-center font-head font-extrabold">P</div>';
+      ? `<img src="${u.esc(b.logo_url)}" alt="" class="w-10 h-10 rounded-xl object-contain bg-white border border-slate-200">`
+      : '<div class="w-10 h-10 rounded-xl bg-wa text-white grid place-items-center font-head font-extrabold text-lg">P</div>';
     const bn = document.getElementById('brand-name'); if (bn) bn.textContent = b.brand_name || 'Pree Khata';
-    const chip = document.getElementById('user-chip');
-    if (chip && PK.state.profile) {
-      const p = PK.state.profile, nm = (p.display_name || '').trim() || p.login_id;
-      chip.textContent = admin ? `Super Admin · ${nm}` : `${nm} · ${PK.roleLabel(p.role)}${c ? ' · ' + c.business_name : ''}`;
-      chip.title = `Logged in as ${p.login_id}`;
+    const p = PK.state.profile;
+    if (p) {
+      const nm = (p.display_name || '').trim() || p.login_id;
+      const un = document.getElementById('user-name'); if (un) un.textContent = nm;
+      const ur = document.getElementById('user-role'); if (ur) ur.textContent = admin ? 'Super Admin' : `${PK.roleLabel(p.role)}${c ? ' · ' + c.business_name : ''}`;
+      const ua = document.getElementById('user-avatar'); if (ua) ua.textContent = initials(nm);
+      const pill = document.getElementById('user-pill'); if (pill) pill.title = `Logged in as ${p.login_id}`;
     }
-    const pick = document.getElementById('client-picker'); if (pick) pick.classList.toggle('hidden', !admin);
-    const sel = document.getElementById('client-select');
-    if (sel) {
-      sel.innerHTML = PK.state.clients.map((x) => `<option value="${u.esc(x.id)}">${u.esc(x.business_name)}</option>`).join('') || '<option value="">No clients yet</option>';
-      if (c) sel.value = String(c.id);
-    }
-    const logo = document.getElementById('client-logo');
-    if (logo) logo.innerHTML = c ? PK.logoHTML(c, 36) : '';
+    const sideShop = document.getElementById('side-shop');
+    if (sideShop) sideShop.innerHTML = c ? `<div class="flex items-center gap-2">${PK.logoHTML(c, 32)}<div class="min-w-0"><div class="text-xs text-slate-500">${admin ? 'Viewing shop' : 'Your shop'}</div><div class="font-semibold text-sm truncate">${u.esc(c.business_name)}</div></div></div>` : (admin ? '<div class="text-xs text-slate-500">Koi shop select nahi</div>' : '');
     const banner = document.getElementById('support-banner');
     if (!banner) return;
-    if (PK.state.support && c) {
+    if (admin && PK.state.support && c) {
       banner.classList.remove('hidden');
       banner.innerHTML = `
-        <div class="max-w-7xl mx-auto px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3">
-          <div class="font-head font-bold text-lg">Admin Support Mode – Viewing ${u.esc(c.business_name)}</div>
-          <div class="flex flex-wrap items-center gap-3">
-            <button id="sb-gst" role="switch" aria-checked="${!!c.gst_enabled}" class="flex items-center gap-2 bg-orange-600/60 rounded-full pl-3 pr-1 min-h-[40px] font-semibold">
+        <div class="px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2 font-semibold"><span class="inline-block w-2 h-2 rounded-full bg-white animate-pulse"></span>Viewing as ${u.esc(c.business_name)}</div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="sb-gst" role="switch" aria-checked="${!!c.gst_enabled}" class="flex items-center gap-2 bg-white/15 hover:bg-white/25 rounded-full pl-3 pr-1 min-h-[38px] text-sm font-semibold">
               GST ${c.gst_enabled ? 'ON' : 'OFF'}
-              <span class="w-12 h-7 rounded-full relative ${c.gst_enabled ? 'bg-white' : 'bg-orange-800'}"><span class="absolute top-1 w-5 h-5 rounded-full transition-all ${c.gst_enabled ? 'left-6 bg-orange-500' : 'left-1 bg-white'}"></span></span>
+              <span class="w-11 h-6 rounded-full relative ${c.gst_enabled ? 'bg-white' : 'bg-orange-800'}"><span class="absolute top-1 w-4 h-4 rounded-full transition-all ${c.gst_enabled ? 'left-6 bg-orange-500' : 'left-1 bg-white'}"></span></span>
             </button>
-            <button id="sb-exit" class="bg-white text-orange-700 font-semibold rounded-lg px-3 min-h-[40px]">← Exit to Admin</button>
+            <button id="sb-exit" class="bg-white text-orange-700 font-semibold rounded-lg px-3 min-h-[38px] text-sm">← Back to Super Admin</button>
           </div>
         </div>`;
       banner.querySelector('#sb-gst').onclick = () => PK.toggleGst(c.id);
-      banner.querySelector('#sb-exit').onclick = () => { PK.state.support = false; PK.renderChrome(); PK.show('admin'); };
+      banner.querySelector('#sb-exit').onclick = PK.backToAdmin;
     } else {
       banner.classList.add('hidden'); banner.innerHTML = '';
     }
+    PK.emit('chrome:rendered');
   };
 
   PK.toggleGst = async (id) => {
@@ -378,8 +449,8 @@ const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
   /* ---------- 11. Boot (login → profile → app) ---------- */
   PK.loadBrand = async () => {
     try {
-      const { data } = await PK.sb.from('app_settings').select('brand_name,logo_url').eq('id', 1).maybeSingle();
-      if (data) PK.state.brand = data;
+      const { data } = await PK.sb.from('app_settings').select('*').eq('id', 1).maybeSingle();
+      if (data) { PK.state.brand = { brand_name: data.brand_name, logo_url: data.logo_url }; PK.state.appearance = data.appearance || {}; if (PK.theme) PK.theme.apply(data.appearance || {}); }
     } catch (e) { /* keep default brand */ }
   };
 
@@ -401,21 +472,23 @@ const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
       view.innerHTML = `<div class="${PK.cls.card} p-6 text-red-700">Could not load data: ${u.esc(e.message || e)}</div>`;
       return;
     }
+    const want = location.hash.slice(1);
     if (!PK.isAdmin()) {
       const own = PK.state.clients.find((c) => String(c.id) === String(profile.client_id));
       if (!own) {
         PK.renderChrome();
-        view.innerHTML = `<div class="${PK.cls.card} p-6 max-w-xl mx-auto mt-8"><h2 class="font-head text-2xl font-bold mb-2">Account band hai</h2><p class="text-stone-600">Aapka Pree Khata plan abhi active nahi hai. Kripya Pree Khata team se sampark kariye.</p></div>`;
+        view.innerHTML = `<div class="${PK.cls.card} p-6 max-w-xl mx-auto mt-8"><h2 class="font-head text-2xl font-bold mb-2">Account band hai</h2><p class="text-slate-600">Aapka plan abhi active nahi hai. Kripya Pree Khata team se sampark kariye.</p></div>`;
         return;
       }
       await PK.setClient(own.id, { rerender: false });
+      PK.show(want && want !== 'admin' ? want : 'bot');
     } else {
+      // admin resumes the shop he was viewing (if any), otherwise lands on the Super Admin Panel
       let saved = null; try { saved = localStorage.getItem('pk.client'); } catch (e) {}
-      const start = PK.state.clients.find((c) => String(c.id) === saved) || PK.state.clients[0];
-      if (start) await PK.setClient(start.id, { rerender: false }); else PK.renderChrome();
+      const start = PK.state.clients.find((c) => String(c.id) === saved);
+      if (start) await PK.setClient(start.id, { support: true, rerender: false }); else PK.renderChrome();
+      PK.show(want || (start ? 'bot' : 'admin'));
     }
-    const want = location.hash.slice(1);
-    PK.show(want || (PK.state.clientId ? 'bot' : 'admin'));
   };
 
   PK.boot = async () => {
@@ -424,13 +497,11 @@ const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
       document.getElementById('app-shell').classList.remove('hidden');
       view.innerHTML = `<div class="${PK.cls.card} p-6 max-w-2xl mx-auto mt-8">
         <h2 class="font-head text-2xl font-bold mb-2">Supabase key missing</h2>
-        <p class="text-stone-600">Open <code class="bg-stone-100 px-1 rounded">config.js</code> and replace <code class="bg-stone-100 px-1 rounded">PASTE_YOUR_SB_PUBLISHABLE_KEY_HERE</code> with your project's publishable (anon) key from Supabase → Project Settings → API.</p>
+        <p class="text-slate-600">Open <code class="bg-slate-100 px-1 rounded">config.js</code> and replace <code class="bg-slate-100 px-1 rounded">PASTE_YOUR_SB_PUBLISHABLE_KEY_HERE</code> with your project's publishable key from Supabase → Project Settings → API Keys.</p>
       </div>`;
       return;
     }
-    document.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => PK.show(b.dataset.view)));
-    const sel = document.getElementById('client-select');
-    sel.onchange = () => PK.setClient(sel.value, { support: false });
+    document.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { PK.emit('nav:click'); PK.show(b.dataset.view); }));
     window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (PK.state.profile && h && h !== PK.state.view) PK.show(h); });
 
     PK.sb.auth.onAuthStateChange((event, session) => {
