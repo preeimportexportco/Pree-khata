@@ -7,28 +7,83 @@ export class HttpError extends Error {
   constructor(status, message, details) { super(message); this.status = status; this.details = details; }
 }
 
-let _sb = null;
-/** Supabase client with the SERVICE ROLE key — bypasses RLS. Server only. */
+/* ---------- Environment (Vercel → Settings → Environment Variables) ---------- */
+const b64json = (part) => { try { return JSON.parse(Buffer.from(String(part).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')); } catch { return null; } };
+export const jwtPayload = (tok) => { const p = String(tok || '').split('.'); return p.length === 3 ? b64json(p[1]) : null; };
+const hostOf = (u) => { try { return new URL(u).host.toLowerCase(); } catch { return ''; } };
+
+/** Reads + classifies server env without exposing secrets. */
+export function envInfo() {
+  const url = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const key = String(process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '').trim();
+  const host = hostOf(url);
+  const ref = (host.match(/^([a-z0-9]+)\.supabase\.co$/) || [])[1] || null;
+  let keyType = 'missing', keyRef = null;
+  if (key) {
+    if (key.startsWith('sb_secret_')) keyType = 'secret';
+    else if (key.startsWith('sb_publishable_')) keyType = 'publishable';
+    else { const pl = jwtPayload(key); keyType = pl ? (pl.role === 'service_role' ? 'service_role' : pl.role === 'anon' ? 'anon' : `jwt:${pl.role || '?'}`) : 'unknown'; keyRef = pl && pl.ref ? pl.ref : null; }
+  }
+  return { url, key, host, ref, urlOk: /^https:\/\/[^/]+$/.test(url), refLooksStandard: !!(ref && /^[a-z]{20}$/.test(ref)), keyType, keyRef };
+}
+
+function assertEnv() {
+  const e = envInfo();
+  if (!e.url || !e.key) throw Object.assign(new HttpError(500, 'Server not configured: add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel → Settings → Environment Variables, then Redeploy'), { code: 'ENV_MISSING' });
+  if (!e.urlOk) throw Object.assign(new HttpError(500, `SUPABASE_URL looks wrong ("${e.url}"). It must be like https://abcdefghijklmnopqrst.supabase.co (no /rest/v1, no trailing slash)`), { code: 'ENV_URL' });
+  if (e.keyType === 'publishable' || e.keyType === 'anon') throw Object.assign(new HttpError(500, 'SUPABASE_SERVICE_ROLE_KEY contains the PUBLIC (publishable/anon) key. Paste the SECRET key (sb_secret_… or service_role) from Supabase → Project Settings → API Keys, then Redeploy'), { code: 'ENV_KEY_PUBLIC' });
+  if (e.keyRef && e.ref && e.keyRef !== e.ref) throw Object.assign(new HttpError(500, `SUPABASE_SERVICE_ROLE_KEY belongs to project "${e.keyRef}" but SUPABASE_URL is project "${e.ref}". Use both from the same project, then Redeploy`), { code: 'ENV_KEY_PROJECT' });
+  return e;
+}
+
+let _sb = null, _sbKey = '';
+/** Supabase client with the SERVICE ROLE / SECRET key — bypasses RLS. Server only. */
 export function serviceClient() {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) throw new HttpError(500, 'Server not configured: add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel → Settings → Environment Variables');
-  if (!_sb) _sb = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  const e = assertEnv();
+  if (!_sb || _sbKey !== e.url + e.key) { _sb = createClient(e.url, e.key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }); _sbKey = e.url + e.key; }
   return _sb;
 }
 
-/** Verifies the caller's Supabase access token and returns { user, profile }. */
+/**
+ * Verifies the caller's Supabase access token and returns { user, profile }.
+ * Calls Supabase Auth directly: apikey = server key, Authorization = the USER's token.
+ * (Works with legacy service_role keys and new sb_secret_ keys.) Every failure has its own message.
+ */
 export async function getCaller(req) {
-  const sb = serviceClient();
+  const e = assertEnv();
   const h = req.headers.authorization || req.headers.Authorization || '';
-  const token = h.startsWith('Bearer ') ? h.slice(7) : '';
-  if (!token) throw new HttpError(401, 'Please log in again');
-  const { data, error } = await sb.auth.getUser(token);
-  if (error || !data?.user) throw new HttpError(401, 'Session expired — please log in again');
-  const { data: profile, error: pErr } = await sb.from('profiles').select('*').eq('user_id', data.user.id).maybeSingle();
-  if (pErr) throw new HttpError(500, pErr.message);
-  if (!profile) throw new HttpError(403, 'This login has no Pree Khata profile');
-  return { user: data.user, profile };
+  const token = /^Bearer\s+/i.test(h) ? h.replace(/^Bearer\s+/i, '').trim() : '';
+  if (!token || token === 'undefined' || token === 'null') throw Object.assign(new HttpError(401, 'Not logged in — please log in again'), { code: 'NO_TOKEN' });
+  const claims = jwtPayload(token);
+  if (!claims) throw Object.assign(new HttpError(401, 'Login token is not valid — please log in again'), { code: 'BAD_TOKEN' });
+  const tokHost = hostOf(claims.iss || '');
+  if (tokHost && e.host && tokHost !== e.host && !(claims.ref && e.ref && claims.ref === e.ref)) {
+    throw Object.assign(new HttpError(401, `Project mismatch: you are logged in to ${tokHost}, but Vercel SUPABASE_URL is ${e.host}. Set SUPABASE_URL=https://${tokHost} (same as config.js) and Redeploy`), { code: 'PROJECT_MISMATCH' });
+  }
+  if (claims.exp && claims.exp * 1000 < Date.now() - 5000) throw Object.assign(new HttpError(401, 'Session expired — please log in again'), { code: 'TOKEN_EXPIRED' });
+
+  let r, body = {};
+  try {
+    r = await fetch(`${e.url}/auth/v1/user`, { headers: { apikey: e.key, Authorization: `Bearer ${token}` } });
+    body = await r.json().catch(() => ({}));
+  } catch (err) {
+    throw Object.assign(new HttpError(502, `Cannot reach Supabase at ${e.host} — check SUPABASE_URL in Vercel`), { code: 'SUPABASE_UNREACHABLE' });
+  }
+  const msg = String(body.msg || body.message || body.error_description || body.error || '');
+  if (!r.ok) {
+    if (/api key|apikey|no api key|invalid.*key/i.test(msg)) throw Object.assign(new HttpError(500, `Supabase rejected the server key: "${msg}". Fix SUPABASE_SERVICE_ROLE_KEY in Vercel (secret key of this project) and Redeploy`), { code: 'BAD_SERVICE_KEY' });
+    throw Object.assign(new HttpError(401, `Session not accepted by Supabase (${msg || 'HTTP ' + r.status}) — please log in again`), { code: 'INVALID_TOKEN' });
+  }
+  const user = body && body.id ? body : body.user;
+  if (!user || !user.id) throw Object.assign(new HttpError(401, 'Session not accepted — please log in again'), { code: 'INVALID_TOKEN' });
+
+  const { data: profile, error: pErr } = await serviceClient().from('profiles').select('*').eq('user_id', user.id).maybeSingle();
+  if (pErr) {
+    if (/api key|jwt|apikey/i.test(pErr.message)) throw Object.assign(new HttpError(500, `Supabase rejected the server key for database access: "${pErr.message}". Fix SUPABASE_SERVICE_ROLE_KEY and Redeploy`), { code: 'BAD_SERVICE_KEY' });
+    throw new HttpError(500, pErr.message);
+  }
+  if (!profile) throw Object.assign(new HttpError(403, 'This login has no Pree Khata profile (run supabase/fix-admin.sql for admins)'), { code: 'NO_PROFILE' });
+  return { user, profile };
 }
 
 export async function requireAdmin(req) {
@@ -66,7 +121,65 @@ export function handler(fn) {
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;
       if (status >= 500) console.error(e);
-      send(res, status, { error: e.message || 'Server error', details: e.details });
+      send(res, status, { error: e.message || 'Server error', code: e.code, details: e.details });
     }
   };
 }
+
+export const LOGIN_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** User ID for client/staff (no @). */
+export function checkLoginId(id) {
+  const v = String(id || '').trim().toLowerCase();
+  if (!LOGIN_RE.test(v)) throw new HttpError(400, 'User ID: 3–32 characters, letters/numbers/._- only (e.g. sharma.hardware)');
+  return v;
+}
+/** Admin ID: a real email OR a username. */
+export function checkAdminId(id) {
+  const v = String(id || '').trim().toLowerCase();
+  if (v.includes('@')) { if (!EMAIL_RE.test(v)) throw new HttpError(400, 'Admin email is not valid'); return v; }
+  return checkLoginId(v);
+}
+export function checkPassword(p) {
+  if (typeof p !== 'string' || p.length < 8) throw new HttpError(400, 'Password must be at least 8 characters');
+  return p;
+}
+export const cleanName = (s) => String(s || '').replace(/[<>]/g, '').trim().slice(0, 40) || null;
+
+/** Lists auth users once → { id: disabled? } */
+export async function bannedMap(sb) {
+  const out = {};
+  for (let page = 1; page < 50; page++) {
+    const { data, error } = await sb.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw new HttpError(500, error.message);
+    for (const u of data.users) out[u.id] = !!(u.banned_until && new Date(u.banned_until) > new Date());
+    if (data.users.length < 1000) break;
+  }
+  return out;
+}
+
+export async function loginTaken(sb, loginId, exceptUserId) {
+  const { data } = await sb.from('profiles').select('user_id').eq('login_id', loginId).maybeSingle();
+  return !!(data && data.user_id !== exceptUserId);
+}
+
+/** Creates an auth user + profile; rolls back the auth user if the profile insert fails. */
+export async function createLogin(sb, { loginId, password, role, clientId = null, displayName = null, meta = {} }) {
+  if (await loginTaken(sb, loginId)) throw new HttpError(409, 'This User ID is already used — choose another');
+  const { data, error } = await sb.auth.admin.createUser({ email: loginToEmail(loginId), password, email_confirm: true, user_metadata: { login_id: loginId, role, ...meta } });
+  if (error) throw new HttpError(400, error.message);
+  const { error: pErr } = await sb.from('profiles').insert({ user_id: data.user.id, role, client_id: clientId, login_id: loginId, display_name: displayName });
+  if (pErr) { await sb.auth.admin.deleteUser(data.user.id); throw new HttpError(500, pErr.message); }
+  return data.user.id;
+}
+
+export async function renameLogin(sb, userId, loginId) {
+  if (await loginTaken(sb, loginId, userId)) throw new HttpError(409, 'This User ID is already used — choose another');
+  const { error } = await sb.auth.admin.updateUserById(userId, { email: loginToEmail(loginId), email_confirm: true, user_metadata: { login_id: loginId } });
+  if (error) throw new HttpError(400, error.message);
+  const { error: pErr } = await sb.from('profiles').update({ login_id: loginId }).eq('user_id', userId);
+  if (pErr) throw new HttpError(500, pErr.message);
+}
+
+export const displayOf = (p) => `${(p.display_name || '').trim() || p.login_id} (${p.role === 'client' ? 'owner' : p.role})`;

@@ -4,7 +4,8 @@
 //   Auth:  RSA(NIC/GSP public key) → { authtoken, sek };  sek = AES-256-ECB-decrypt(appKey)
 //   Calls: { action, data: AES-256-ECB(sek, JSON) }  → response data decrypted with sek
 //
-// ENV (Vercel → Settings → Environment Variables):
+// Settings come from Vercel env OR the Super Admin "E-Way Bill API Config" panel (see loadEwbConfig).
+// Legacy ENV names below still work:
 //   EWB_MODE          simulator (default) | live
 //   EWB_ENV           sandbox | production   (label saved on bills; default sandbox)
 //   EWB_BASE_URL      e.g. https://api-sandbox.clear.in/ewb-gsp/v1.03   (from your GSP)
@@ -16,17 +17,60 @@
 import crypto from 'node:crypto';
 import { HttpError } from './common.js';
 
-export function ewbConfig() {
+/* ---------------- Config: Vercel env  >  Admin panel (ewb_config table)  >  defaults ----------------
+   EWB_MODE           simulator | sandbox | live        (legacy: "live" + EWB_ENV=sandbox → sandbox)
+   EWB_PROVIDER_URL   GSP / NIC base URL                 (legacy alias: EWB_BASE_URL)
+   EWB_CLIENT_ID      GSP / NIC client-id   → sent as "client-id" header
+   EWB_CLIENT_SECRET  GSP / NIC client-secret → sent as "client-secret" header
+   EWB_AUTH_PATH      default /auth      EWB_API_PATH  default /ewayapi
+   EWB_AUTH_STYLE     v103 | legacy      EWB_PUBLIC_KEY  PEM (\n for new lines)
+   EWB_GSP_HEADERS    JSON of extra headers, e.g. {"X-CT-Auth-Token":"…"}                                   */
+export const EWB_FIELDS = [
+  { key: 'mode', env: ['EWB_MODE'], def: 'simulator' },
+  { key: 'provider_url', env: ['EWB_PROVIDER_URL', 'EWB_BASE_URL'], def: '' },
+  { key: 'client_id', env: ['EWB_CLIENT_ID'], def: '', secret: false },
+  { key: 'client_secret', env: ['EWB_CLIENT_SECRET'], def: '', secret: true },
+  { key: 'auth_path', env: ['EWB_AUTH_PATH'], def: '/auth' },
+  { key: 'api_path', env: ['EWB_API_PATH'], def: '/ewayapi' },
+  { key: 'auth_style', env: ['EWB_AUTH_STYLE'], def: 'v103' },
+  { key: 'public_key', env: ['EWB_PUBLIC_KEY'], def: '', secret: true },
+  { key: 'gsp_headers', env: ['EWB_GSP_HEADERS'], def: '{}', secret: true },
+];
+const envVal = (f) => { for (const n of f.env) if (process.env[n] !== undefined && process.env[n] !== '') return process.env[n]; return undefined; };
+
+/** Raw settings + where each value came from (for the admin panel). */
+export async function readEwbSettings(sb) {
+  let db = {};
+  if (sb) { try { const { data } = await sb.from('ewb_config').select('settings').eq('id', 1).maybeSingle(); db = (data && data.settings) || {}; } catch { db = {}; } }
+  const out = {};
+  for (const f of EWB_FIELDS) {
+    const e = envVal(f);
+    out[f.key] = e !== undefined ? { value: e, source: 'env' } : db[f.key] !== undefined && db[f.key] !== '' ? { value: db[f.key], source: 'panel' } : { value: f.def, source: 'default' };
+  }
+  return out;
+}
+
+/** Effective config used by the API calls. */
+export async function loadEwbConfig(sb) {
+  const r = await readEwbSettings(sb);
+  const v = (k) => String(r[k].value ?? '');
+  let mode = v('mode').toLowerCase().trim();
+  const legacyEnv = (process.env.EWB_ENV || '').toLowerCase();
+  if (mode === 'live' && legacyEnv === 'sandbox') mode = 'sandbox';
+  if (!['simulator', 'sandbox', 'live'].includes(mode)) mode = 'simulator';
   let extra = {};
-  try { extra = JSON.parse(process.env.EWB_GSP_HEADERS || '{}'); } catch { extra = {}; }
+  try { extra = JSON.parse(v('gsp_headers') || '{}') || {}; } catch { extra = {}; }
+  if (v('client_id')) extra['client-id'] = v('client_id');
+  if (v('client_secret')) extra['client-secret'] = v('client_secret');
   return {
-    mode: (process.env.EWB_MODE || 'simulator').toLowerCase() === 'live' ? 'live' : 'simulator',
-    env: (process.env.EWB_ENV || 'sandbox').toLowerCase() === 'production' ? 'production' : 'sandbox',
-    base: (process.env.EWB_BASE_URL || '').replace(/\/+$/, ''),
-    authPath: process.env.EWB_AUTH_PATH || '/auth',
-    apiPath: process.env.EWB_API_PATH || '/ewayapi',
-    authStyle: (process.env.EWB_AUTH_STYLE || 'v103').toLowerCase(),
-    publicKey: (process.env.EWB_PUBLIC_KEY || '').replace(/\\n/g, '\n').trim(),
+    mode: mode === 'simulator' ? 'simulator' : 'live',      // 'live' = really call the provider
+    env: mode === 'live' ? 'production' : 'sandbox',         // label saved on bills
+    rawMode: mode,
+    base: v('provider_url').replace(/\/+$/, ''),
+    authPath: v('auth_path') || '/auth',
+    apiPath: v('api_path') || '/ewayapi',
+    authStyle: (v('auth_style') || 'v103').toLowerCase(),
+    publicKey: v('public_key').replace(/\\n/g, '\n').trim(),
     extraHeaders: extra,
   };
 }
@@ -74,7 +118,7 @@ async function authenticate(sb, cred, cfg, force = false) {
   if (!force && cred.auth_token && cred.sek && cred.token_expires && new Date(cred.token_expires) > new Date(Date.now() + 5 * 60e3)) {
     return { token: cred.auth_token, sek: Buffer.from(cred.sek, 'base64') };
   }
-  if (!cfg.base || !cfg.publicKey) throw new HttpError(500, 'E-Way live mode needs EWB_BASE_URL and EWB_PUBLIC_KEY');
+  if (!cfg.base || !cfg.publicKey) throw new HttpError(500, 'E-Way API needs a Provider URL and Public Key (Super Admin → E-Way Bill API Config, or Vercel env)');
   const appKey = randomAppKey();
   const keyBytes = Buffer.from(appKey, 'ascii');
   const body = cfg.authStyle === 'legacy'
@@ -88,8 +132,8 @@ async function authenticate(sb, cred, cfg, force = false) {
 }
 
 /** Calls an encrypted NIC action (GENEWAYBILL, VEHEWB, CANEWB…). Retries once on expired token. */
-export async function nicCall(sb, cred, action, payload) {
-  const cfg = ewbConfig();
+export async function nicCall(sb, cred, action, payload, cfg) {
+  cfg = cfg || await loadEwbConfig(sb);
   for (let attempt = 0; attempt < 2; attempt++) {
     const { token, sek } = await authenticate(sb, cred, cfg, attempt > 0);
     const r = await post(cfg.base + cfg.apiPath, { gstin: cred.ewb_gstin, username: cred.ewb_username, authtoken: token, ...cfg.extraHeaders }, { action, data: aesEncrypt(sek, JSON.stringify(payload)) });
@@ -118,4 +162,12 @@ export function simulate(action, payload) {
   if (action === 'VEHEWB') return { vehUpdDate: nicDateTime(now), validUpto: nicDateTime(until) };
   if (action === 'CANEWB') return { ewayBillNo: payload.ewbNo, cancelDate: nicDateTime(now) };
   throw new HttpError(400, 'Unknown simulator action');
+}
+
+/** Only checks that login to the provider works for this client (used by "Test connection"). */
+export async function testAuth(sb, cred, cfg) {
+  cfg = cfg || await loadEwbConfig(sb);
+  if (cfg.mode === 'simulator') return { ok: true, mode: 'simulator', detail: 'Simulator mode — no provider call made' };
+  await authenticate(sb, cred, cfg, true);
+  return { ok: true, mode: cfg.rawMode, detail: 'Provider login successful (token received)' };
 }
