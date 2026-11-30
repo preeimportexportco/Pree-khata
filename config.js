@@ -8,8 +8,8 @@ window.PK = window.PK || {};
   'use strict';
 
   /* ---------- 1. Supabase credentials ---------- */
-  const SUPABASE_URL = 'https://qkyznuktlhdsvymxgjua.supabase.co';
-  const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
+  const SUPABASE_URL = 'https://vwkavmngvqjrfiiksml.supabase.co';
+  const SUPABASE_KEY = 'PASTE_YOUR_SB_PUBLISHABLE_KEY_HERE'; // publishable / anon key only — never the service_role key
 
   // Client logins use a User ID; Supabase Auth needs an email, so "sharma" becomes "sharma@<LOGIN_DOMAIN>".
   // MUST match LOGIN_EMAIL_DOMAIN in Vercel env (default below). No emails are ever sent to it.
@@ -250,7 +250,7 @@ window.PK = window.PK || {};
     let j;
     try { const r = await fetch(`${PK.API_BASE}/health`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{}' }); j = await r.json(); }
     catch (e) { j = { checks: [{ name: 'API reachable', ok: false, detail: 'Could not reach /api/health — is the /api folder deployed on Vercel?' }] }; }
-    m.el.innerHTML = `<ul class="space-y-2">${(j.checks || []).map((c) => `<li class="flex gap-2 items-start"><span class="mt-0.5 font-bold ${c.ok ? 'text-emerald-600' : 'text-red-600'}">${c.ok ? '✓' : '✕'}</span><div><div class="font-semibold">${u.esc(c.name)}</div>${c.detail ? `<div class="text-sm text-slate-600">${u.esc(c.detail)}</div>` : ''}</div></li>`).join('')}</ul>
+    m.el.innerHTML = `<ul class="space-y-2">${(j.checks || []).map((c) => `<li class="flex gap-2 items-start"><span class="mt-0.5 font-bold ${c.ok ? 'text-emerald-600' : c.optional ? 'text-amber-600' : 'text-red-600'}">${c.ok ? '✓' : c.optional ? '!' : '✕'}</span><div><div class="font-semibold">${u.esc(c.name)}</div>${c.detail ? `<div class="text-sm ${!c.ok && c.optional ? 'text-amber-800' : 'text-slate-600'}">${u.esc(c.detail)}</div>` : ''}</div></li>`).join('')}</ul>
       <p class="text-xs text-slate-500 mt-4">Vercel mein environment variable badalne ke baad <b>Redeploy</b> zaroor kariye.</p>`;
   };
 

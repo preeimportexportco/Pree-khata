@@ -1,9 +1,10 @@
 /* =====================================================================
    Pree Khata — whatsapp-bot.js  (Dashboard)
    • Blue shop hero (shop, GST badge, warehouse switcher) + 3 KPI cards
-   • Voice / Chat Billing: natural Hindi/Hinglish/English (parser.js), optional AI (/api/parse-bill),
-     inline pickers when an item / party is unsure, "+ Add new item / party" on the spot,
-     "1 = Haan" confirm → stock deduction (items) → INSERT bills → udhaar (parties)
+   • Voice / Chat: Hindi/Hinglish/English (mic hi-IN or en-IN, or typing). Gemini function calling
+     (/api/ai-chat, key stays on the server) decides the action; offline parser.js + bot-actions.js
+     router when AI is off. Sale / payment cards here; every other action card in bot-actions.js.
+     Everything is scoped to the shop being viewed (PK.client()) — greeting uses the SHOP name.
    • Live Bills (one row per invoice) with Collect (payments) and Print
    ===================================================================== */
 (function (PK) {
@@ -11,9 +12,10 @@
   const { esc, rs, nf, r2, num } = PK.u;
   const P = () => PK.parser;
 
-  const ui = { warehouse: null, billsFilter: 'today', billsSearch: '' };
+  let savedLang = 'hi-IN'; try { savedLang = localStorage.getItem('pk-mic-lang') === 'en-IN' ? 'en-IN' : 'hi-IN'; } catch (e) { /* storage blocked */ }
+  const ui = { warehouse: null, billsFilter: 'today', billsSearch: '', lang: savedLang };
   const chats = {};
-  let aiOff = false;
+  let aiOff = false, aiChecked = false;
   const now = () => new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 
   /* ---------------- helpers ---------------- */
@@ -223,7 +225,7 @@
     return data;
   }
   async function commitPayment(d) {
-    const { data, error } = await PK.sb.rpc('pk_record_payment', { p_client: String(PK.state.clientId), p_invoice: null, p_party_name: d.party.match.name, p_amount: d.amount, p_mode: 'cash', p_note: d.raw });
+    const { data, error } = await PK.sb.rpc('pk_record_payment', { p_client: String(PK.state.clientId), p_invoice: null, p_party_name: d.party.match.name, p_amount: d.amount, p_mode: d.mode || 'cash', p_note: d.raw || null });
     if (error) throw new Error(error.message);
     await PK.loadClientData();
     return data.party_udhaar;
@@ -236,8 +238,8 @@
       if (!c) { root.innerHTML = ''; return; }
       if (ui.warehouse === null || (ui.warehouse !== 'all' && !S.warehouses.some((w) => String(w.id) === String(ui.warehouse)))) ui.warehouse = S.warehouses.length === 1 ? String(S.warehouses[0].id) : 'all';
       const key = String(c.id);
-      const first = ((PK.state.profile && PK.state.profile.display_name) || c.owner_name || '').split(' ')[0];
-      chats[key] = chats[key] || [{ from: 'bot', time: now(), text: `Namaste${first ? ' ' + first + ' ji' : ''}! Bolkar ya likhkar bill banaiye — jaise "Ramesh ko 10 carton engine 1000 ka diya". Main samajh kar confirm karunga.` }];
+      // Greeting always uses the ACTIVE SHOP's name (never the logged-in admin's name)
+      chats[key] = chats[key] || [{ from: 'bot', time: now(), text: `Namaste ${c.business_name || 'ji'}! 🙏\nBolkar ya likhkar sab yahin se kariye — bill, payment, udhaar, stock, naya item, rate, godown, party, staff login aur E-Way Bill.\n"help" likhiye poori list ke liye.` }];
 
       const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
       root.innerHTML = `
@@ -273,14 +275,15 @@
             <div class="px-4 py-3 border-b border-slate-100 flex items-center gap-3">
               <div class="w-10 h-10 rounded-xl bg-blue-50 text-wa grid place-items-center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
               <div class="flex-1"><div class="font-head font-bold leading-tight">Voice / Chat Billing</div><div class="text-xs text-slate-500">Hindi · Hinglish · English — bolo ya likho</div></div>
-              <span id="wb-ai" class="text-[11px] font-bold px-2 py-1 rounded-full bg-slate-100 text-slate-500">Smart parser</span>
+              <span id="wb-ai" class="text-[11px] font-bold px-2 py-1 rounded-full bg-slate-100 text-slate-500">…</span>
             </div>
             <div id="wb-msgs" class="chatbg h-[400px] overflow-y-auto p-3 space-y-2"></div>
             <div id="wb-samples" class="border-t border-slate-100 bg-white px-3 pt-2 pb-1 flex gap-2 overflow-x-auto"></div>
             <div id="wb-listen" class="px-3 pt-2 hidden" role="status" aria-live="polite"></div>
             <form id="wb-form" class="flex items-center gap-2 p-3">
               <input id="wb-input" autocomplete="off" class="flex-1 h-12 px-4 rounded-full border border-slate-300 text-base bg-white focus:outline-none focus:ring-2 focus:ring-wa/40 focus:border-wa" placeholder="Bolo ya likho: party, maal, qty, rate…">
-              <button type="button" id="wb-mic" aria-label="Speak in Hindi" class="w-12 h-12 rounded-full grid place-items-center flex-none bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">
+              <button type="button" id="wb-lang" class="h-12 min-w-[44px] px-2 rounded-full flex-none bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50"></button>
+              <button type="button" id="wb-mic" aria-label="Speak" class="w-12 h-12 rounded-full grid place-items-center flex-none bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
               <button type="submit" aria-label="Send" class="w-12 h-12 rounded-full bg-wa text-white grid place-items-center flex-none hover:bg-wa-dark">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5 21 12 3 3.5l2.5 7L15 12l-9.5 1.5z"/></svg></button>
@@ -375,7 +378,7 @@
         msgsEl.innerHTML = chats[key].map((m, idx) => `
           <div class="flex ${m.from === 'me' ? 'justify-end' : 'justify-start'}">
             <div class="max-w-[92%] rounded-2xl px-3 py-2 shadow-sm ${m.from === 'me' ? 'bg-wa text-white rounded-tr-md' : 'bg-white rounded-tl-md'}">
-              ${m.kind === 'confirm' ? cardHTML(m, idx) : m.kind === 'paycard' ? payCardHTML(m, idx) : m.kind === 'typing' ? '<p class="text-sm text-slate-500">Samajh raha hoon…</p>' : `<p class="text-[15px] whitespace-pre-wrap">${esc(m.text)}</p>`}
+              ${m.kind === 'confirm' ? cardHTML(m, idx) : m.kind === 'paycard' ? payCardHTML(m, idx) : m.kind === 'ba' ? PK.botActions.html(m, idx, env) : m.kind === 'typing' ? '<p class="text-sm text-slate-500">Samajh raha hoon…</p>' : `<p class="text-[15px] whitespace-pre-wrap">${esc(m.text)}</p>`}
               <div class="text-[11px] ${m.from === 'me' ? 'text-blue-100' : 'text-slate-400'} text-right mt-0.5">${esc(m.time)}</div>
             </div>
           </div>`).join('');
@@ -437,9 +440,12 @@
         const head = d.ai ? '<div class="text-[11px] font-bold text-violet-600 mb-1">AI se samjha</div>' : '';
         if (d.intent === 'payment') {
           const ok = !!d.party.match && d.amount > 0;
-          return `<div class="text-[15px] space-y-2">${head}${partyBlock(d, idx)}
-            <div>Payment mila: <b>${rs(d.amount)}</b>${d.party.match ? ` · udhaar ${rs(d.party.match.udhaar_balance)} → <b>${rs(Math.max(0, num(d.party.match.udhaar_balance) - d.amount))}</b>` : ''}</div>
-            ${foot(m, idx, ok)}</div>`;
+          if (m.status !== 'pending') return `<div class="text-[15px] space-y-2">${head}<div>Payment: <b>${rs(d.amount)}</b> · ${esc(d.party.match ? d.party.match.name : '')}</div>${foot(m, idx, ok)}</div>`;
+          return `<div class="text-[15px] space-y-2">${head}<div class="font-semibold">💰 Payment mila</div>${partyBlock(d, idx)}
+            <div class="flex flex-wrap items-center gap-1.5"><span>Amount ₹</span><input data-pamt="${idx}" type="number" min="0" step="any" inputmode="decimal" aria-label="Payment amount" class="w-32 h-10 px-2 rounded-xl border-2 border-dashed border-wa text-center font-bold bg-white" value="${esc(String(d.amount || ''))}">
+              <select data-pmode="${idx}" aria-label="Payment mode" class="h-9 rounded-lg border border-slate-300 px-1 text-sm bg-white">${['cash', 'upi', 'bank', 'other'].map((x) => `<option value="${x}" ${x === (d.mode || 'cash') ? 'selected' : ''}>${x.toUpperCase()}</option>`).join('')}</select></div>
+            ${d.party.match ? `<div class="text-sm text-slate-600">Udhaar abhi ${rs(d.party.match.udhaar_balance)} · payment ke baad kam ho jayega</div>` : ''}
+            ${foot(m, idx, !!d.party.match)}</div>`;
         }
         const partyOk = !!(d.party.match || d.party.newName) && !d.party.changing;
         const linesOk = d.lines.length && d.lines.every((l) => l.item && !l.changing && !l.adding);
@@ -463,9 +469,9 @@
         if (m.status !== 'pending') return `<p class="text-[15px]">${esc(d.result || '')}</p>`;
         return `<div class="text-[15px] space-y-2 min-w-[240px]">
           <div class="text-xs text-slate-500">Bill ${esc(d.invoice_no)} · ${rs(d.total)}</div>
-          <label class="block"><b>${esc(d.party)}</b> ne <input data-payamt="${idx}" type="number" min="0" step="any" inputmode="decimal" aria-label="Amount received" class="inline-block w-32 h-10 px-2 mx-1 rounded-xl border-2 border-dashed border-wa text-center font-bold bg-white focus:outline-none focus:ring-2 focus:ring-wa/40" placeholder="${esc(String(d.total))}" value="${d.prefill ? esc(String(d.total)) : ''}"> diye</label>
+          <label class="block"><b>${esc(d.party)}</b> ne <input data-payamt="${idx}" type="number" min="0" step="any" inputmode="decimal" aria-label="Amount received" class="inline-block w-32 h-10 px-2 mx-1 rounded-xl border-2 border-dashed border-wa text-center font-bold bg-white focus:outline-none focus:ring-2 focus:ring-wa/40" placeholder="${esc(String(d.total))}" value="${d.prefillAmt != null ? esc(String(d.prefillAmt)) : d.prefill ? esc(String(d.total)) : ''}"> diye</label>
           <div class="flex flex-wrap gap-1.5 items-center">${chip(`data-pfill="${idx}" data-v="${d.total}"`, `Poora ${rs(d.total)}`, 'green')}${chip(`data-pfill="${idx}" data-v="0"`, 'Kuch nahi — sab udhaar', 'gray')}
-            <select data-paymode="${idx}" aria-label="Payment mode" class="h-8 rounded-lg border border-slate-300 px-1 text-xs bg-white"><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option></select></div>
+            <select data-paymode="${idx}" aria-label="Payment mode" class="h-8 rounded-lg border border-slate-300 px-1 text-xs bg-white">${[['cash', 'Cash'], ['upi', 'UPI'], ['bank', 'Bank']].map(([v, l]) => `<option value="${v}" ${v === (d.mode || 'cash') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
           <button data-paycon="${idx}" class="${PK.cls.btn} min-h-[40px] bg-wa text-white hover:bg-wa-dark">Confirm Payment</button>
           <div class="text-[11px] text-slate-500">Poora = Paid · kam = baaki udhaar mein</div></div>`;
       }
@@ -476,6 +482,7 @@
       }
 
       msgsEl.addEventListener('click', async (e) => {
+        const ba = e.target.closest('[data-ba]'); if (ba) return PK.botActions.click(ba, env);
         const pf = e.target.closest('[data-pfill]'); if (pf) { const inp = msgsEl.querySelector(`[data-payamt="${pf.dataset.pfill}"]`); if (inp) { inp.value = pf.dataset.v; inp.focus(); } return; }
         const pc = e.target.closest('[data-paycon]'); if (pc) return confirmPayCard(Number(pc.dataset.paycon));
         const y = e.target.closest('[data-yes]'); if (y) return decide(Number(y.dataset.yes), true);
@@ -536,44 +543,118 @@
       async function decide(idx, yes) {
         const m = chats[key][idx];
         if (!m || m.status !== 'pending') return;
+        if (m.kind === 'ba') return yes ? PK.botActions.save(m, env) : PK.botActions.cancel(m, env);
+        if (m.kind === 'paycard') {
+          if (yes) return confirmPayCard(idx);
+          m.status = 'skipped'; m.data.result = `Payment baad mein — Live Bills mein “Collect” dabaiye (bill ${m.data.invoice_no}).`; drawMsgs(); return;
+        }
         if (!yes) { m.status = 'cancelled'; push({ from: 'bot', text: 'Theek hai, entry cancel kar di.' }); return; }
+        if (m.data.intent === 'payment' && !(num(m.data.amount) > 0)) { PK.toast('Amount likhiye', 'warn'); return; }
         m.status = 'saving'; drawMsgs();
         try {
           if (m.data.intent === 'payment') {
             const left = await commitPayment(m.data);
-            m.status = 'done'; push({ from: 'bot', text: `✅ ${m.data.party.match.name} se ${rs(m.data.amount)} jama. Baaki udhaar: ${rs(left)}` });
+            m.status = 'done'; push({ from: 'bot', text: `✅ ${m.data.party.match.name} se ${rs(m.data.amount)} jama (${String(m.data.mode || 'cash').toUpperCase()}). Baaki udhaar: ${rs(left)}` });
+            drawKpis(); renderSamples();
           } else {
+            const gstOn = !!c.gst_enabled, calc = computeLines(m.data, gstOn);
             const r = await commitSale(m.data);
             m.status = 'done';
-            if (r.status === 'udhaar') {
-              push({ from: 'bot', text: `📒 Bill ${r.invoice_no} save (by ${PK.myName()}) — ${rs(r.total)} ${r.party_name} ke udhaar mein joda. Stock kam ho gaya.` });
-            } else {
-              push({ from: 'bot', text: `✅ Bill ${r.invoice_no} save (by ${PK.myName()}) — ${rs(r.total)}. Stock kam ho gaya. Ab batayiye kitne paise mile:` });
-              push({ from: 'bot', kind: 'paycard', status: 'pending', data: { invoice_no: r.invoice_no, party: r.party_name, total: Number(r.total), prefill: !!m.data.cash } });
+            PK.botActions.billCard({ invoice_no: r.invoice_no, party_name: r.party_name, total: Number(r.total), status: r.status, date: new Date().toISOString(),
+              lines: calc.map((l) => ({ name: l.item.name, qty: l.qty, unit: l.item.unit, rate: l.rate, amount: l.amountTotal, gstPct: gstOn ? l.gstPct : 0 })) }, env);
+            if (r.status !== 'udhaar') {
+              push({ from: 'bot', text: 'Ab batayiye kitne paise mile:' });
+              push({ from: 'bot', kind: 'paycard', status: 'pending', data: { invoice_no: r.invoice_no, party: r.party_name, total: Number(r.total), prefill: !!m.data.cash, prefillAmt: m.data.paidNow ?? null, mode: m.data.payHint || 'cash' } });
             }
+            drawKpis(); renderSamples();
           }
           await loadBills();
         } catch (e) { m.status = 'failed'; push({ from: 'bot', text: `❌ Save nahi hua: ${e.message || e}` }); }
       }
 
-      async function understand(text) {
-        const local = P().parse(text, ctx());
-        if (P().quality(local) >= 1 || aiOff) return local;
-        const typing = { from: 'bot', kind: 'typing' }; chats[key].push(typing); drawMsgs();
-        try {
-          const r = await Promise.race([
-            PK.api('parse-bill', { text, items: ctx().items.map((i) => ({ name: i.name, unit: i.unit })), parties: S.parties.map((p) => ({ name: p.name })) }),
-            new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 10000)),
-          ]);
-          const ai = P().fromStructured(r.result || {}, text, ctx());
-          setAiBadge(true);
-          return P().quality(ai) > P().quality(local) ? ai : local;
-        } catch (e) {
-          if (e.code === 'NO_AI' || e.status === 501 || e.status === 404) { aiOff = true; setAiBadge(false); }
-          return local;
-        } finally { const i = chats[key].indexOf(typing); if (i >= 0) chats[key].splice(i, 1); }
+      /* ---- Understanding: Gemini function calling (server) → offline router + parser ---- */
+      function setAiBadge(state) {
+        const b = $('#wb-ai'); if (!b) return;
+        b.textContent = state === 'ai' ? 'Gemini AI' : 'Offline parser';
+        b.title = state === 'ai' ? 'Gemini samajh raha hai (server par)' : 'GEMINI_API_KEY nahi hai — offline parser';
+        b.className = `text-[11px] font-bold px-2 py-1 rounded-full ${state === 'ai' ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-500'}`;
       }
-      function setAiBadge(on) { const b = $('#wb-ai'); if (b) { b.textContent = on ? 'AI + Smart parser' : 'Smart parser'; b.className = `text-[11px] font-bold px-2 py-1 rounded-full ${on ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-500'}`; } }
+      async function think(text) {
+        if (!aiOff) {
+          const history = chats[key].filter((x) => typeof x.text === 'string' && !x.kind).slice(-7, -1).map((x) => ({ from: x.from, text: x.text }));
+          const typing = { from: 'bot', kind: 'typing' }; chats[key].push(typing); drawMsgs();
+          try {
+            const r = await Promise.race([
+              PK.api('ai-chat', { message: text, client_id: String(c.id), history }),
+              new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('AI timeout'), { code: 'AI_TIMEOUT' })), 20000)),
+            ]);
+            setAiBadge('ai');
+            if (Array.isArray(r.calls) && r.calls.length) return { calls: r.calls, ai: true };
+          } catch (e) {
+            if (e.code === 'NO_AI' || e.status === 501 || e.status === 404) { aiOff = true; setAiBadge('off'); }
+            else if (e.code === 'AI_KEY') { aiOff = true; setAiBadge('off'); setNote('Gemini key kaam nahi kar rahi — offline parser chal raha hai (Super Admin → Server check dekhiye).'); }
+            else if (e.status === 400 || e.status === 403) return { calls: [{ name: 'reply', args: { text: `❌ ${e.message}` } }], ai: false };
+            else setNote('AI abhi busy hai — offline parser se samjha.');
+          } finally { const i = chats[key].indexOf(typing); if (i >= 0) chats[key].splice(i, 1); }
+        }
+        const routed = PK.botActions.route(text);
+        if (routed) return { calls: [routed], ai: false };
+        return { calls: [{ name: '_parsed', res: P().parse(text, ctx()) }], ai: false };
+      }
+
+      /** Runs one understood action: sale / payment cards here, everything else via bot-actions.js */
+      async function dispatch(call, text, ai) {
+        const a = call.args || {};
+        switch (call.name) {
+          case 'reply': push({ from: 'bot', text: String(a.text || '') }); return;
+          case 'create_sale': {
+            const mode = a.payment_mode || 'unspecified';
+            const res = P().fromStructured({ intent: 'sale', party_name: a.party_name, payment_mode: mode === 'udhaar' ? 'credit' : mode === 'cash' || mode === 'online' ? 'cash' : null,
+              lines: (a.items || []).map((l) => ({ item: l.item_name, qty: l.qty, unit: l.unit, amount: l.rate ?? l.line_total ?? null, amount_kind: l.rate ? 'rate' : l.line_total ? 'total' : null })) }, text || '', ctx());
+            res.ai = !!ai;
+            if (res.intent === 'unknown') { push({ from: 'bot', text: 'Kaunsa maal aur kitna? Jaise "Ramesh ko 10 bori cement 380 ka diya".' }); return; }
+            res.party.newName = null;
+            res.payMode = mode === 'udhaar' ? 'udhaar' : 'ask';
+            res.cash = mode === 'cash' || mode === 'online';
+            res.paidNow = mode === 'partial' && a.amount_paid ? a.amount_paid : null;
+            res.payHint = mode === 'online' ? 'upi' : 'cash';
+            push({ from: 'bot', kind: 'confirm', status: 'pending', data: res });
+            return;
+          }
+          case 'record_payment': {
+            const res = P().fromStructured({ intent: 'payment', party_name: a.party_name, amount: a.amount }, text || '', ctx());
+            res.intent = 'payment'; res.ai = !!ai; res.mode = a.mode || 'cash'; res.party.newName = null;
+            if (!res.party.spoken) { push({ from: 'bot', text: 'Kis party ne paise diye? Jaise "Ramesh ne 2000 jama kiye".' }); return; }
+            push({ from: 'bot', kind: 'confirm', status: 'pending', data: res });
+            return;
+          }
+          case '_parsed': {
+            const res = call.res;
+            if (res.intent === 'unknown') {
+              push({ from: 'bot', text: S.items.length ? 'Samajh nahi aaya 🙏 Jaise boliye: "Ramesh ko 10 bori cement 380 ka diya", "cement ka stock", "Ramesh ka udhaar kitna hai" — ya "help" likhiye.' : 'Pehle godown aur item banaiye — jaise "naya godown Main banao", phir "naya item cement 100 bori 380 rate". "help" likhiye poori list ke liye.' });
+              return;
+            }
+            if (res.intent === 'payment' && !res.amount) { push({ from: 'bot', text: 'Kitne paise mile? Amount ke saath boliye — "Ramesh ne 2000 jama kiye".' }); return; }
+            res.party.newName = null;
+            res.payMode = res.credit ? 'udhaar' : 'ask';   // Case A: "udhaar" spoken → credit · Case B: ask how much was paid
+            push({ from: 'bot', kind: 'confirm', status: 'pending', data: res });
+            return;
+          }
+          default:
+            if (PK.botActions.has(call.name)) { await PK.botActions.start(call, env, ai); return; }
+            push({ from: 'bot', text: 'Yeh abhi nahi kar sakta 🙏 "help" likhiye.' });
+        }
+      }
+
+      /* Shared context for bot-actions.js — always the shop being viewed */
+      const env = {
+        c, S, ui,
+        msgs: () => chats[key],
+        push, draw: () => drawMsgs(),
+        dispatch: (call) => dispatch(call, '', false),
+        prefill: (t) => { const i = $('#wb-input'); if (i) { i.value = t; i.focus(); } },
+        refresh: async () => { await PK.loadClientData(); drawKpis(); renderSamples(); drawMsgs(); await loadBills().catch(() => {}); },
+      };
 
       async function send(text) {
         text = String(text || '').trim();
@@ -582,26 +663,26 @@
         push({ from: 'me', text });
         const lt = P().toRoman(text).toLowerCase().trim();
         const pending = () => { for (let i = chats[key].length - 1; i >= 0; i--) if (chats[key][i].status === 'pending') return i; return -1; };
-        if (/^(1|haan|ha|han|yes|ok|haan ji)$/.test(lt)) { const p = pending(); p >= 0 ? decide(p, true) : push({ from: 'bot', text: 'Koi entry confirm ke liye pending nahi hai.' }); return; }
-        if (/^(2|nahi|nahin|na|no|cancel)$/.test(lt)) { const p = pending(); p >= 0 ? decide(p, false) : push({ from: 'bot', text: 'Koi entry pending nahi hai.' }); return; }
-        const res = await understand(text);
-        if (res.intent === 'unknown') {
-          push({ from: 'bot', text: S.items.length ? 'Samajh nahi aaya 🙏 Party, item aur quantity boliye — jaise "Ramesh ko 10 bori cement 380 ka diya" ya "Ramesh ne 2000 jama kiye".' : 'Pehle "Stock & Warehouses" mein warehouse aur items add kariye, phir bill banaiye.' });
-          return;
-        }
-        if (res.intent === 'payment' && !res.amount) { push({ from: 'bot', text: 'Kitne paise mile? Amount ke saath boliye — "Ramesh ne 2000 jama kiye".' }); return; }
-        res.party.newName = null;
-        res.payMode = res.credit ? 'udhaar' : 'ask';   // Case A: "udhaar" spoken → credit · Case B: ask how much was paid
-        push({ from: 'bot', kind: 'confirm', status: 'pending', data: res });
+        if (/^(1|haan|ha|han|haa|yes|ok|okay|haan ji|ji haan|save|confirm)$/.test(lt)) { const p = pending(); p >= 0 ? decide(p, true) : push({ from: 'bot', text: 'Koi entry confirm ke liye pending nahi hai.' }); return; }
+        if (/^(2|nahi|nahin|na|no|cancel|rehne do)$/.test(lt)) { const p = pending(); p >= 0 ? decide(p, false) : push({ from: 'bot', text: 'Koi entry pending nahi hai.' }); return; }
+        const r = await think(text);
+        for (const call of r.calls) await dispatch(call, text, r.ai);
       }
 
       function samples() {
-        const it = scopedItems(), p = S.parties;
-        if (!it.length || !p.length) return [];
+        const it = scopedItems(), p = S.parties, out = [];
         const pn = (i) => String(p[i % p.length].name).split(' ')[0];
-        const out = [`${pn(0)} ko 10 ${it[0].unit || 'piece'} ${it[0].name} ${num(it[0].rate) || 100} ka diya`];
-        if (it[1]) out.push(`aaj ${pn(1)} ko 2 ${it[1].unit || ''} ${it[1].name} aur 1 ${it[0].unit || ''} ${it[0].name} cash`);
-        if (p.length) out.push(`${pn(0)} ne 500 jama kiye`);
+        if (it.length && p.length) {
+          out.push(`${pn(0)} ko 10 ${it[0].unit || 'piece'} ${it[0].name} ${num(it[0].rate) || 100} ka diya`);
+          if (it[1]) out.push(`aaj ${pn(1)} ko 2 ${it[1].unit || ''} ${it[1].name} aur 1 ${it[0].unit || ''} ${it[0].name} cash`);
+          out.push(`${pn(0)} ne 500 jama kiye`);
+        }
+        if (it.length) out.push(`${it[0].name} ka stock kitna hai`);
+        if (p.length) out.push(`${pn(0)} ka udhaar kitna hai`);
+        if (!S.warehouses.length) out.push('naya godown Main Godown banao');
+        else if (!it.length) out.push('naya item cement 100 bori 380 rate');
+        if (!p.length) out.push('nayi party Sharma Traders 9876543210');
+        out.push('help');
         return out;
       }
       function renderSamples() {
@@ -611,8 +692,16 @@
         box.querySelectorAll('button').forEach((b) => (b.onclick = () => send(b.textContent)));
       }
       $('#wb-form').onsubmit = (e) => { e.preventDefault(); stopVoice(); setNote(''); send($('#wb-input').value); };
+      const onEdit = (e) => {
+        const t = e.target;
+        if (t.dataset.baF !== undefined) return PK.botActions.input(t, env);
+        if (t.dataset.pamt !== undefined) { const m = chats[key][Number(t.dataset.pamt)]; if (m && m.data) m.data.amount = num(t.value); }
+        if (t.dataset.pmode !== undefined) { const m = chats[key][Number(t.dataset.pmode)]; if (m && m.data) m.data.mode = t.value; }
+      };
+      msgsEl.addEventListener('input', onEdit);
+      msgsEl.addEventListener('change', onEdit);
 
-      /* Voice: Web Speech API (hi-IN) → demo fallback */
+      /* Voice: Web Speech API (hi-IN or en-IN, switch with the हिं / EN button) → demo fallback */
       let mode = 'idle', rec = null, demoT = null, webBlocked = false;
       const micBtn = $('#wb-mic'), listenEl = $('#wb-listen'), inputEl = $('#wb-input');
       function setNote(t) { const n = $('#wb-note'); if (!n) return; n.textContent = t; n.classList.toggle('hidden', !t); }
@@ -629,6 +718,16 @@
         setNote(note); setMode('demo'); clearTimeout(demoT);
         demoT = setTimeout(() => { setMode('idle'); inputEl.value = s[Math.floor(Math.random() * s.length)]; inputEl.focus(); }, 1400);
       }
+      const langBtn = $('#wb-lang');
+      function drawLang() {
+        const hi = ui.lang === 'hi-IN';
+        langBtn.textContent = hi ? 'हिं' : 'EN';
+        langBtn.title = hi ? 'Voice: Hindi (hi-IN) — badalne ke liye dabaiye' : 'Voice: English (en-IN) — badalne ke liye dabaiye';
+        langBtn.setAttribute('aria-label', hi ? 'Voice language Hindi, tap for English' : 'Voice language English, tap for Hindi');
+        micBtn.setAttribute('aria-label', hi ? 'Speak in Hindi' : 'Speak in English');
+      }
+      langBtn.onclick = () => { ui.lang = ui.lang === 'hi-IN' ? 'en-IN' : 'hi-IN'; try { localStorage.setItem('pk-mic-lang', ui.lang); } catch (e) { /* ignore */ } drawLang(); if (mode === 'web') stopVoice(); };
+      drawLang();
       function stopVoice() { if (mode === 'web' && rec) { try { rec.stop(); } catch (e) { setMode('idle'); } } }
       micBtn.onclick = () => {
         if (mode === 'demo') return;
@@ -636,7 +735,7 @@
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (!SR) return demo('Voice not supported in this browser - using demo voice');
         if (webBlocked) return demo('Mic blocked in preview - using demo voice');
-        try { rec = new SR(); rec.lang = 'hi-IN'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1; }
+        try { rec = new SR(); rec.lang = ui.lang; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1; }
         catch (e) { webBlocked = true; return demo('Mic blocked in preview - using demo voice'); }
         let failed = false;
         rec.onresult = (e) => { let fin = '', interim = ''; for (let i = 0; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) fin += r[0].transcript; else interim += r[0].transcript; } inputEl.value = (fin + ' ' + interim).replace(/\s+/g, ' ').trim(); };
@@ -661,7 +760,8 @@
       } catch (e) { /* optional */ }
       PK.onLeave(() => { clearTimeout(demoT); try { rec && rec.abort(); } catch (e) {} if (channel) PK.sb.removeChannel(channel); });
 
-      if (aiOff) setAiBadge(false);
+      setAiBadge(aiOff ? 'off' : 'ai');
+      if (!aiChecked) { aiChecked = true; PK.api('ai-chat', { action: 'status' }).then((r) => { aiOff = !r.ai; setAiBadge(r.ai ? 'ai' : 'off'); }).catch((e) => { if (e.status === 404 || e.status === 501) { aiOff = true; setAiBadge('off'); } }); }
       drawKpis(); renderSamples(); drawMsgs();
       await loadBills();
     },

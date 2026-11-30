@@ -38,6 +38,21 @@
     return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), h, Number(m[5]), Number(m[6]));
   }
 
+  /** Used by the WhatsApp chat: loads one invoice of the active shop and opens "Generate E-Way Bill" in place. */
+  PK.ewayFor = async (invoiceNo) => {
+    const c = PK.client(); if (!c || !invoiceNo) return null;
+    const rows = await PK.db.run(PK.sb.from('bills').select('*').eq('client_id', c.id).eq('invoice_no', invoiceNo));
+    return toInvoices(rows)[0] || null;
+  };
+  PK.ewayGenerate = async (invoiceNo, onDone) => {
+    const inv = await PK.ewayFor(invoiceNo);
+    if (!inv) return PK.toast('Bill nahi mila', 'error');
+    if (active(inv)) { PK.toast(`E-Way Bill ${inv.eway_bill_no} pehle se bana hai`); return showSlip(inv); }
+    generateForm(inv, onDone);
+  };
+  PK.ewayActive = (inv) => active(inv);
+  PK.EWB_PORTAL = 'https://ewaybillgst.gov.in/';
+
   PK.register('eway', {
     async render(root) {
       const c = PK.client();
@@ -125,7 +140,7 @@
     el.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => { document.querySelector('.modal-wrap [data-close]')?.click(); PK.show(b.dataset.go); }));
   }
 
-  function generateForm(inv) {
+  function generateForm(inv, onDone) {
     const m = PK.modal({ title: 'Generate E-Way Bill', body: `
       <div class="bg-slate-50 rounded-lg p-3 text-sm mb-4">
         <div><b>${esc(inv.party_name)}</b> · ${esc(PK.u.fmtDate(inv.sale_date))} · <span class="font-mono">${esc(inv.invoice_no || '')}</span></div>
@@ -157,6 +172,7 @@
         Object.assign(inv, r);
         m.close();
         PK.toast(`E-Way Bill ${r.eway_bill_no} ban gaya`);
+        if (onDone) { onDone(inv); showSlip(inv); return; }   // opened from the chat: stay on the chat screen
         await PK.show('eway');
         showSlip(inv);
       } catch (x) {

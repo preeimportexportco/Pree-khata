@@ -1,7 +1,7 @@
-# Pree Khata v4 — Billing, Stock & E-Way Bill portal (production) 
+# Pree Khata v5 — Billing, Stock & E-Way Bill portal (production)
 
 Static frontend (Tailwind + Supabase JS, no build step) + Vercel API functions in `/api`.
-**No demo data anywhere** — clients, warehouses, items, parties and staff are added from the app. 
+**No demo data anywhere** — clients, warehouses, items, parties and staff are added from the app.
 
 ```
 index.html          app shell (sidebar, header, login screen container)
@@ -10,6 +10,7 @@ config.js           Supabase client, roles, router, fresh-token API helper, Serv
 shell.js            mobile sidebar, global search, notification bell
 auth.js             login: User/Client/Staff  +  "Login as admin" (email or admin username)
 parser.js           natural Hindi / Hinglish / English bill understanding (offline, instant)
+bot-actions.js      WhatsApp chat actions + cards (stock, item, rate, godown, party, udhaar, staff, E-Way) + offline router
 whatsapp-bot.js     Dashboard: shop hero, KPIs, Voice/Chat Billing, Live Bills (Collect · Print · Edit · Delete)
 masters.js          Stock & Warehouses (add/edit/delete) · Parties / Udhaar (add/edit/delete, jama, reminder)
 reports.js          Warehouse / Day / Staff / Client sales · Warehouse stock
@@ -20,10 +21,13 @@ appearance.js       Super Admin: 8 themes, custom colours, .json/.css import/exp
 api/admin.js        clients create/delete, owner logins, admin accounts, E-Way config + test
 api/staff.js        staff logins (owner: own shop only)
 api/eway.js         NIC E-Way Bill via GSP (or simulator)
-api/parse-bill.js   optional Gemini bill understanding (fallback = parser.js)
+api/ai-chat.js      Gemini function calling for the WhatsApp chat (fallback = offline parser)
 api/health.js       configuration check (no secrets returned)
 api/_lib/common.js  token verification + env checks      api/_lib/nic-ewb.js  NIC encryption + config
+api/_lib/gemini.js  Gemini REST helper + key check (server only)
 supabase/setup.sql           run first (safe to re-run)
+supabase/v5-upgrade.sql      v5: purchase rate column + udhaar function + permissions (run once if you already ran an older setup.sql)
+supabase/fix-grants.sql      table permissions for the API (fixes "permission denied for table …")
 supabase/fix-admin.sql       make preeimportexportco@gmail.com the Super Admin
 supabase/clean-demo-data.sql wipe all demo/test business data, keep admins
 ```
@@ -32,6 +36,7 @@ supabase/clean-demo-data.sql wipe all demo/test business data, keep admins
 1. SQL Editor → run **`supabase/setup.sql`** (v4; re-run safe, inserts no demo data).
 2. Authentication → Users → Add user → `preeimportexportco@gmail.com` + password (Auto Confirm).
 3. Run **`supabase/fix-admin.sql`**.
+   - If you ever see **"permission denied for table profiles"** (or any table), run **`supabase/fix-grants.sql`** once. New Supabase projects (since 2026) no longer give the API access to new tables automatically. `setup.sql` now includes these grants too, and running it again is safe.
 4. *(Optional, once)* Run **`supabase/clean-demo-data.sql`** to remove old demo clients (e.g. Gupta Traders), bills, items, warehouses, parties and staff logins. Admins are kept. It stops safely if the admin is missing.
 5. Authentication → Sign In / Providers → Email → turn **off** "Allow new users to sign up".
 6. *(Optional)* Database → Publications → `supabase_realtime` → enable `bills` (live refresh).
@@ -46,8 +51,8 @@ supabase/clean-demo-data.sql wipe all demo/test business data, keep admins
 | `SUPABASE_URL` | exactly the same URL as in `config.js`, e.g. `https://abcdefghijklmnopqrst.supabase.co` (no `/rest/v1`, no trailing `/`) |
 | `SUPABASE_SERVICE_ROLE_KEY` | the **secret** key (`sb_secret_…` or legacy `service_role`) of the **same** project |
 | `LOGIN_EMAIL_DOMAIN` | `login.preekhata.app` (must equal `PK.LOGIN_DOMAIN` in config.js) |
-| `GEMINI_API_KEY` | *(optional)* Google AI Studio key for AI bill understanding |
-| `GEMINI_MODEL` | *(optional)* default `gemini-3.6-flash` (falls back to 3.5 / 2.5 flash) |
+| `GEMINI_API_KEY` | *(recommended)* Google AI Studio key — the WhatsApp chat understands messy voice/text with Gemini function calling. Stays on the server, never sent to browsers |
+| `GEMINI_MODEL` | *(optional)* default `gemini-2.5-flash` (if Google retires it, the app tries newer flash models) |
 | `EWB_*` | *(optional)* see section 6 — or fill the panel instead |
 
 ### "Session expired" fixed
@@ -109,3 +114,25 @@ Bills are stamped SIMULATOR / GSP SANDBOX / NIC LIVE, so test bills are never mi
 - **Fonts:** Inter, Poppins, Plus Jakarta Sans, Roboto, Noto Sans, any Google Fonts URL, or upload `.ttf/.otf/.woff/.woff2` (max 1 MB).
 - **Saving:** settings are saved in `app_settings.appearance` and apply to everyone, including the login page. Preview changes stay on your screen only until you click **Save for everyone**.
 - **Brand:** Super Admin → *Change my logo / name* · *Reset logo & name*.
+
+
+## WhatsApp chat (voice + text) — v5
+Everything happens inside the chat on the Dashboard; the shop never has to leave it.
+- **Mic**: tap **हिं / EN** to switch voice between Hindi (`hi-IN`) and English (`en-IN`). Typing always works too.
+- **Greeting and every action use the shop being viewed** — the owner's own shop, or the shop the Super Admin opened with *Login as Client*.
+- **Gemini** (`/api/ai-chat`): the server sends the message + this shop's item / party / godown names to Gemini with 14 functions and returns the chosen actions. The browser shows a card; nothing is saved until you press Save or say **"haan" / "1"** ("nahi" / "2" cancels). Without `GEMINI_API_KEY` the offline router + parser handle the same commands.
+- **Server check** (Super Admin) now verifies the Gemini key and shows setup steps if it is missing.
+
+| Say / type (examples) | What happens |
+|---|---|
+| `Ramesh ko 10 bori cement 380 ka diya` · `… cash` · `… online` · `… 2000 diye baaki udhaar` · `… udhaar` | Bill card → stock minus, udhaar updated → **Bill card** with Print · Share · Generate E-Way Bill · E-Way portal |
+| `Ramesh ne 2000 jama kiye` | Payment card (amount + Cash/UPI/Bank editable) |
+| `Ramesh ka udhaar kitna hai` · `sab ka udhaar` · `Ramesh ke khate mein 5000 udhaar jodo` | Balance + pending bills + reminder · list of dues · manual udhaar |
+| `cement ka stock` · `kam stock dikhao` · `poora stock` | Live stock |
+| `naya item tiles 50 box 450 rate` · `cement ka rate 400 kar do` · `cement ka purchase rate 350 kar do` | Add item · change rate (fuzzy name match, all godowns) |
+| `naya godown Sadar banao` · `sab godown dikhao` | Godowns |
+| `nayi party Sharma Traders 9876543210` · `sab party dikhao` | Parties (phone, GSTIN, address, pincode) |
+| `naya staff Suresh banao` | Staff User ID + password created on the server (owner / admin only), shown once with Copy + WhatsApp |
+| `e-way bill banao` · `Ramesh ke bill ka e-way bill` · `e-way portal kholo` | Generate in-app (NIC/GSP or simulator) or open ewaybillgst.gov.in with the bill details **copied** — the government portal has no pre-fill link, so you paste them there |
+
+**Upgrading from v4:** run `supabase/v5-upgrade.sql` once (adds `items.purchase_rate` and `pk_add_udhaar`). Until then, adding udhaar from chat and purchase rates show a message asking you to run it; everything else works.
