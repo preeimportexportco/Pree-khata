@@ -8,8 +8,8 @@ window.PK = window.PK || {};
   'use strict';
 
   /* ---------- 1. Supabase credentials ---------- */
-  const SUPABASE_URL = 'https://vwkavmngvqjrfiiksml.supabase.co';
-  const SUPABASE_KEY = 'PASTE_YOUR_SB_PUBLISHABLE_KEY_HERE'; // publishable / anon key only — never the service_role key
+  const SUPABASE_URL = 'https://qkyznuktlhdsvymxgjua.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_yRC9zhU94huCvEDarFwMHQ_EmdkNW98';
 
   // Client logins use a User ID; Supabase Auth needs an email, so "sharma" becomes "sharma@<LOGIN_DOMAIN>".
   // MUST match LOGIN_EMAIL_DOMAIN in Vercel env (default below). No emails are ever sent to it.
