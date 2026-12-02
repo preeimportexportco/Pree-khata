@@ -1,0 +1,181 @@
+// POST /api/ai-chat — understands one WhatsApp-simulator message (voice or text, Hindi / Hinglish / English)
+// with Gemini Function Calling and returns the actions to run. The browser then shows a card for each
+// action and saves it with the user's own login (Row Level Security), so nothing here writes data.
+//
+// body: { action?: 'status', message, client_id, history?: [{ from: 'me'|'bot', text }] }
+// Scoping: Super Admin must send client_id (the shop being viewed). Shop owners / staff are ALWAYS
+// limited to their own shop — any client_id they send is ignored.
+import { handler, getCaller, serviceClient, HttpError } from './_lib/common.js';
+import { geminiGenerate, geminiKey, geminiModels } from './_lib/gemini.js';
+
+const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+const S = (description, extra = {}) => ({ type: 'STRING', description, ...extra });
+const N = (description) => ({ type: 'NUMBER', description });
+
+export const TOOLS = [
+  { name: 'create_sale', description: 'Make a sale bill / invoice: goods sold to a party (customer). Deducts stock and updates udhaar.',
+    parameters: { type: 'OBJECT', properties: {
+      party_name: S('Buyer / customer name. Use the exact KNOWN PARTIES name when it clearly refers to one.'),
+      items: { type: 'ARRAY', description: 'Goods sold', items: { type: 'OBJECT', properties: {
+        item_name: S('Product. Use the exact SHOP ITEMS name when it clearly refers to one, else the spoken name.'),
+        qty: N('Quantity sold'), unit: S('Unit spoken (bori, carton, kg, piece...)'),
+        rate: N('Price PER UNIT if spoken ("380 ka", "@50", "rate 65", "per piece")'),
+        line_total: N('Whole amount for this line if spoken as a total ("total 2500", "kul", "mein")') }, required: ['item_name'] } },
+      payment_mode: S('cash = paid fully in cash/nakad; online = paid fully by UPI/GPay/PhonePe/Paytm/bank; udhaar = credit/baaki/udhaar; partial = some money paid now; unspecified = not said', { enum: ['cash', 'online', 'udhaar', 'partial', 'unspecified'] }),
+      amount_paid: N('Money received now, only for partial payment') }, required: ['items'] } },
+  { name: 'record_payment', description: 'Money RECEIVED from a party against their udhaar ("Ramesh ne 2000 jama kiye", "received 5000 from X").',
+    parameters: { type: 'OBJECT', properties: { party_name: S('Party who paid'), amount: N('Amount received'), mode: S('Payment mode', { enum: ['cash', 'upi', 'bank', 'other'] }) }, required: ['party_name', 'amount'] } },
+  { name: 'add_udhaar', description: 'Add old dues / manual udhaar to a party WITHOUT a bill ("Ramesh ke khate mein 5000 udhaar jodo", "opening balance").',
+    parameters: { type: 'OBJECT', properties: { party_name: S('Party'), amount: N('Amount to add to udhaar'), note: S('Reason, optional') }, required: ['party_name', 'amount'] } },
+  { name: 'check_udhaar', description: 'Show pending udhaar / balance of one party, or of all parties when no party is named ("kiska kitna baaki hai").',
+    parameters: { type: 'OBJECT', properties: { party_name: S('Party name; leave empty for all parties') } } },
+  { name: 'check_stock', description: 'Show live stock of one item, low-stock items, or the whole inventory.',
+    parameters: { type: 'OBJECT', properties: { item_name: S('Item to check; empty for all items'), low_only: { type: 'BOOLEAN', description: 'true when asking for low / kam / khatam stock' }, warehouse_name: S('Godown to filter, optional') } } },
+  { name: 'add_item', description: 'Add a NEW item / product to stock.',
+    parameters: { type: 'OBJECT', properties: { item_name: S('New item name'), rate: N('Selling rate per unit'), purchase_rate: N('Purchase / kharid rate, optional'),
+      opening_stock: N('Opening stock quantity'), unit: S('Unit (Bori, Bag, Kg, Piece, Carton, Box, Litre...)'), warehouse_name: S('Godown / warehouse'),
+      gst_percent: N('GST % (0, 5, 12, 18, 28)'), hsn_code: S('HSN code, optional') }, required: ['item_name'] } },
+  { name: 'update_item_rate', description: 'Change the selling and/or purchase rate of an EXISTING item ("cement ka rate 400 kar do").',
+    parameters: { type: 'OBJECT', properties: { item_name: S('Existing item (exact SHOP ITEMS name when clear)'), sale_rate: N('New selling rate'), purchase_rate: N('New purchase rate') }, required: ['item_name'] } },
+  { name: 'add_warehouse', description: 'Create a new warehouse / godown.',
+    parameters: { type: 'OBJECT', properties: { name: S('Godown name'), address: S('Location / address, optional') }, required: ['name'] } },
+  { name: 'list_warehouses', description: 'List all warehouses / godowns of the shop.' },
+  { name: 'add_party', description: 'Add a new buying party / customer.',
+    parameters: { type: 'OBJECT', properties: { name: S('Party name'), phone: S('Mobile number'), gstin: S('15-character GSTIN'), address: S('Address / city') }, required: ['name'] } },
+  { name: 'list_parties', description: 'List or search parties / customers.',
+    parameters: { type: 'OBJECT', properties: { search: S('Name or phone to search; empty for all') } } },
+  { name: 'add_staff', description: 'Create a staff member with their own login User ID and password.',
+    parameters: { type: 'OBJECT', properties: { staff_name: S('Staff person name'), login_id: S('Desired User ID, only if spoken'), password: S('Desired password, only if spoken') }, required: ['staff_name'] } },
+  { name: 'eway_bill', description: 'E-Way Bill: generate it for a bill, or open the government E-Way Bill portal.',
+    parameters: { type: 'OBJECT', properties: { invoice_no: S('Bill / invoice number if spoken'), party_name: S('Party whose latest bill needs the E-Way Bill'), open_portal: { type: 'BOOLEAN', description: 'true if the user only wants to open the govt portal' } } } },
+  { name: 'reply', description: 'Answer greetings, questions or ask ONE short clarifying question when nothing else fits. Reply in the user\'s language (Hinglish in Roman script by default).',
+    parameters: { type: 'OBJECT', properties: { text: S('Short reply') }, required: ['text'] } },
+];
+const NAMES = new Set(TOOLS.map((t) => t.name));
+
+function systemPrompt(ctx) {
+  const today = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' });
+  return `You are the billing assistant inside the WhatsApp-style chat of the Indian shop "${ctx.shop}". Today is ${today}.
+The user is ${ctx.role === 'staff' ? 'a staff member' : 'the shop owner (or Pree Khata support acting for the owner)'}. Messages are short, often voice-typed in Hindi (Devanagari), Hinglish or English, with typos and missing words.
+ALWAYS answer by calling one or more functions. Never write plain text outside the reply function.
+Rules:
+- Work ONLY with this shop's data listed below. Map spoken names to the exact listed name when it clearly refers to it (spelling / pronunciation / transliteration mistakes are common: "simant"→"Cement", "rames"→"Ramesh Kumar"). If nothing matches, keep the spoken name — the app will offer "add new".
+- Numbers: ek=1, do=2, teen=3, char=4, paanch=5, das=10, bees=20, pachas=50, sau=100, dedh sau=150, dhai sau=250, hazaar=1000, "das hazaar"=10000, lakh=100000, 1.5k=1500.
+- Ignore filler words (aaj, kal, maine, humne, ko, ka, ke, ki, diya, diye, bheja, becha, bill banao, bhai, ji, rupaye, rs).
+- "X ko ... diya / becha / bill" = create_sale for party X. "X ne ... diye / jama / mile" with only money = record_payment.
+- payment_mode: udhaar/baaki/credit → udhaar; cash/nakad → cash; UPI/GPay/PhonePe/Paytm/online/bank → online; "X ne 2000 diye baaki udhaar" inside a sale → partial with amount_paid 2000; not said → unspecified.
+- Never invent rates, phone numbers, GSTIN, passwords or quantities that were not said — leave them out.
+- Several requests in one message → call several functions in order.
+- If the request is unclear, call reply with ONE short question.
+SHOP ITEMS (name | unit | rate | godown | stock): ${JSON.stringify(ctx.items)}
+KNOWN PARTIES: ${JSON.stringify(ctx.parties)}
+GODOWNS: ${JSON.stringify(ctx.warehouses)}
+${ctx.history ? `RECENT CHAT (oldest first):\n${ctx.history}` : ''}`;
+}
+
+/** Keeps only known functions and well-formed values. */
+export function sanitizeCall(name, a) {
+  a = a && typeof a === 'object' ? a : {};
+  const s = (v, n = 80) => (v === undefined || v === null || v === '' ? undefined : clip(v, n) || undefined);
+  const n = (v) => { const x = Number(String(v ?? '').replace(/[,₹\s]/g, '')); return Number.isFinite(x) && x > 0 ? Math.round(x * 1000) / 1000 : undefined; };
+  const b = (v) => v === true || v === 'true';
+  const out = {};
+  switch (name) {
+    case 'create_sale':
+      out.party_name = s(a.party_name, 60);
+      out.items = (Array.isArray(a.items) ? a.items : []).slice(0, 25).filter((l) => l && l.item_name).map((l) => ({ item_name: s(l.item_name, 100), qty: n(l.qty) || 1, unit: s(l.unit, 20), rate: n(l.rate), line_total: n(l.line_total) }));
+      out.payment_mode = ['cash', 'online', 'udhaar', 'partial', 'unspecified'].includes(a.payment_mode) ? a.payment_mode : 'unspecified';
+      out.amount_paid = n(a.amount_paid);
+      break;
+    case 'record_payment': out.party_name = s(a.party_name, 60); out.amount = n(a.amount); out.mode = ['cash', 'upi', 'bank', 'other'].includes(a.mode) ? a.mode : 'cash'; break;
+    case 'add_udhaar': out.party_name = s(a.party_name, 60); out.amount = n(a.amount); out.note = s(a.note, 120); break;
+    case 'check_udhaar': out.party_name = s(a.party_name, 60); break;
+    case 'check_stock': out.item_name = s(a.item_name, 100); out.low_only = b(a.low_only); out.warehouse_name = s(a.warehouse_name, 60); break;
+    case 'add_item': Object.assign(out, { item_name: s(a.item_name, 100), rate: n(a.rate), purchase_rate: n(a.purchase_rate), opening_stock: n(a.opening_stock), unit: s(a.unit, 20), warehouse_name: s(a.warehouse_name, 60), gst_percent: [0, 5, 12, 18, 28].includes(Number(a.gst_percent)) ? Number(a.gst_percent) : undefined, hsn_code: s(a.hsn_code, 12) }); break;
+    case 'update_item_rate': Object.assign(out, { item_name: s(a.item_name, 100), sale_rate: n(a.sale_rate), purchase_rate: n(a.purchase_rate) }); break;
+    case 'add_warehouse': out.name = s(a.name, 60); out.address = s(a.address, 160); break;
+    case 'list_warehouses': break;
+    case 'add_party': Object.assign(out, { name: s(a.name, 60), phone: s(String(a.phone ?? '').replace(/[^\d+]/g, ''), 15), gstin: s(String(a.gstin ?? '').replace(/\s/g, '').toUpperCase(), 15), address: s(a.address, 160) }); break;
+    case 'list_parties': out.search = s(a.search, 60); break;
+    case 'add_staff': Object.assign(out, { staff_name: s(a.staff_name, 40), login_id: s(String(a.login_id ?? '').toLowerCase().replace(/\s+/g, '.'), 32), password: s(a.password, 64) }); break;
+    case 'eway_bill': Object.assign(out, { invoice_no: s(String(a.invoice_no ?? '').toUpperCase().replace(/\s/g, ''), 30), party_name: s(a.party_name, 60), open_portal: b(a.open_portal) }); break;
+    case 'reply': out.text = s(a.text, 600) || 'Ji, batayiye kya karna hai?'; break;
+    default: return null;
+  }
+  for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+  return out;
+}
+
+export function callsFrom(json) {
+  const parts = (json && json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts) || [];
+  const calls = [];
+  for (const p of parts) {
+    if (p.functionCall && NAMES.has(p.functionCall.name)) {
+      const args = sanitizeCall(p.functionCall.name, p.functionCall.args);
+      if (args) calls.push({ name: p.functionCall.name, args });
+    }
+  }
+  if (!calls.length) {
+    const txt = parts.map((p) => p.text || '').join(' ').trim();
+    calls.push({ name: 'reply', args: { text: clip(txt, 600) || 'Maaf kijiye, samajh nahi aaya. Dobara boliye — jaise "Ramesh ko 10 bori cement 380 ka diya".' } });
+  }
+  return calls.slice(0, 6);
+}
+
+/** Which shop may this caller act on? */
+export async function resolveShop(sb, caller, body) {
+  const role = caller.profile.role;
+  let clientId;
+  if (role === 'admin') {
+    clientId = body.client_id;
+    if (clientId === undefined || clientId === null || clientId === '') throw new HttpError(400, 'Pehle "Login as Client" se ek shop kholiye');
+  } else if (role === 'client' || role === 'staff') clientId = caller.profile.client_id;
+  else throw new HttpError(403, 'Not allowed');
+  const { data: client, error } = await sb.from('clients').select('id,business_name,plan_status').eq('id', clientId).maybeSingle();
+  if (error) throw new HttpError(500, error.message);
+  if (!client) throw new HttpError(404, 'Shop not found');
+  if (role !== 'admin' && client.plan_status === 'Suspended') throw new HttpError(403, 'Account suspended — contact Pree Khata');
+  return client;
+}
+
+export default handler(async (req, body) => {
+  const caller = await getCaller(req);
+  if (body.action === 'status') return { ai: !!geminiKey(), model: geminiKey() ? geminiModels()[0] : null };
+  if (!geminiKey()) { const e = new HttpError(501, 'Gemini AI is not configured — add GEMINI_API_KEY in Vercel and Redeploy'); e.code = 'NO_AI'; throw e; }
+
+  const message = clip(body.message, 800);
+  if (!message) throw new HttpError(400, 'message required');
+  const sb = serviceClient();
+  const client = await resolveShop(sb, caller, body);
+
+  // This shop's data only (server key + explicit client_id filter)
+  const [wh, it, pa] = await Promise.all([
+    sb.from('warehouses').select('id,name').eq('client_id', client.id).limit(100),
+    sb.from('items').select('name,unit,rate,stock,warehouse_id').eq('client_id', client.id).limit(500),
+    sb.from('parties').select('name').eq('client_id', client.id).limit(500),
+  ]);
+  for (const r of [wh, it, pa]) if (r.error) throw new HttpError(500, r.error.message);
+  const whName = Object.fromEntries((wh.data || []).map((w) => [String(w.id), w.name]));
+  const history = (Array.isArray(body.history) ? body.history : []).slice(-6)
+    .map((h) => `${h && h.from === 'me' ? 'User' : 'Assistant'}: ${clip(h && h.text, 200)}`).filter((l) => l.length > 6).join('\n');
+  const ctx = {
+    shop: clip(client.business_name, 80), role: caller.profile.role, history,
+    items: (it.data || []).map((i) => `${clip(i.name, 60)} | ${clip(i.unit, 12)} | ${Number(i.rate) || 0} | ${clip(whName[String(i.warehouse_id)] || '-', 30)} | ${Number(i.stock) || 0}`),
+    parties: (pa.data || []).map((p) => clip(p.name, 50)),
+    warehouses: (wh.data || []).map((w) => clip(w.name, 40)),
+  };
+
+  try {
+    const { model, json } = await geminiGenerate({
+      systemInstruction: { parts: [{ text: systemPrompt(ctx) }] },
+      contents: [{ role: 'user', parts: [{ text: message }] }],
+      tools: [{ functionDeclarations: TOOLS }],
+      toolConfig: { functionCallingConfig: { mode: 'ANY' } },
+      generationConfig: { temperature: 0 },
+    });
+    return { ok: true, model, client_id: client.id, calls: callsFrom(json) };
+  } catch (e) {
+    if (e.code === 'AI_KEY') throw Object.assign(new HttpError(502, `Gemini rejected the request: ${e.message} — check GEMINI_API_KEY in Vercel`), { code: 'AI_KEY' });
+    throw Object.assign(new HttpError(502, `AI busy: ${e.message}`), { code: 'AI_FAIL' });
+  }
+});
