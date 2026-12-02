@@ -1,7 +1,7 @@
 /* =====================================================================
    Pree Khata — whatsapp-bot.js  (Dashboard)
    • Blue shop hero (shop, GST badge, warehouse switcher) + 3 KPI cards
-   • Voice / Chat: Hindi/Hinglish/English (mic hi-IN or en-IN, or typing). Gemini function calling
+   • Voice / Chat: Hindi/Hinglish/English. Mic = MediaRecorder → /api/transcribe (Gemini) → text, or typing. Gemini function calling
      (/api/ai-chat, key stays on the server) decides the action; offline parser.js + bot-actions.js
      router when AI is off. Sale / payment cards here; every other action card in bot-actions.js.
      Everything is scoped to the shop being viewed (PK.client()) — greeting uses the SHOP name.
@@ -691,7 +691,7 @@
         box.innerHTML = s.map((x) => `<button type="button" class="flex-none text-xs bg-slate-50 border border-slate-200 text-slate-600 rounded-full px-3 py-1.5 hover:bg-blue-50 hover:text-wa-dark whitespace-nowrap">${esc(x)}</button>`).join('');
         box.querySelectorAll('button').forEach((b) => (b.onclick = () => send(b.textContent)));
       }
-      $('#wb-form').onsubmit = (e) => { e.preventDefault(); stopVoice(); setNote(''); send($('#wb-input').value); };
+      $('#wb-form').onsubmit = (e) => { e.preventDefault(); if (mode === 'rec') stopRec(true); setNote(''); send($('#wb-input').value); };
       const onEdit = (e) => {
         const t = e.target;
         if (t.dataset.baF !== undefined) return PK.botActions.input(t, env);
@@ -701,54 +701,161 @@
       msgsEl.addEventListener('input', onEdit);
       msgsEl.addEventListener('change', onEdit);
 
-      /* Voice: Web Speech API (hi-IN or en-IN, switch with the हिं / EN button) → demo fallback */
-      let mode = 'idle', rec = null, demoT = null, webBlocked = false;
+      /* Voice: MediaRecorder (Chrome, Edge, Android, iPhone Safari) → /api/transcribe (Gemini, server key)
+         → real transcript in the chat box → normal command flow. No demo / fake text: errors are shown as they are. */
+      const MAX_REC_MS = 20000;
+      const MIME_PREF = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+      let mode = 'idle', recorder = null, stream = null, chunks = [], recStart = 0, recCancel = false, stopT = null, tickT = null;
       const micBtn = $('#wb-mic'), listenEl = $('#wb-listen'), inputEl = $('#wb-input');
-      function setNote(t) { const n = $('#wb-note'); if (!n) return; n.textContent = t; n.classList.toggle('hidden', !t); }
-      function setMode(m) {
-        mode = m; const on = m !== 'idle';
-        micBtn.className = `w-12 h-12 rounded-full grid place-items-center flex-none ${on ? 'bg-red-500 text-white listening' : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'}`;
-        micBtn.setAttribute('aria-pressed', String(on));
-        listenEl.classList.toggle('hidden', !on);
-        listenEl.innerHTML = on ? `<span class="inline-flex items-center gap-2 bg-red-500 text-white text-sm font-semibold rounded-full pl-2 pr-3 py-1"><span class="w-3 h-3 rounded-full bg-white listening"></span>Listening... Boliye...${m === 'demo' ? ' (demo)' : ' <span class="font-normal opacity-90">· rokne ke liye mic dabaiye</span>'}</span>` : '';
+      function setNote(t, tone = 'warn') {
+        const n = $('#wb-note'); if (!n) return;
+        n.textContent = t; n.classList.toggle('hidden', !t);
+        n.className = `px-4 pb-3 -mt-1 text-xs ${tone === 'error' ? 'text-red-700 font-semibold' : 'text-amber-700'} ${t ? '' : 'hidden'}`;
+        n.setAttribute('role', tone === 'error' ? 'alert' : 'status');
       }
-      function demo(note) {
-        const s = samples();
-        if (!s.length) { setNote(`${note.replace(' - using demo voice', '')} — abhi likhkar bill banaiye`); return; }
-        setNote(note); setMode('demo'); clearTimeout(demoT);
-        demoT = setTimeout(() => { setMode('idle'); inputEl.value = s[Math.floor(Math.random() * s.length)]; inputEl.focus(); }, 1400);
+      const voiceError = (t) => setNote(`🎤 ${t}`, 'error');
+      function setMode(m) {
+        mode = m;
+        const rec = m === 'rec', busy = m === 'busy';
+        micBtn.className = `w-12 h-12 rounded-full grid place-items-center flex-none ${rec ? 'bg-red-500 text-white listening' : busy ? 'bg-slate-200 text-slate-500 cursor-wait' : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'}`;
+        micBtn.setAttribute('aria-pressed', String(rec));
+        micBtn.setAttribute('aria-busy', String(busy));
+        listenEl.classList.toggle('hidden', m === 'idle');
+        if (rec) drawTimer();
+        else if (busy) listenEl.innerHTML = '<span class="inline-flex items-center gap-2 bg-slate-700 text-white text-sm font-semibold rounded-full pl-2 pr-3 py-1"><span class="w-3 h-3 rounded-full border-2 border-white border-t-transparent animate-spin"></span>Samajh raha hoon… (voice → text)</span>';
+        else listenEl.innerHTML = '';
+      }
+      function drawTimer() {
+        if (mode !== 'rec') return;
+        const sec = Math.min(MAX_REC_MS, Date.now() - recStart) / 1000;
+        listenEl.innerHTML = `<span class="inline-flex items-center gap-2 bg-red-500 text-white text-sm font-semibold rounded-full pl-2 pr-3 py-1"><span class="w-3 h-3 rounded-full bg-white listening"></span>Recording... Tap mic to stop <span class="font-normal opacity-90 tabular-nums">0:${String(Math.floor(sec)).padStart(2, '0')} / 0:${MAX_REC_MS / 1000}</span></span>`;
       }
       const langBtn = $('#wb-lang');
       function drawLang() {
         const hi = ui.lang === 'hi-IN';
         langBtn.textContent = hi ? 'हिं' : 'EN';
-        langBtn.title = hi ? 'Voice: Hindi (hi-IN) — badalne ke liye dabaiye' : 'Voice: English (en-IN) — badalne ke liye dabaiye';
+        langBtn.title = hi ? 'Voice: Hindi / Hinglish (hi-IN) — badalne ke liye dabaiye' : 'Voice: English (en-IN) — badalne ke liye dabaiye';
         langBtn.setAttribute('aria-label', hi ? 'Voice language Hindi, tap for English' : 'Voice language English, tap for Hindi');
-        micBtn.setAttribute('aria-label', hi ? 'Speak in Hindi' : 'Speak in English');
+        micBtn.setAttribute('aria-label', mode === 'rec' ? 'Stop recording' : hi ? 'Record voice in Hindi' : 'Record voice in English');
       }
-      langBtn.onclick = () => { ui.lang = ui.lang === 'hi-IN' ? 'en-IN' : 'hi-IN'; try { localStorage.setItem('pk-mic-lang', ui.lang); } catch (e) { /* ignore */ } drawLang(); if (mode === 'web') stopVoice(); };
+      langBtn.onclick = () => { ui.lang = ui.lang === 'hi-IN' ? 'en-IN' : 'hi-IN'; try { localStorage.setItem('pk-mic-lang', ui.lang); } catch (e) { /* storage blocked */ } drawLang(); };
       drawLang();
-      function stopVoice() { if (mode === 'web' && rec) { try { rec.stop(); } catch (e) { setMode('idle'); } } }
+
+      function pickMime() {
+        if (!window.MediaRecorder || typeof MediaRecorder.isTypeSupported !== 'function') return '';
+        return MIME_PREF.find((t) => { try { return MediaRecorder.isTypeSupported(t); } catch (e) { return false; } }) || '';
+      }
+      function releaseMic() {
+        clearTimeout(stopT); clearInterval(tickT); stopT = tickT = null;
+        if (stream) { stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) { /* already stopped */ } }); stream = null; }
+      }
+      function micErrorText(e) {
+        const n = (e && e.name) || '';
+        if (n === 'NotAllowedError' || n === 'PermissionDeniedError' || n === 'SecurityError') return 'Mic ki permission band hai. Address bar mein 🔒 / mic icon par tap karke "Allow" kariye (phone: browser Settings → Site settings → Microphone), phir dobara mic dabaiye.';
+        if (n === 'NotFoundError' || n === 'DevicesNotFoundError' || n === 'OverconstrainedError') return 'Koi microphone nahi mila. Mic / earphone lagaiye ya device settings check kariye.';
+        if (n === 'NotReadableError' || n === 'TrackStartError' || n === 'AbortError') return 'Mic kisi aur app mein busy hai (call, dusra tab ya app). Use band karke dobara try kariye.';
+        return `Mic start nahi hua: ${n || 'Error'}${e && e.message ? ` — ${e.message}` : ''}`;
+      }
+      async function startRec() {
+        setNote('');
+        if (window.isSecureContext === false) return voiceError('Mic sirf https:// link par chalta hai. Site ko https se kholiye.');
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function' || !window.MediaRecorder) {
+          return voiceError('Is browser mein audio recording support nahi hai. Chrome, Edge ya Safari ka naya version use kariye — tab tak likhkar bhejiye.');
+        }
+        if (aiOff) return voiceError('Voice ke liye Gemini AI chahiye — Super Admin: Vercel mein GEMINI_API_KEY daal kar Redeploy kariye. Tab tak likhkar bhejiye.');
+        setMode('busy');
+        try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
+        catch (e) { setMode('idle'); return voiceError(micErrorText(e)); }
+        if (!document.body.contains(micBtn)) { releaseMic(); return; }     // user left the page while the permission prompt was open
+        const mime = pickMime();
+        try { recorder = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : { audioBitsPerSecond: 32000 }); }
+        catch (e) {
+          try { recorder = new MediaRecorder(stream); }
+          catch (e2) { releaseMic(); setMode('idle'); return voiceError(`Recording start nahi hui: ${e2.name || ''} ${e2.message || e2}`.trim()); }
+        }
+        chunks = []; recCancel = false;
+        recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+        recorder.onerror = (ev) => { const er = ev.error || ev; recCancel = true; releaseMic(); setMode('idle'); voiceError(`Recording ruk gayi: ${er.name || ''} ${er.message || ''}`.trim()); };
+        recorder.onstop = () => onRecStop(mime);
+        try { recorder.start(1000); }
+        catch (e) { releaseMic(); setMode('idle'); return voiceError(`Recording start nahi hui: ${e.name || ''} ${e.message || e}`.trim()); }
+        recStart = Date.now(); setMode('rec'); drawLang();
+        tickT = setInterval(drawTimer, 500);
+        stopT = setTimeout(() => stopRec(false), MAX_REC_MS);     // auto-stop after 20 s
+      }
+      function stopRec(cancel) {
+        recCancel = !!cancel;
+        clearTimeout(stopT); clearInterval(tickT);
+        if (recorder && recorder.state !== 'inactive') { try { recorder.stop(); } catch (e) { releaseMic(); setMode('idle'); } }
+        else { releaseMic(); if (mode === 'rec') setMode('idle'); }
+      }
+      async function onRecStop(mime) {
+        const took = Date.now() - recStart;
+        releaseMic(); drawLang();
+        if (recCancel) { setMode('idle'); return; }
+        const type = (recorder && recorder.mimeType) || mime || (chunks[0] && chunks[0].type) || 'audio/webm';
+        const blob = new Blob(chunks, { type });
+        chunks = [];
+        if (took < 700 || blob.size < 1000) { setMode('idle'); return setNote('Recording bahut chhoti thi — mic dabaiye, poora boliye, phir dobara mic dabaiye.'); }
+        setMode('busy');
+        try {
+          const text = await transcribe(blob);
+          setMode('idle');
+          if (!text) return setNote('Kuch saaf sunai nahi diya — mic ke paas dobara boliye.');
+          inputEl.value = text;
+          await send(text);                                          // same flow as typing → /api/ai-chat
+        } catch (e) {
+          setMode('idle');
+          if (e.code === 'NO_AI') { aiOff = true; setAiBadge('off'); }
+          voiceError(e.message || String(e));
+        }
+      }
+      const toB64 = (blob) => new Promise((res, rej) => {
+        const fr = new FileReader();
+        fr.onload = () => res(String(fr.result).split(',')[1] || '');
+        fr.onerror = () => rej(new Error('Audio padh nahi paye'));
+        fr.readAsDataURL(blob);
+      });
+      const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('Server ne time par jawab nahi diya — internet check karke dobara boliye')), ms))]);
+      async function transcribe(blob) {
+        const body = (b64, mimeType) => ({ audioBase64: b64, mimeType, lang: ui.lang, client_id: String(c.id) });
+        const mimeType = String(blob.type || 'audio/webm').split(';')[0];
+        let r;
+        try { r = await withTimeout(PK.api('transcribe', body(await toB64(blob), mimeType)), 35000); }
+        catch (e) {
+          if (e.code !== 'AUDIO_FORMAT') throw e;
+          const wav = await toWav(blob);                             // Gemini did not take webm/mp4 → send 16 kHz WAV once
+          r = await withTimeout(PK.api('transcribe', body(await toB64(wav), 'audio/wav')), 35000);
+        }
+        return String((r && r.transcript) || '').trim();
+      }
+      /** Decodes the clip and re-encodes it as 16 kHz mono 16-bit WAV (officially supported by Gemini). */
+      async function toWav(blob) {
+        const AC = window.AudioContext || window.webkitAudioContext, OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+        if (!AC || !OAC) throw new Error('Is browser ka audio format Gemini nahi le raha aur convert bhi nahi ho saka — Chrome / Edge / Safari update kariye');
+        const ac = new AC();
+        let decoded;
+        try {
+          const buf = blob.arrayBuffer ? await blob.arrayBuffer() : await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsArrayBuffer(blob); });
+          decoded = await new Promise((res, rej) => { const p = ac.decodeAudioData(buf, res, rej); if (p && p.then) p.then(res, rej); });
+        } catch (e) { throw new Error(`Audio convert nahi hua: ${e && e.message ? e.message : e}`); }
+        finally { try { ac.close(); } catch (e) { /* ignore */ } }
+        const rate = 16000, len = Math.max(1, Math.ceil(decoded.duration * rate));
+        const off = new OAC(1, len, rate);
+        const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start(0);
+        const out = await new Promise((res, rej) => { off.oncomplete = (ev) => res(ev.renderedBuffer); const p = off.startRendering(); if (p && p.then) p.then(res, rej); });
+        const pcm = out.getChannelData(0), view = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+        const str = (o, t) => { for (let i = 0; i < t.length; i++) view.setUint8(o + i, t.charCodeAt(i)); };
+        str(0, 'RIFF'); view.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+        view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, rate, true);
+        view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true); str(36, 'data'); view.setUint32(40, pcm.length * 2, true);
+        for (let i = 0; i < pcm.length; i++) { const v = Math.max(-1, Math.min(1, pcm[i])); view.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true); }
+        return new Blob([view], { type: 'audio/wav' });
+      }
       micBtn.onclick = () => {
-        if (mode === 'demo') return;
-        if (mode === 'web') { stopVoice(); return; }
-        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SR) return demo('Voice not supported in this browser - using demo voice');
-        if (webBlocked) return demo('Mic blocked in preview - using demo voice');
-        try { rec = new SR(); rec.lang = ui.lang; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1; }
-        catch (e) { webBlocked = true; return demo('Mic blocked in preview - using demo voice'); }
-        let failed = false;
-        rec.onresult = (e) => { let fin = '', interim = ''; for (let i = 0; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) fin += r[0].transcript; else interim += r[0].transcript; } inputEl.value = (fin + ' ' + interim).replace(/\s+/g, ' ').trim(); };
-        rec.onerror = (e) => {
-          failed = true;
-          if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(e.error)) { webBlocked = true; demo('Mic blocked in preview - using demo voice'); }
-          else if (e.error === 'no-speech') { setMode('idle'); setNote('Kuch sunai nahi diya — mic dabakar dobara boliye'); }
-          else if (e.error === 'aborted') setMode('idle');
-          else { webBlocked = true; demo(`Voice service unavailable (${e.error}) - using demo voice`); }
-        };
-        rec.onend = () => { if (!failed && mode === 'web') { setMode('idle'); if (inputEl.value.trim()) send(inputEl.value); } };
-        setNote(''); inputEl.value = ''; setMode('web');
-        try { rec.start(); } catch (e) { webBlocked = true; demo('Mic blocked in preview - using demo voice'); }
+        if (mode === 'busy') return;
+        if (mode === 'rec') return stopRec(false);
+        startRec();
       };
 
       /* Realtime */
@@ -758,7 +865,7 @@
           .on('postgres_changes', { event: '*', schema: 'public', table: 'bills', filter: `client_id=eq.${c.id}` }, PK.u.debounce(() => loadBills().catch(() => {}), 400))
           .subscribe((st) => { const l = $('#wb-live'); if (l) l.textContent = st === 'SUBSCRIBED' ? '● live' : ''; });
       } catch (e) { /* optional */ }
-      PK.onLeave(() => { clearTimeout(demoT); try { rec && rec.abort(); } catch (e) {} if (channel) PK.sb.removeChannel(channel); });
+      PK.onLeave(() => { if (mode === 'rec') stopRec(true); releaseMic(); if (channel) PK.sb.removeChannel(channel); });
 
       setAiBadge(aiOff ? 'off' : 'ai');
       if (!aiChecked) { aiChecked = true; PK.api('ai-chat', { action: 'status' }).then((r) => { aiOff = !r.ai; setAiBadge(r.ai ? 'ai' : 'off'); }).catch((e) => { if (e.status === 404 || e.status === 501) { aiOff = true; setAiBadge('off'); } }); }
