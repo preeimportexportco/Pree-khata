@@ -3,6 +3,12 @@ import { createClient } from '@supabase/supabase-js';
 
 export const LOGIN_DOMAIN = (process.env.LOGIN_EMAIL_DOMAIN || 'login.preekhata.app').toLowerCase();
 
+export const GRANTS_HINT = 'Database permission missing (new Supabase projects do not auto-grant tables). Open Supabase → SQL Editor, run supabase/fix-grants.sql once, then refresh — no redeploy needed';
+export function dbErr(err) {
+  const m = (err && err.message) || String(err || '');
+  if ((err && err.code === '42501') || /permission denied for (table|schema|sequence|function)/i.test(m)) return Object.assign(new HttpError(500, `${GRANTS_HINT} (${m})`), { code: 'DB_GRANTS' });
+  return null;
+}
 export class HttpError extends Error {
   constructor(status, message, details) { super(message); this.status = status; this.details = details; }
 }
@@ -79,6 +85,7 @@ export async function getCaller(req) {
 
   const { data: profile, error: pErr } = await serviceClient().from('profiles').select('*').eq('user_id', user.id).maybeSingle();
   if (pErr) {
+    const g = dbErr(pErr); if (g) throw g;
     if (/api key|jwt|apikey/i.test(pErr.message)) throw Object.assign(new HttpError(500, `Supabase rejected the server key for database access: "${pErr.message}". Fix SUPABASE_SERVICE_ROLE_KEY and Redeploy`), { code: 'BAD_SERVICE_KEY' });
     throw new HttpError(500, pErr.message);
   }
@@ -118,9 +125,10 @@ export function handler(fn) {
     try {
       const out = await fn(req, readBody(req));
       send(res, 200, out ?? { ok: true });
-    } catch (e) {
+    } catch (e0) {
+      const e = (e0 && e0.code !== 'DB_GRANTS' && dbErr(e0)) || e0;
       const status = e instanceof HttpError ? e.status : 500;
-      if (status >= 500) console.error(e);
+      if (status >= 500 && status !== 501) console.error(e);
       send(res, status, { error: e.message || 'Server error', code: e.code, details: e.details });
     }
   };
