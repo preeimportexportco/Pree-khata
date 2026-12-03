@@ -1,6 +1,6 @@
 // POST /api/eway — generate / update vehicle (Part-B) / cancel an E-Way Bill.
 // Callable by the Super Admin, or by a shop owner / staff login for its OWN shop's bills only.
-// body: { action: 'check'|'generate'|'update_vehicle'|'cancel', bill_ids: [...], vehicle_no, transporter_name,
+// body: { action: 'check'|'generate'|'update_vehicle'|'update_transporter'|'cancel', bill_ids: [...], vehicle_no, transporter_name,
 //         transporter_id, distance_km, reason_code, reason_remark }
 import { handler, getCaller, serviceClient, HttpError, displayOf } from './_lib/common.js';
 import { loadEwbConfig, nicCall, simulate } from './_lib/nic-ewb.js';
@@ -123,6 +123,23 @@ export default handler(async (req, body) => {
 
   const b0 = ctx.bills[0];
   if (!b0.eway_bill_no || b0.eway_status === 'CANCELLED') throw new HttpError(409, 'No active E-Way Bill on this invoice');
+
+  // v6: after an E-Way Bill exists only Vehicle No. and Transport ID may change — needs the "edit bills" permission
+  if (['update_vehicle', 'update_transporter'].includes(body.action) && caller.profile.role !== 'admin') {
+    const p = caller.profile, canEdit = p.can_edit_bills === undefined || p.can_edit_bills === null ? p.role === 'client' : !!p.can_edit_bills;
+    if (!canEdit) throw new HttpError(403, 'Aapko bill edit karne ki permission nahi hai (Access → permissions)');
+  }
+
+  if (body.action === 'update_transporter') {
+    const tid = String(body.transporter_id || '').toUpperCase().replace(/\s/g, '');
+    if (!/^[0-9A-Z]{15}$/.test(tid)) throw new HttpError(422, 'Transport ID 15 characters ka hota hai (Transporter GSTIN / TRANSIN)', { missing: ['Valid Transport ID'] });
+    const r = await call('UPDATETRANSPORTER', { ewbNo: Number(b0.eway_bill_no), transporterId: tid });
+    const patch = { transporter_id: tid };
+    if (body.transporter_name) patch.transporter_name = clean(body.transporter_name, 100);
+    const { error } = await sb.from('bills').update(patch).in('id', ids);
+    if (error) throw new HttpError(500, error.message);
+    return { ok: true, ...patch, transUpdateDate: r.transUpdateDate };
+  }
 
   if (body.action === 'update_vehicle') {
     const vehicle = String(body.vehicle_no || '').toUpperCase().replace(/[^A-Z0-9]/g, '');

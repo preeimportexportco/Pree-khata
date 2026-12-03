@@ -5,8 +5,19 @@
 // • Per-client E-Way Bill API credentials (stored server-side, never sent back)
 import { handler, requireAdmin, serviceClient, HttpError, checkLoginId, checkAdminId, checkPassword, cleanName, bannedMap, createLogin, renameLogin, loginTaken } from './_lib/common.js';
 import { loadEwbConfig, readEwbSettings, EWB_FIELDS, testAuth } from './_lib/nic-ewb.js';
+import { requireApproval } from './_lib/guard.js';
 
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+/** 'Gupta Traders' → 'GT' (first letter of each word, max 3) */
+export const initialsOf = (name) => (String(name || '').replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 3).toUpperCase() || 'PK');
+// v6: these need an email approval code (sent to every protected email) before they run
+const CRITICAL = {
+  admin_create: (b) => `Naya Super Admin banana: ${b.login_id}`,
+  admin_password: (b) => `Super Admin ka password badalna (user ${String(b.user_id).slice(0, 8)}…)`,
+  admin_rename: (b) => `Super Admin ka login ID badalna → ${b.login_id}`,
+  admin_delete: (b) => `Super Admin ko hatana (user ${String(b.user_id).slice(0, 8)}…)`,
+  client_delete: (b) => `Client aur uska POORA data delete karna (${b.confirm || b.client_id})`,
+};
 
 async function profileOf(sb, userId, role) {
   const { data, error } = await sb.from('profiles').select('*').eq('user_id', userId).maybeSingle();
@@ -20,6 +31,11 @@ export default handler(async (req, body) => {
   const me = await requireAdmin(req);
   const sb = serviceClient();
   const A = sb.auth.admin;
+  if (CRITICAL[body.action]) {
+    let label = CRITICAL[body.action](body);
+    if (body.user_id && body.action.startsWith('admin_')) { const { data: t } = await sb.from('profiles').select('login_id').eq('user_id', body.user_id).maybeSingle(); if (t) label = label.replace(/\(user [^)]*\)/, `(${t.login_id})`); }
+    await requireApproval(sb, me, body, label);
+  }
 
   switch (body.action) {
     /* ---------- Clients (create with owner login · delete everything) ---------- */
@@ -30,12 +46,16 @@ export default handler(async (req, body) => {
       if (gstin && !GSTIN_RE.test(gstin)) throw new HttpError(400, 'GSTIN format is not valid');
       const pin = String(body.pincode || '').replace(/\D/g, '') || null;
       if (pin && !/^\d{6}$/.test(pin)) throw new HttpError(400, 'Pincode must be 6 digits');
+      const mono = String(body.monogram || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || initialsOf(name);
       const row = { business_name: name, owner_name: cleanName(body.owner_name), plan_status: String(body.plan_status || 'Trial').slice(0, 20), gst_enabled: body.gst_enabled !== false,
+        monogram: mono, invoice_prefix: `${initialsOf(name)}-`, plan_tier: String(body.plan_tier || '').slice(0, 20) || null,
+        ai_rate: Number.isFinite(Number(body.ai_rate)) && Number(body.ai_rate) >= 0 ? Number(body.ai_rate) : 0.10,
         gstin, address: String(body.address || '').trim().slice(0, 200) || null, place: String(body.place || '').trim().slice(0, 60) || null, pincode: pin, state_code: Number(body.state_code) || null };
       let login = null;
       if (body.login) login = { loginId: checkLoginId(body.login.login_id), password: checkPassword(body.login.password), displayName: cleanName(body.login.display_name || body.owner_name) };
       if (login && await loginTaken(sb, login.loginId)) throw new HttpError(409, 'This User ID is already used — choose another');
-      const { data: client, error } = await sb.from('clients').insert(row).select().single();
+      let { data: client, error } = await sb.from('clients').insert(row).select().single();
+      if (error && /monogram|invoice_prefix|plan_tier|ai_rate/.test(error.message)) { for (const k of ['monogram', 'invoice_prefix', 'plan_tier', 'ai_rate']) delete row[k]; ({ data: client, error } = await sb.from('clients').insert(row).select().single()); }
       if (error) throw new HttpError(400, error.message);
       if (login) {
         try { await createLogin(sb, { ...login, role: 'client', clientId: client.id, meta: { client: client.business_name } }); }
@@ -97,6 +117,7 @@ export default handler(async (req, body) => {
       await profileOf(sb, body.user_id, 'client');
       const { error } = await A.updateUserById(body.user_id, { ban_duration: body.action === 'login_disable' ? '876000h' : 'none' });
       if (error) throw new HttpError(400, error.message);
+      if (body.action === 'login_disable') await sb.from('pk_sessions').update({ revoked_at: new Date().toISOString(), revoke_reason: 'disabled' }).eq('user_id', body.user_id).is('revoked_at', null);
       return { ok: true };
     }
     case 'login_delete': {
@@ -143,6 +164,7 @@ export default handler(async (req, body) => {
       if ((all || []).length <= 1) throw new HttpError(400, 'At least one admin must remain');
       const { error } = await A.deleteUser(body.user_id);
       if (error) throw new HttpError(400, error.message);
+      await sb.from('pk_sessions').update({ revoked_at: new Date().toISOString(), revoke_reason: 'deleted' }).eq('user_id', body.user_id);
       return { ok: true };
     }
 

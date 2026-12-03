@@ -1,7 +1,9 @@
 // GET/POST /api/health — configuration check (no secrets are returned).
 // Open https://<your-site>/api/health in a browser, or use "Server check" in the Super Admin Panel.
-import { envInfo, serviceClient, getCaller, jwtPayload, send, LOGIN_DOMAIN } from './_lib/common.js';
+import { envInfo, serviceClient, getCaller, jwtPayload, GRANTS_HINT, send, LOGIN_DOMAIN } from './_lib/common.js';
 import { loadEwbConfig } from './_lib/nic-ewb.js';
+import { geminiVerify } from './_lib/gemini.js';
+import { verifyMailer } from './_lib/mailer.js';
 
 export default async function health(req, res) {
   const checks = [];
@@ -20,7 +22,7 @@ export default async function health(req, res) {
     try {
       const sb = serviceClient();
       const { count, error } = await sb.from('profiles').select('user_id', { count: 'exact', head: true }).eq('role', 'admin');
-      if (error) add('Database reachable with server key', false, error.message);
+      if (error) add('Database reachable with server key', false, /permission denied/i.test(error.message) ? `${error.message} → ${GRANTS_HINT}` : error.message);
       else { dbOk = true; add('Database reachable with server key', true); add('Super Admin account exists', count > 0, count > 0 ? `${count} admin(s)` : 'Run supabase/fix-admin.sql'); }
     } catch (err) { add('Database reachable with server key', false, err.message); }
   }
@@ -42,7 +44,21 @@ export default async function health(req, res) {
     const cfg = await loadEwbConfig(dbOk ? serviceClient() : null);
     add('E-Way Bill mode', cfg.mode === 'simulator' || !!(cfg.base && cfg.publicKey), cfg.mode === 'simulator' ? 'simulator (no government call)' : `${cfg.rawMode} · ${cfg.base || 'provider URL missing'}${cfg.publicKey ? '' : ' · public key missing'}`);
   } catch (err) { add('E-Way Bill mode', false, err.message); }
-  add('AI bill parsing (Gemini)', true, process.env.GEMINI_API_KEY ? `on · ${process.env.GEMINI_MODEL || 'gemini-3.6-flash'}` : 'off — offline smart parser only');
+  const g = await geminiVerify();
+  checks.push({ name: 'Gemini AI key (GEMINI_API_KEY)', ok: g.ok, optional: true,
+    detail: g.ok ? `verified · ${g.model} — voice/text chat uses Gemini function calling`
+      : g.missing ? 'Not set — chat works with the offline parser only. To enable: 1) open aistudio.google.com → Get API key → Create API key  2) Vercel → Project → Settings → Environment Variables → add GEMINI_API_KEY = your key (Production)  3) Deployments → Redeploy. Optional: GEMINI_MODEL (default gemini-2.5-flash)'
+      : `Key set but not working (${g.error}). Check the key in aistudio.google.com, update GEMINI_API_KEY in Vercel, then Redeploy` });
 
-  send(res, 200, { ok: checks.every((c) => c.ok || /Session|login/.test(c.name)), checks });
+  const ml = await verifyMailer();
+  checks.push({ name: 'Security email (Gmail SMTP) — 2-step codes', ok: ml.ok, optional: true,
+    detail: ml.ok ? `verified · sending from ${ml.user}`
+      : ml.missing ? '2-step verification is OFF until this is set. 1) Gmail account → Security → turn on 2-Step Verification  2) myaccount.google.com/apppasswords → create App Password  3) Vercel → Environment Variables: GMAIL_USER = that Gmail, GMAIL_APP_PASSWORD = the 16 letters  4) Redeploy'
+      : `Gmail login failed (${ml.error}). Check GMAIL_USER / GMAIL_APP_PASSWORD (App Password, not your normal password), then Redeploy` });
+  try {
+    const { error: v6 } = await serviceClient().from('pk_sessions').select('id', { head: true, count: 'exact' }).limit(1);
+    checks.push({ name: 'Database v6 update (sessions, invoice series, wallet)', ok: !v6, detail: v6 ? `Not installed — run supabase/v6-upgrade.sql in Supabase SQL Editor (${v6.message})` : 'installed' });
+  } catch (e) { /* env problems already reported above */ }
+
+  send(res, 200, { ok: checks.every((c) => c.ok || c.optional || /Session|login/.test(c.name)), checks });
 }

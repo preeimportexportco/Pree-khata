@@ -7,7 +7,7 @@
 // being viewed); shop owners and staff are always limited to their own shop.
 import { handler, getCaller, serviceClient, HttpError } from './_lib/common.js';
 import { geminiGenerate, geminiKey } from './_lib/gemini.js';
-import { resolveShop } from './ai-chat.js';
+import { resolveShop, walletOf, walletEmptyError } from './ai-chat.js';
 
 const MAX_B64 = 4 * 1024 * 1024;           // ~3 MB of audio; a 20 s clip at 32 kbps is ~110 KB
 const MIME_OK = {
@@ -50,6 +50,8 @@ export default handler(async (req, body) => {
 
   const sb = serviceClient();
   const client = await resolveShop(sb, caller, body);
+  const wallet = walletOf(caller, client);            // voice → text is free; the command it becomes is charged in /api/ai-chat
+  if (wallet.empty) throw walletEmptyError(wallet);
   const [wh, it, pa] = await Promise.all([
     sb.from('warehouses').select('name').eq('client_id', client.id).limit(100),
     sb.from('items').select('name').eq('client_id', client.id).limit(400),

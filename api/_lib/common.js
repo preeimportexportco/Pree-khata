@@ -90,12 +90,36 @@ export async function getCaller(req) {
     throw new HttpError(500, pErr.message);
   }
   if (!profile) throw Object.assign(new HttpError(403, 'This login has no Pree Khata profile (run supabase/fix-admin.sql for admins)'), { code: 'NO_PROFILE' });
-  return { user, profile };
+
+  // v6: device sessions — a removed (kicked / blocked / expired) device is refused immediately.
+  const sessionId = claims.session_id || null;
+  let session = null, sessionsReady = true;
+  if (sessionId) {
+    const { data: srow, error: sErr } = await serviceClient().from('pk_sessions').select('*').eq('id', sessionId).maybeSingle();
+    if (sErr) { if (/does not exist|relation|schema cache/i.test(sErr.message)) sessionsReady = false; else throw new HttpError(500, sErr.message); }
+    else session = srow;
+    if (session && session.user_id !== user.id) session = null;
+    if (session && (session.revoked_at || session.ended_at)) {
+      throw Object.assign(new HttpError(401, session.revoke_reason === 'idle' ? 'Session expire ho gaya — dobara login kariye' : 'Is device se logout kar diya gaya hai — dobara login kariye'), { code: 'SESSION_REVOKED' });
+    }
+  }
+  return { user, profile, sessionId, session, sessionsReady, ip: clientIp(req) };
 }
+
+export function clientIp(req) {
+  const h = req.headers || {};
+  return String(h['x-real-ip'] || String(h['x-forwarded-for'] || '').split(',')[0] || '').trim().slice(0, 64) || null;
+}
+/** "Kunika's Dell Laptop (Windows · Edge)" */
+export const deviceText = (s) => (s ? `${s.device_label || 'Unnamed device'} (${[s.os, s.browser, s.model].filter(Boolean).join(' · ') || 'unknown'})` : 'unknown device');
 
 export async function requireAdmin(req) {
   const c = await getCaller(req);
   if (c.profile.role !== 'admin') throw new HttpError(403, 'Only the Super Admin can do this');
+  // v6: Super Admin needs a registered login that passed 2-step verification
+  if (c.sessionsReady && c.sessionId && (!c.session || !c.session.mfa_ok)) {
+    throw Object.assign(new HttpError(403, '2-step verification pending — dobara login karke email code daaliye'), { code: 'MFA_REQUIRED' });
+  }
   return c;
 }
 

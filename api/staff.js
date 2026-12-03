@@ -66,6 +66,7 @@ export default handler(async (req, body) => {
       await staffOf(sb, client, body.user_id);
       const { error } = await A.updateUserById(body.user_id, { ban_duration: body.action === 'disable' ? '876000h' : 'none' });
       if (error) throw new HttpError(400, error.message);
+      if (body.action === 'disable') await sb.from('pk_sessions').update({ revoked_at: new Date().toISOString(), revoke_reason: 'disabled' }).eq('user_id', body.user_id).is('revoked_at', null);
       return { ok: true };
     }
     case 'delete': {

@@ -161,6 +161,7 @@ export function simulate(action, payload) {
   }
   if (action === 'VEHEWB') return { vehUpdDate: nicDateTime(now), validUpto: nicDateTime(until) };
   if (action === 'CANEWB') return { ewayBillNo: payload.ewbNo, cancelDate: nicDateTime(now) };
+  if (action === 'UPDATETRANSPORTER') return { ewayBillNo: payload.ewbNo, transporterId: payload.transporterId, transUpdateDate: nicDateTime(now) };
   throw new HttpError(400, 'Unknown simulator action');
 }
 

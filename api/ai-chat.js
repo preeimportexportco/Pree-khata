@@ -131,22 +131,41 @@ export async function resolveShop(sb, caller, body) {
     if (clientId === undefined || clientId === null || clientId === '') throw new HttpError(400, 'Pehle "Login as Client" se ek shop kholiye');
   } else if (role === 'client' || role === 'staff') clientId = caller.profile.client_id;
   else throw new HttpError(403, 'Not allowed');
-  const { data: client, error } = await sb.from('clients').select('id,business_name,plan_status').eq('id', clientId).maybeSingle();
+  const { data: client, error } = await sb.from('clients').select('*').eq('id', clientId).maybeSingle();
   if (error) throw new HttpError(500, error.message);
   if (!client) throw new HttpError(404, 'Shop not found');
   if (role !== 'admin' && client.plan_status === 'Suspended') throw new HttpError(403, 'Account suspended — contact Pree Khata');
   return client;
 }
 
+/** v6 AI wallet: fee per AI message = ai_rate + GST. Super Admin's own use is free. */
+export const aiFee = (c) => (c && c.ai_rate !== undefined && c.ai_rate !== null ? Math.round(Number(c.ai_rate) * (1 + Number(c.ai_gst ?? 18) / 100) * 10000) / 10000 : 0);
+export function walletOf(caller, client) {
+  if (caller.profile.role === 'admin' || !client || client.wallet_balance === undefined) return { charged: false, fee: 0, balance: null, empty: false };
+  const fee = aiFee(client), balance = Number(client.wallet_balance) || 0;
+  return { charged: fee > 0, fee, balance, empty: fee > 0 && balance < fee };
+}
+export function walletEmptyError(w) {
+  return Object.assign(new HttpError(402, `AI wallet mein balance khatam (₹${(w.balance || 0).toFixed(2)}). Pree Khata team se recharge karaiye — tab tak likhkar bhejiye, bina AI ke offline parser chalega.`), { code: 'WALLET_EMPTY', details: { balance: w.balance, fee: w.fee } });
+}
+
 export default handler(async (req, body) => {
   const caller = await getCaller(req);
-  if (body.action === 'status') return { ai: !!geminiKey(), model: geminiKey() ? geminiModels()[0] : null };
+  if (body.action === 'status') {
+    let wallet = null;
+    if (caller.profile.role !== 'admin' || body.client_id) {
+      try { const c = await resolveShop(serviceClient(), caller, body); const w = walletOf(caller, c); wallet = w.balance === null ? null : { balance: w.balance, fee: w.fee, empty: w.empty }; } catch (e) { wallet = null; }
+    }
+    return { ai: !!geminiKey(), model: geminiKey() ? geminiModels()[0] : null, wallet };
+  }
   if (!geminiKey()) { const e = new HttpError(501, 'Gemini AI is not configured — add GEMINI_API_KEY in Vercel and Redeploy'); e.code = 'NO_AI'; throw e; }
 
   const message = clip(body.message, 800);
   if (!message) throw new HttpError(400, 'message required');
   const sb = serviceClient();
   const client = await resolveShop(sb, caller, body);
+  const wallet = walletOf(caller, client);
+  if (wallet.empty) throw walletEmptyError(wallet);
 
   // This shop's data only (server key + explicit client_id filter)
   const [wh, it, pa] = await Promise.all([
@@ -173,7 +192,13 @@ export default handler(async (req, body) => {
       toolConfig: { functionCallingConfig: { mode: 'ANY' } },
       generationConfig: { temperature: 0 },
     });
-    return { ok: true, model, client_id: client.id, calls: callsFrom(json) };
+    const calls = callsFrom(json);
+    let charge = null;
+    if (wallet.charged) {
+      const { data: ch, error: chErr } = await sb.rpc('pk_wallet_charge_ai', { p_client: String(client.id), p_user: caller.user.id, p_by: `${(caller.profile.display_name || '').trim() || caller.profile.login_id}`, p_note: `AI: ${message.slice(0, 80)}`, p_meta: { model, calls: calls.map((c) => c.name) } });
+      charge = chErr ? { error: /WALLET_EMPTY/.test(chErr.message) ? 'WALLET_EMPTY' : chErr.message } : ch;
+    }
+    return { ok: true, model, client_id: client.id, calls, charge };
   } catch (e) {
     if (e.code === 'AI_KEY') throw Object.assign(new HttpError(502, `Gemini rejected the request: ${e.message} — check GEMINI_API_KEY in Vercel`), { code: 'AI_KEY' });
     throw Object.assign(new HttpError(502, `AI busy: ${e.message}`), { code: 'AI_FAIL' });
