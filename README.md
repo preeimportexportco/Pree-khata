@@ -1,4 +1,4 @@
-# Pree Khata v5 — Billing, Stock & E-Way Bill portal (production)
+# Pree Bolta Sunta Khata v6 — Billing, Stock & E-Way Bill portal (production)
 
 Static frontend (Tailwind + Supabase JS, no build step) + Vercel API functions in `/api`.
 **No demo data anywhere** — clients, warehouses, items, parties and staff are added from the app.
@@ -136,3 +136,41 @@ Everything happens inside the chat on the Dashboard; the shop never has to leave
 | `e-way bill banao` · `Ramesh ke bill ka e-way bill` · `e-way portal kholo` | Generate in-app (NIC/GSP or simulator) or open ewaybillgst.gov.in with the bill details **copied** — the government portal has no pre-fill link, so you paste them there |
 
 **Upgrading from v4:** run `supabase/v5-upgrade.sql` once (adds `items.purchase_rate` and `pk_add_udhaar`). Until then, adding udhaar from chat and purchase rates show a message asking you to run it; everything else works.
+
+
+## v6 — what's new and how to switch it on
+
+### 1. Order: code first, then the database update
+1. Upload the files to GitHub (everything in the ZIP; keep your own `config.js`) → wait for Vercel **Ready**. The new code works on the old database too.
+2. Supabase → SQL Editor → New query → paste **`supabase/v6-upgrade.sql`** → Run. Last line should say `v6 upgrade done`. Safe to run again. Old bills keep their old numbers; new bills start the series (GT-0001 …).
+3. Everyone logs in again (or presses refresh) — that registers their device. Don't run the SQL while the OLD code is still live: old pages don't register devices and would see empty data.
+
+### 2. Gmail for the Super Admin 2-step codes and alerts (free)
+1. Use any Gmail account as the **sender** (e.g. a new `pree.alerts@gmail.com`). Turn on **2-Step Verification** for it (Google Account → Security).
+2. Open **myaccount.google.com/apppasswords** → name it "Pree Khata" → copy the 16-letter App Password.
+3. Vercel → Project → Settings → Environment Variables (Production):
+   | Name | Value |
+   |---|---|
+   | `GMAIL_USER` | the sender Gmail address |
+   | `GMAIL_APP_PASSWORD` | the 16 letters (spaces don't matter) |
+4. **Redeploy.** Super Admin → *Server check* should show "Security email … verified". In **Access → Send test email**.
+Codes go to every **protected email** (starts with `nickchaudhary3173@gmail.com`; add more in Access).
+Until Gmail is set, 2-step is OFF (Access shows a red warning). **Emergency only:** if Gmail ever stops working and you're locked out, set `ADMIN_2STEP=off` in Vercel → Redeploy → log in → fix Gmail → remove it → Redeploy.
+
+### 3. Features
+| # | Feature | Where |
+|---|---|---|
+| 1 | Continuous invoice series per shop (`GT-0001`…). Prefix / digits / start number editable. Deleted bill **without** E-Way Bill → its number is reused by the next bill; **with** E-Way Bill → number retired forever. Edit the whole bill incl. invoice number, date, party, add / remove items. E-Way Bill generated → bill locked, only Vehicle No. + Transport ID (sent to NIC too). | Dashboard → Live Bills · Access → Invoice series |
+| 2 | **Access** menu: per-login Edit / Delete bill switches, active devices (name, OS, browser, model, IP, last active, count per ID), Remove / Block / Logout all, editable device names | Access (Super Admin + Shop Owner) |
+| 3 | Login lives only in its browser tab — shared links, new tabs, other devices always ask to sign in (refresh keeps you in). Idle 12 h → expires. | everywhere |
+| 4 | Super Admin 2-step (email code on a new device, trusted 30 days), approval codes for critical changes (add / remove admin, admin passwords / IDs, delete a client, protected emails) with email showing **what + who + device + IP**; after removing a device → "Create New Password / Ignore this time" pop-up | login · Access · Admin Accounts |
+| 5 | Multiple protected owner emails, saved in Supabase (`pk_protected_emails`) | Access → Super Admin security |
+| 6 | Master logo "Pree · Bolta Sunta Khata" (`brand/`) in the Super Admin brand card, login page, sidebar corner of every Admin / Client / Staff page and the mobile header. *Change my logo / name* still replaces it; *Reset* brings it back. | — |
+| 7 | Clients have no logo upload: monogram badge (e.g. **GT**) in the theme colour, auto from the name, editable in Edit client | Super Admin → Edit |
+| 8 | Plans Essential (≤5 users, ₹149) · Elite (6–10, ₹129) · Exclusive (11+, ₹111) per user / month + 18% GST — all editable; auto-picked by user count or fixed per client; shown to the owner in Access | Super Admin → Subscription Plans |
+| 9 | AI wallet: each AI chat / voice command costs the client's rate + GST (default ₹0.10 + 18% = ₹0.118). Super Admin adds / deducts / sets rate per client and sees history. Wallet empty → AI + mic stop, typed commands still work offline. Super Admin's own use is free. | Wallet menu · Super Admin panel box |
+
+### 4. New / changed files
+New: `session-guard.js`, `pk-security.js`, `branding.js`, `invoice-tools.js`, `access.js`, `brand/*`, `api/security.js`, `api/_lib/guard.js`, `api/_lib/mailer.js`, `supabase/v6-upgrade.sql`
+Changed: `index.html`, `auth.js`, `shell.js`, `whatsapp-bot.js`, `admin-portal.js`, `api/_lib/common.js`, `api/_lib/nic-ewb.js`, `api/admin.js`, `api/staff.js`, `api/ai-chat.js`, `api/transcribe.js`, `api/eway.js`, `api/health.js`, `package.json` (adds `nodemailer`), `supabase/setup.sql`
+**`config.js` is not changed** (and is not in the ZIP — keep yours).

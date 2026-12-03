@@ -40,21 +40,23 @@
     const scr = document.getElementById('auth-screen');
     scr.classList.remove('hidden');
     const b = PK.state.brand || {};
-    const logo = b.logo_url && /^(https:\/\/|data:image\/)/.test(b.logo_url)
-      ? `<img src="${esc(b.logo_url)}" alt="" class="w-20 h-20 rounded-2xl object-contain bg-white border border-slate-200 mx-auto">`
-      : '<div class="w-20 h-20 rounded-2xl bg-wa text-white grid place-items-center font-head font-extrabold text-4xl mx-auto">P</div>';
+    const logo = `<div class="flex justify-center">${PK.brandLogoHTML ? PK.brandLogoHTML({ height: 92, maxWidth: 300 }) : ''}</div>`;
+    const devField = (id) => `<details class="text-sm"><summary class="cursor-pointer text-slate-500 font-semibold min-h-[32px]">Is device ka naam (optional)</summary>
+      <input name="devlabel" id="${id}" maxlength="60" class="${PK.cls.input} mt-1" placeholder="e.g. Kunika's Dell Laptop / Nick's Redmi 12 5G" value="${esc(PK.sec ? PK.sec.getLabel() : '')}">
+      <span class="block text-xs text-slate-400 mt-1">Access panel mein isi naam se yeh device dikhega.</span></details>`;
     scr.innerHTML = `
       <div class="min-h-screen grid place-items-center px-4 py-10 chatbg">
         <div class="w-full max-w-sm bg-white rounded-3xl shadow-xl border border-slate-200 p-6 sm:p-8">
           ${logo}
-          <h1 class="font-head text-3xl font-extrabold text-center mt-4 leading-none">${esc(b.brand_name || 'Pree Khata')}</h1>
-          <p class="text-center text-sm text-slate-500 mt-1 mb-6">Billing · Stock · E-Way Bill</p>
+          <h1 class="sr-only">${esc(b.brand_name || 'Bolta Sunta Khata')}</h1>
+          <p class="text-center text-sm text-slate-500 mt-3 mb-6">Billing · Stock · E-Way Bill</p>
 
           <form id="user-form" class="space-y-4" autocomplete="on" aria-label="User / Client / Staff login">
             <div class="text-sm font-bold text-slate-600">User / Client / Staff Login</div>
             <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">User ID</span>
               <input name="login" required autocomplete="username" autocapitalize="none" spellcheck="false" class="${PK.cls.input}" placeholder="e.g. sharma.hardware"></label>
             <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Password</span>${pwField('password', 'pw-user')}</label>
+            ${devField('dev-user')}
             <div data-err class="text-sm text-red-700 hidden" role="alert"></div>
             <button type="submit" class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark text-lg">Login</button>
           </form>
@@ -68,11 +70,12 @@
             <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Admin ID</span>
               <input name="login" required autocomplete="username" autocapitalize="none" spellcheck="false" class="${PK.cls.input}" placeholder="email ya admin username"></label>
             <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Password</span>${pwField('password', 'pw-admin')}</label>
+            ${devField('dev-admin')}
             <div data-err class="text-sm text-red-700 hidden" role="alert"></div>
             <button type="submit" class="${PK.cls.btn} w-full bg-ink text-white hover:bg-slate-700 text-lg">Admin Login</button>
           </form>
 
-          <p class="text-xs text-center text-slate-400 mt-6">User ID aur password aapke shop owner / Pree Khata team deti hai.</p>
+          <p class="text-xs text-center text-slate-400 mt-6">User ID aur password aapke shop owner / Pree Khata team deti hai.<br>Har naye tab / shared link par dobara login karna hota hai.</p>
         </div>
       </div>`;
 
@@ -99,6 +102,7 @@
     const id = form.elements.login.value.trim();
     const pw = form.elements.password.value;
     if (!id || !pw) return;
+    if (PK.sec && form.elements.devlabel) PK.sec.setLabel(form.elements.devlabel.value.trim());
     const btn = form.querySelector('button[type=submit]'), label = btn.textContent;
     btn.disabled = true; btn.textContent = 'Login ho raha hai…'; err.classList.add('hidden');
     const done = () => { btn.disabled = false; btn.textContent = label; };
@@ -120,14 +124,16 @@
       return showErr(err, 'Admin ke liye neeche "Login as admin" use kariye.');
     }
     PK.state.session = data.session;
-    document.getElementById('auth-screen').innerHTML = '';
-    await PK.startApp();
+    done();
+    await PK.startApp();          // device check + Super Admin 2-step happen here (login screen stays behind the pop-up)
+    if (PK.state.profile) document.getElementById('auth-screen').innerHTML = '';
   }
 
   PK.auth.logout = async () => {
     const wasAdmin = PK.isAdmin();
+    if (PK.sec) await PK.sec.end();          // this device disappears from Access → Active devices
     PK.state.profile = null; PK.state.clients = []; PK.state.clientId = null; PK.state.support = false;
-    try { await PK.sb.auth.signOut(); } catch (e) {}
+    try { await PK.sb.auth.signOut({ scope: 'local' }); } catch (e) {}
     try { localStorage.removeItem('pk.client'); } catch (e) {}
     PK.auth.showLogin('', wasAdmin ? 'admin' : 'user');
   };
@@ -148,8 +154,9 @@
       const a = f.elements.p1.value, b = f.elements.p2.value;
       if (a.length < 8) { err.textContent = 'Kam se kam 8 characters'; err.classList.remove('hidden'); return; }
       if (a !== b) { err.textContent = 'Dono password same nahi hain'; err.classList.remove('hidden'); return; }
-      const { error } = await PK.sb.auth.updateUser({ password: a });
-      if (error) { err.textContent = error.message; err.classList.remove('hidden'); return; }
+      // v6: Super Admin password = critical change → email approval code (server checks it)
+      try { await PK.api('security', { action: 'set_password', user_id: PK.state.session.user.id, password: a }); }
+      catch (x) { err.textContent = x.message; err.classList.remove('hidden'); return; }
       m.close(); PK.toast('Password badal gaya');
     };
   };

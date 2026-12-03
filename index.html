@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Pree Khata – Billing, Stock & E-Way Bill</title>
+  <title>Pree Bolta Sunta Khata – Billing, Stock & E-Way Bill</title>
+  <link rel="icon" href="brand/pree-bolta-sunta-khata.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
   <!-- theme.js applies the saved theme + font before anything renders -->
@@ -27,6 +28,8 @@
 
   <!-- Supabase JS v2 (CDN) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- v6: per-tab login (always sign in on new tabs / shared links) — must load BEFORE config.js -->
+  <script src="session-guard.js"></script>
 
   <style>
     /* ---- Theme layer: every colour comes from theme.js variables ---- */
@@ -95,8 +98,10 @@
         <button data-view="parties" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M17 11a3 3 0 1 0 0-6M22 21a6 6 0 0 0-4-5.6"/></svg>Parties / Udhaar</button>
         <button data-view="reports" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Reports</button>
         <button data-view="eway" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 6h13v10H1zM14 10h4l3 3v3h-7z"/><circle cx="5" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>E-Way Bills</button>
+        <button data-view="access" data-manager-only class="nav-item hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M18 5l2 2M15.5 7.5l2 2"/></svg>Access</button>
         <button data-view="staff" data-manager-only class="nav-item hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Staff Logins</button>
         <div data-admin-only class="hidden pt-3 mt-3 border-t border-slate-100">
+          <button data-view="wallet" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M16 13h2M2 10h20M6 6V4h12v2"/></svg>Wallet</button>
           <button data-view="appearance" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 0 0 0 20c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.4A5.6 5.6 0 0 0 22 9.9C22 5.5 17.5 2 12 2Z"/></svg>Appearance</button>
           <button data-view="admin" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5l-8-3Z"/></svg>Super Admin Panel</button>
         </div>
@@ -110,6 +115,7 @@
         <button id="menu-btn" class="lg:hidden w-11 h-11 grid place-items-center rounded-xl hover:bg-slate-100" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
         </button>
+        <span id="mobile-brand" class="lg:hidden flex-none"></span>
         <div class="relative flex-1 max-w-xl">
           <svg class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           <input id="global-search" type="search" autocomplete="off" placeholder="Search anything…" class="w-full h-11 pl-10 pr-3 rounded-xl bg-slate-100 border border-transparent text-[15px] focus:bg-white focus:border-wa focus:outline-none focus:ring-2 focus:ring-wa/30" aria-label="Search parties, items, bills" aria-controls="search-results" aria-expanded="false">
@@ -144,6 +150,8 @@
 
   <!-- App modules (order matters: config.js first) -->
   <script src="config.js"></script>
+  <script src="branding.js"></script>
+  <script src="pk-security.js"></script>
   <script src="shell.js"></script>
   <script src="auth.js"></script>
   <script src="parser.js"></script>
@@ -153,6 +161,8 @@
   <script src="masters.js"></script>
   <script src="eway-bill.js"></script>
   <script src="staff.js"></script>
+  <script src="invoice-tools.js"></script>
+  <script src="access.js"></script>
   <!-- admin-portal.js is loaded by config.js ONLY after an admin logs in -->
   <script>PK.boot();</script>
 </body>

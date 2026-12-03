@@ -23,7 +23,7 @@
   PK.on('nav:click', () => setDrawer(false));
 
   /* ---------- Global search ---------- */
-  const PAGES = [['bot', 'Dashboard'], ['stock', 'Stock & Warehouses'], ['parties', 'Parties / Udhaar'], ['reports', 'Reports'], ['eway', 'E-Way Bills'], ['staff', 'Staff Logins'], ['admin', 'Super Admin Panel']];
+  const PAGES = [['bot', 'Dashboard'], ['stock', 'Stock & Warehouses'], ['parties', 'Parties / Udhaar'], ['reports', 'Reports'], ['eway', 'E-Way Bills'], ['access', 'Access · devices · permissions'], ['staff', 'Staff Logins'], ['wallet', 'Wallet'], ['admin', 'Super Admin Panel']];
   let seq = 0;
   const box = () => $('search-results');
   function closeSearch() { const b = box(); if (b) { b.classList.add('hidden'); b.innerHTML = ''; } $('global-search') && $('global-search').setAttribute('aria-expanded', 'false'); }
@@ -35,7 +35,7 @@
     const t = q.trim().toLowerCase();
     if (t.length < 2) return closeSearch();
     const S = PK.state, c = PK.client(), out = [];
-    const pages = PAGES.filter(([v, l]) => l.toLowerCase().includes(t) && (v !== 'admin' || PK.isAdmin()) && (v !== 'staff' || PK.canManageStaff()));
+    const pages = PAGES.filter(([v, l]) => l.toLowerCase().includes(t) && (!['admin', 'wallet'].includes(v) || PK.isAdmin()) && (!['staff', 'access'].includes(v) || PK.canManageStaff()));
     out.push(group('Pages', pages.map(([v, l]) => row(`data-go="${v}"`, esc(l)))));
     if (PK.isAdmin()) out.push(group('Clients', S.clients.filter((x) => `${x.business_name} ${x.owner_name || ''}`.toLowerCase().includes(t)).slice(0, 6).map((x) => row(`data-client="${esc(x.id)}"`, esc(x.business_name), 'Login as Client'))));
     if (c) {

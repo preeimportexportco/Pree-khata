@@ -15,7 +15,7 @@
   let savedLang = 'hi-IN'; try { savedLang = localStorage.getItem('pk-mic-lang') === 'en-IN' ? 'en-IN' : 'hi-IN'; } catch (e) { /* storage blocked */ }
   const ui = { warehouse: null, billsFilter: 'today', billsSearch: '', lang: savedLang };
   const chats = {};
-  let aiOff = false, aiChecked = false;
+  let aiOff = false, aiChecked = false, walletEmpty = false, walletMsg = '';
   const now = () => new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 
   /* ---------------- helpers ---------------- */
@@ -148,53 +148,9 @@
     };
   }
 
-  /* ---------------- Edit / Delete a bill (shop owner + admin; staff cannot) ---------------- */
-  const canManageBills = () => PK.isAdmin() || PK.isOwner();
-  function editForm(g, done) {
-    const ps = payState(g);
-    const m = PK.modal({ title: `Edit bill ${g.invoice_no || ''}`, wide: true, body: `
-      <form class="space-y-3">
-        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Party</span>
-          <input name="party" list="pk-party-list" class="${PK.cls.input}" value="${esc(g.party_name)}">
-          <datalist id="pk-party-list">${PK.state.parties.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist></label>
-        <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">Item</th><th class="${PK.cls.th}">Qty</th><th class="${PK.cls.th}">Rate (₹)</th><th class="${PK.cls.th} text-right">Total</th></tr></thead>
-          <tbody>${g.rows.map((r, i) => { const tx = num(r.total_amount) - num(r.gst_amount); const pct = tx > 0 ? (num(r.gst_amount) / tx) * 100 : 0; return `<tr class="border-b border-slate-100" data-row="${i}" data-pct="${pct}">
-            <td class="${PK.cls.td} font-semibold">${esc(r.item_name)}<div class="text-xs text-slate-500">GST ${Math.round(pct)}%</div></td>
-            <td class="${PK.cls.td}"><input data-q type="number" min="0" step="any" class="w-24 h-10 px-2 rounded-lg border border-slate-300 bg-white" value="${esc(r.qty)}" aria-label="Qty ${esc(r.item_name)}"></td>
-            <td class="${PK.cls.td}"><input data-r type="number" min="0" step="any" class="w-28 h-10 px-2 rounded-lg border border-slate-300 bg-white" value="${esc(r.rate)}" aria-label="Rate ${esc(r.item_name)}"></td>
-            <td class="${PK.cls.td} text-right font-semibold" data-t>${rs(r.total_amount)}</td></tr>`; }).join('')}</tbody></table></div>
-        <div class="flex justify-between font-bold text-lg"><span>Naya total</span><span data-total>${rs(g.total)}</span></div>
-        ${ps.paid > 0 ? `<p class="text-xs text-slate-500">Is bill par ${rs(ps.paid)} mil chuke hain — total isse kam nahi ho sakta.</p>` : ''}
-        <p class="text-xs text-slate-500">Stock aur udhaar apne aap adjust ho jayenge. Item badalna ho to bill delete karke naya banaiye.</p>
-        <p data-err class="text-sm text-red-700 hidden"></p>
-        <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">Save changes</button>
-      </form>` });
-    const f = m.el.querySelector('form');
-    const recalc = () => {
-      let t = 0;
-      f.querySelectorAll('[data-row]').forEach((tr) => { const q = num(tr.querySelector('[data-q]').value), r = num(tr.querySelector('[data-r]').value), pct = num(tr.dataset.pct); const tx = r2(q * r), v = r2(tx + r2((tx * pct) / 100)); tr.querySelector('[data-t]').textContent = rs(v); t += v; });
-      f.querySelector('[data-total]').textContent = rs(t);
-    };
-    f.addEventListener('input', recalc);
-    f.onsubmit = async (e) => {
-      e.preventDefault();
-      const lines = [...f.querySelectorAll('[data-row]')].map((tr) => ({ id: String(g.rows[Number(tr.dataset.row)].id), qty: num(tr.querySelector('[data-q]').value), rate: num(tr.querySelector('[data-r]').value) }));
-      const err = m.el.querySelector('[data-err]');
-      if (lines.some((l) => l.qty <= 0)) { err.textContent = 'Qty 0 se zyada honi chahiye (poora item hatana ho to bill delete kariye)'; err.classList.remove('hidden'); return; }
-      const btn = f.querySelector('button'); btn.disabled = true;
-      const { error } = await PK.sb.rpc('pk_edit_invoice', { p_client: String(PK.state.clientId), p_invoice: g.invoice_no || null, p_bill_id: g.invoice_no ? null : String(g.rows[0].id), p_party_name: f.elements.party.value.trim(), p_lines: lines });
-      if (error) { err.textContent = error.message; err.classList.remove('hidden'); btn.disabled = false; return; }
-      await PK.loadClientData(); m.close(); PK.toast('Bill update ho gaya'); if (done) done();
-    };
-  }
-  async function deleteBill(g, done) {
-    const ps = payState(g);
-    const ok = await PK.confirm({ title: `Delete bill ${g.invoice_no || ''}?`, html: `<b>${esc(g.party_name)}</b> · ${rs(g.total)}<br>${g.rows.map((r) => `${nf(r.qty)} × ${esc(r.item_name)}`).join(', ')}<br><br>Stock wapas jud jayega${ps.status === 'udhaar' || ps.status === 'partial' ? `, party ka ${rs(ps.due)} udhaar hat jayega` : ''}${ps.paid > 0 ? ` aur ${rs(ps.paid)} ki payment entry bhi hat jayegi` : ''}. Yeh wapas nahi hoga.` });
-    if (!ok) return;
-    const { data, error } = await PK.sb.rpc('pk_delete_invoice', { p_client: String(PK.state.clientId), p_invoice: g.invoice_no || null, p_bill_id: g.invoice_no ? null : String(g.rows[0].id) });
-    if (error) return PK.toast(error.message, 'error');
-    await PK.loadClientData(); PK.emit('bill:saved'); PK.toast(`Bill delete ho gaya · ${data.deleted_lines} item ka stock wapas`); if (done) done();
-  }
+  /* ---------------- Edit / Delete a bill → invoice-tools.js (v6 rules: series, E-Way lock, permissions) ---------------- */
+  const editForm = (g, done) => PK.invoice.edit(g, done);
+  const deleteBill = (g, done) => PK.invoice.remove(g, done);
 
   /* ---------------- Saving ---------------- */
   function newInvoiceNo(c) {
@@ -362,7 +318,7 @@
             <td class="${PK.cls.td} text-right"><div class="flex justify-end gap-1.5">
               ${due ? `<button data-collect="${i}" class="${PK.cls.btnSm} bg-emerald-50 text-emerald-700 hover:bg-emerald-100">Collect</button>` : ''}
               <button data-print="${i}" class="${PK.cls.btnSm} bg-blue-50 text-wa-dark hover:bg-blue-100">Print</button>
-              ${canManageBills() ? `<button data-bedit="${i}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200" aria-label="Edit bill">Edit</button><button data-bdel="${i}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100" aria-label="Delete bill">Delete</button>` : ''}</div></td>
+              ${PK.invoice.can('edit', g) ? `<button data-bedit="${i}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200" aria-label="Edit bill">${PK.invoice.locked(g) ? '🔒 Vehicle' : 'Edit'}</button>` : ''}${PK.invoice.can('delete', g) ? `<button data-bdel="${i}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100" aria-label="Delete bill">Delete</button>` : ''}</div></td>
           </tr>`; }).join('')}</tbody></table>`;
         el.querySelectorAll('[data-print]').forEach((b) => (b.onclick = () => PK.showInvoice(list[Number(b.dataset.print)].rows)));
         el.querySelectorAll('[data-collect]').forEach((b) => (b.onclick = () => payForm(list[Number(b.dataset.collect)], () => loadBills())));
@@ -575,12 +531,13 @@
       /* ---- Understanding: Gemini function calling (server) → offline router + parser ---- */
       function setAiBadge(state) {
         const b = $('#wb-ai'); if (!b) return;
-        b.textContent = state === 'ai' ? 'Gemini AI' : 'Offline parser';
-        b.title = state === 'ai' ? 'Gemini samajh raha hai (server par)' : 'GEMINI_API_KEY nahi hai — offline parser';
-        b.className = `text-[11px] font-bold px-2 py-1 rounded-full ${state === 'ai' ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-500'}`;
+        if (walletEmpty && state !== 'off') state = 'wallet';
+        b.textContent = state === 'ai' ? 'Gemini AI' : state === 'wallet' ? 'AI wallet khatam' : 'Offline parser';
+        b.title = state === 'ai' ? 'Gemini samajh raha hai (server par)' : state === 'wallet' ? 'Wallet recharge hone tak offline parser' : 'GEMINI_API_KEY nahi hai — offline parser';
+        b.className = `text-[11px] font-bold px-2 py-1 rounded-full ${state === 'ai' ? 'bg-violet-100 text-violet-700' : state === 'wallet' ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-500'}`;
       }
       async function think(text) {
-        if (!aiOff) {
+        if (!aiOff && !walletEmpty) {
           const history = chats[key].filter((x) => typeof x.text === 'string' && !x.kind).slice(-7, -1).map((x) => ({ from: x.from, text: x.text }));
           const typing = { from: 'bot', kind: 'typing' }; chats[key].push(typing); drawMsgs();
           try {
@@ -591,7 +548,8 @@
             setAiBadge('ai');
             if (Array.isArray(r.calls) && r.calls.length) return { calls: r.calls, ai: true };
           } catch (e) {
-            if (e.code === 'NO_AI' || e.status === 501 || e.status === 404) { aiOff = true; setAiBadge('off'); }
+            if (e.code === 'WALLET_EMPTY') { walletEmpty = true; walletMsg = e.message; setAiBadge('wallet'); setNote(e.message); }
+            else if (e.code === 'NO_AI' || e.status === 501 || e.status === 404) { aiOff = true; setAiBadge('off'); }
             else if (e.code === 'AI_KEY') { aiOff = true; setAiBadge('off'); setNote('Gemini key kaam nahi kar rahi — offline parser chal raha hai (Super Admin → Server check dekhiye).'); }
             else if (e.status === 400 || e.status === 403) return { calls: [{ name: 'reply', args: { text: `❌ ${e.message}` } }], ai: false };
             else setNote('AI abhi busy hai — offline parser se samjha.');
@@ -763,6 +721,7 @@
           return voiceError('Is browser mein audio recording support nahi hai. Chrome, Edge ya Safari ka naya version use kariye — tab tak likhkar bhejiye.');
         }
         if (aiOff) return voiceError('Voice ke liye Gemini AI chahiye — Super Admin: Vercel mein GEMINI_API_KEY daal kar Redeploy kariye. Tab tak likhkar bhejiye.');
+        if (walletEmpty) return voiceError(walletMsg || 'AI wallet mein balance khatam — Pree Khata team se recharge karaiye. Tab tak likhkar bhejiye.');
         setMode('busy');
         try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
         catch (e) { setMode('idle'); return voiceError(micErrorText(e)); }
@@ -807,6 +766,7 @@
         } catch (e) {
           setMode('idle');
           if (e.code === 'NO_AI') { aiOff = true; setAiBadge('off'); }
+          if (e.code === 'WALLET_EMPTY') { walletEmpty = true; walletMsg = e.message; setAiBadge('wallet'); }
           voiceError(e.message || String(e));
         }
       }
@@ -868,7 +828,14 @@
       PK.onLeave(() => { if (mode === 'rec') stopRec(true); releaseMic(); if (channel) PK.sb.removeChannel(channel); });
 
       setAiBadge(aiOff ? 'off' : 'ai');
-      if (!aiChecked) { aiChecked = true; PK.api('ai-chat', { action: 'status' }).then((r) => { aiOff = !r.ai; setAiBadge(r.ai ? 'ai' : 'off'); }).catch((e) => { if (e.status === 404 || e.status === 501) { aiOff = true; setAiBadge('off'); } }); }
+      {   // checked on every dashboard load, so a wallet recharge works straight away
+        aiChecked = true;
+        PK.api('ai-chat', { action: 'status', client_id: String(c.id) }).then((r) => {
+          aiOff = !r.ai; walletEmpty = !!(r.wallet && r.wallet.empty);
+          if (walletEmpty) walletMsg = `AI wallet mein balance khatam (₹${Number(r.wallet.balance || 0).toFixed(2)}). Pree Khata team se recharge karaiye — tab tak likhkar bhejiye.`;
+          setAiBadge(r.ai ? 'ai' : 'off');
+        }).catch((e) => { if (e.status === 404 || e.status === 501) { aiOff = true; setAiBadge('off'); } });
+      }
       drawKpis(); renderSamples(); drawMsgs();
       await loadBills();
     },
