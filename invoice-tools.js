@@ -1,5 +1,5 @@
 /* =====================================================================
-   Pree Khata — invoice-tools.js  (v6)
+   Pree Khata — invoice-tools.js  (v7)
    Bill edit / delete with the v6 rules:
    • Continuous series per shop: GT-0001, GT-0002 … (prefix + digits set in Access → Invoice series)
    • Edit the WHOLE bill: invoice number, date, party, every line, add / remove items
@@ -28,6 +28,59 @@
     return true;
   };
   I.locked = (g) => ewbActive(g);
+
+  /* ---------------- v7: find / load a bill by number (chat + voice) ---------------- */
+  /** rows of one invoice → { invoice_no, party_name, sale_date, rows, total, gst } */
+  I.group = (rows) => {
+    if (!rows || !rows.length) return null;
+    const r0 = rows[0];
+    const g = { invoice_no: r0.invoice_no, party_name: r0.party_name, sale_date: r0.sale_date, client_id: r0.client_id, rows, total: 0, gst: 0, by: r0.created_by_name };
+    for (const r of rows) { g.total = r2(g.total + num(r.total_amount)); g.gst = r2(g.gst + num(r.gst_amount)); }
+    return g;
+  };
+  I.load = async (clientId, invoiceNo) => {
+    if (!invoiceNo) return null;
+    const { data, error } = await PK.sb.from('bills').select('*').eq('client_id', clientId).eq('invoice_no', invoiceNo);
+    if (error) throw new Error(error.message);
+    return I.group(data || []);
+  };
+  const trailingNum = (v) => { const m = String(v || '').match(/(\d+)\D*$/); return m ? Number(m[1]) : null; };
+  /**
+   * "GT-0012", "gt 12", "GT0012", "12", "bill no 12" → the real invoice number of this shop.
+   * → { invoice_no } | { choices: [invoice_no…] } | { none: true }
+   */
+  I.find = async (clientId, spoken) => {
+    const raw = String(spoken || '').toUpperCase().replace(/\s+/g, '').replace(/^(BILL|INVOICE|INV|NO\.?|NUMBER|#)+/, '');
+    if (!raw) return { none: true };
+    const exact = await PK.sb.from('bills').select('invoice_no').eq('client_id', clientId).ilike('invoice_no', raw.replace(/[%_\\]/g, (ch) => `\\${ch}`)).limit(1);
+    if (!exact.error && exact.data && exact.data[0]) return { invoice_no: exact.data[0].invoice_no };
+    const n = trailingNum(raw);
+    if (n === null) return { none: true };
+    const letters = raw.replace(/[^A-Z]/g, '');
+    const { data, error } = await PK.sb.from('bills').select('invoice_no').eq('client_id', clientId).ilike('invoice_no', `%${n}`).limit(500);
+    if (error) throw new Error(error.message);
+    const hits = [...new Set((data || []).map((r) => r.invoice_no).filter((v) => v && trailingNum(v) === n && (!letters || String(v).toUpperCase().replace(/[^A-Z]/g, '').startsWith(letters))))];
+    if (hits.length === 1) return { invoice_no: hits[0] };
+    if (hits.length > 1) return { choices: hits.slice(0, 6) };
+    return { none: true };
+  };
+  /** latest invoices of the shop (optionally of one party) → [{ invoice_no, party_name, sale_date, total }] */
+  I.recent = async (clientId, partyName = null, limit = 6) => {
+    let q = PK.sb.from('bills').select('invoice_no,party_name,sale_date,total_amount').eq('client_id', clientId).not('invoice_no', 'is', null);
+    if (partyName) q = q.eq('party_name', partyName);
+    const { data, error } = await q.order('sale_date', { ascending: false }).limit(200);
+    if (error) throw new Error(error.message);
+    const m = new Map();
+    for (const r of data || []) { const g = m.get(r.invoice_no) || { invoice_no: r.invoice_no, party_name: r.party_name, sale_date: r.sale_date, total: 0 }; g.total = r2(g.total + num(r.total_amount)); m.set(r.invoice_no, g); }
+    return [...m.values()].slice(0, limit);
+  };
+  /** Opens the bill and the browser's print dialog. */
+  I.print = async (clientId, invoiceNo) => {
+    const g = await I.load(clientId, invoiceNo);
+    if (!g) return PK.toast(`Bill ${invoiceNo} nahi mila`, 'warn');
+    await PK.showInvoice(g.rows);
+    setTimeout(() => { try { window.print(); } catch (e) { /* print not available */ } }, 350);
+  };
 
   /* ---------------- Edit ---------------- */
   I.edit = (g, done) => (ewbActive(g) ? transportForm(g, done) : fullForm(g, done));

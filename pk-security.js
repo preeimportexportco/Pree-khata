@@ -70,11 +70,27 @@
     const beat = async () => {
       if (!PK.state.profile) return;
       const r = await S.ping();
-      if (r.revoked) S.kicked(r.reason);
+      if (r.revoked) return S.kicked(r.reason);
+      // v7 self-heal: logged in BEFORE the database update was run (or the row went missing) →
+      // register this device now, so Access shows it and force-logout works for it.
+      if (r.v6 && r.exists === false) {
+        let reg = null;
+        try { reg = await S.register(); } catch (e) { return; /* next beat retries */ }
+        if (reg && reg.role === 'admin' && !reg.mfa_ok) {     // Super Admin still needs 2-step on this device
+          let ok = false; try { ok = await S.adminCheck(); } catch (e) { ok = false; }
+          if (ok) PK.rerender(); else S.kicked('kicked');
+        }
+      }
     };
     pingTimer = setInterval(beat, 60000);
     S.beat = beat;
     if (!S.visBound) { S.visBound = true; document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && PK.state.profile && S.beat) S.beat(); }); }
+  };
+  /** Makes sure this login is registered (used by Access before listing devices). */
+  S.ensure = async () => {
+    const r = await S.ping();
+    if (r.v6 !== false && (r.error || !r.exists)) { try { return await S.register(); } catch (e) { return r; } }
+    return r;
   };
   S.end = async () => { clearInterval(pingTimer); try { await PK.sb.rpc('pk_session_end'); } catch (e) { /* ignore */ } };
   /** This device was removed / blocked / expired → straight to the login screen. */
@@ -165,8 +181,8 @@
           }
           if (!ok) { await PK.sb.auth.signOut({ scope: 'local' }).catch(() => {}); return PK.auth.showLogin('Verification cancel hua — dobara login kariye.', 'admin'); }
         }
-        S.startHeartbeat();
       }
+      S.startHeartbeat();          // also runs before the v6/v7 SQL is installed → registers itself once it is
     } catch (e) {
       await PK.sb.auth.signOut({ scope: 'local' }).catch(() => {});
       return PK.auth.showLogin(e.message || String(e));

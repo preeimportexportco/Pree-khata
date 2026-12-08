@@ -2,27 +2,66 @@
    Pree Khata — admin-portal.js
    Super Admin: client overview, plan status, GST ON/OFF, add/edit client (monogram badge —
    clients have no logo upload), subscription plans, AI wallet (v6), your master brand logo,
-   and "Login as Client" support mode.
+   "Login as Client" support mode, v7: Customer Support card editor, plan requests / sign-up leads.
    ===================================================================== */
 (function (PK) {
   'use strict';
   const { esc, rs, nf, num } = PK.u;
+
+  /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
+     loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
+     1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
+  const BUILD = '7';
+  if (window.PK_BUILD !== BUILD) {
+    try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
+  }
+  /** red count on the sidebar "Super Admin Panel" item */
+  function setSignupBadge(n) {
+    const nav = document.querySelector('#sidebar [data-view="admin"]') || document.querySelector('[data-view="admin"]');
+    if (!nav) return;
+    let b = nav.querySelector('[data-su-badge]');
+    if (!n) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement('span'); b.dataset.suBadge = '1'; b.className = 'ml-auto min-w-[22px] h-[22px] px-1.5 rounded-full bg-red-600 text-white text-xs font-bold grid place-items-center'; nav.appendChild(b); }
+    b.textContent = n > 99 ? '99+' : String(n); b.title = `${n} new sign-up request`;
+  }
+  const ensureBranding = () => (PK.plans ? Promise.resolve() : new Promise((res) => {
+    const sc = document.createElement('script'); sc.src = `branding.js?v=${BUILD}`; sc.onload = sc.onerror = () => res(); document.head.appendChild(sc);
+    setTimeout(res, 6000);
+  }));
+  /** still no helpers (offline / blocked) → friendly card instead of a crash */
+  const staleCard = (root) => {
+    root.innerHTML = `<div class="${PK.cls.card} p-6 max-w-xl"><h2 class="font-head text-2xl font-bold mb-2">Naya version aaya hai</h2><p class="text-slate-600 mb-4">Yeh page purane version ka hai. Ek baar refresh kariye.</p><button data-reload class="${PK.cls.btn} bg-wa text-white hover:bg-wa-dark">Refresh page</button></div>`;
+    root.querySelector('[data-reload]').onclick = () => location.reload();
+  };
   const A = { q: '', plan: 'all' };
 
   PK.register('admin', {
     adminOnly: true,
     async render(root) {
       if (!PK.isAdmin()) { root.innerHTML = ''; return; }
+      await ensureBranding();
+      if (!PK.plans) return staleCard(root);
       const clients = PK.state.clients;
       let logins = {}, loginErr = '', staffCount = {}, admins = [];
-      try {
-        const [r, a] = await Promise.all([PK.api('admin', { action: 'logins_list' }), PK.api('admin', { action: 'admins_list' })]);
-        for (const l of r.logins) logins[String(l.client_id)] = l;
-        staffCount = r.staff_count || {}; admins = a.admins || [];
-      } catch (e) { loginErr = e.message; }
+      let signups = [], signupErr = '';
       const from30 = PK.u.addDays(PK.u.today(), -29);
       const [gte, lt] = PK.dateBounds(from30, PK.u.today());
-      const bills = await PK.db.all(() => PK.sb.from('bills').select('client_id,total_amount,sale_date,whatsapp_message').gte('sale_date', gte).lt('sale_date', lt));
+      // v7 speed: every independent read of this page runs at the same time
+      const quiet = (p) => p.then((v) => ({ v }), (e) => ({ e }));
+      const [suR, lgR, bR, txR] = await Promise.all([
+        // plan requests / sign-up leads (table from v7-upgrade.sql). A Supabase error is returned, not thrown → no red toast.
+        quiet(PK.sb.from('pk_signup_requests').select('*').eq('status', 'new').order('created_at', { ascending: false }).limit(200).then(({ data, error }) => { if (error) throw error; return data || []; })),
+        quiet(Promise.all([PK.api('admin', { action: 'logins_list' }), PK.api('admin', { action: 'admins_list' })])),
+        quiet(PK.db.all(() => PK.sb.from('bills').select('client_id,total_amount,sale_date,whatsapp_message').gte('sale_date', gte).lt('sale_date', lt))),
+        quiet(PK.db.all(() => PK.sb.from('wallet_txns').select('client_id,amount').eq('kind', 'ai').gte('created_at', new Date(Date.now() - 30 * 864e5).toISOString()))),
+      ]);
+      if (suR.e) signupErr = /does not exist|schema cache|pk_signup/i.test(suR.e.message || '') ? 'Plan requests / sign-up leads ke liye Supabase mein supabase/v7-upgrade.sql chalaiye.' : (suR.e.message || String(suR.e));
+      else signups = suR.v;
+      setSignupBadge(signups.length);
+      if (lgR.e) loginErr = lgR.e.message;
+      else { const [r, a] = lgR.v; for (const l of r.logins) logins[String(l.client_id)] = l; staffCount = r.staff_count || {}; admins = a.admins || []; }
+      if (bR.e) throw bR.e;
+      const bills = bR.v;
       const today = PK.u.today();
       const stats = {};
       for (const c of clients) stats[c.id] = { b30: 0, s30: 0, bToday: 0, sToday: 0, msgs: new Set() };
@@ -35,16 +74,18 @@
       const tot = Object.values(stats).reduce((a, s) => ({ bToday: a.bToday + s.bToday, sToday: a.sToday + s.sToday }), { bToday: 0, sToday: 0 });
       // v6: real AI usage from the wallet ledger (last 30 days)
       const ai = { msgs: 0, spent: 0, by: {} };
-      try {
-        const tx = await PK.db.all(() => PK.sb.from('wallet_txns').select('client_id,amount').eq('kind', 'ai').gte('created_at', new Date(Date.now() - 30 * 864e5).toISOString()));
-        for (const t of tx) { ai.msgs++; ai.spent -= num(t.amount); const b = (ai.by[t.client_id] = ai.by[t.client_id] || { msgs: 0, spent: 0 }); b.msgs++; b.spent -= num(t.amount); }
-      } catch (e) { /* v6 not installed yet */ }
+      for (const t of (txR.v || [])) { ai.msgs++; ai.spent -= num(t.amount); const b = (ai.by[t.client_id] = ai.by[t.client_id] || { msgs: 0, spent: 0 }); b.msgs++; b.spent -= num(t.amount); }
       const walletTotal = clients.reduce((a, c) => a + num(c.wallet_balance), 0);
       const lowWallet = clients.filter((c) => c.wallet_balance !== undefined && num(c.wallet_balance) < PK.plans.aiFee(c) * 20).length;
-      const plans = PK.plans.list();
+      const plans = PK.plans ? PK.plans.list() : [];
+      const planName = (id) => { const p = plans.find((x) => x.id === id); return p ? p.name : (id || '—'); };
+      const showPlans = !!PK.state.showPlansLogin;
       const usersOf = (c) => (logins[String(c.id)] ? 1 : 0) + num(staffCount[c.id] || staffCount[String(c.id)] || 0);
       const active = clients.filter((c) => c.plan_status === 'Active').length;
       const due = clients.filter((c) => c.plan_status === 'Payment Due').length;
+      const trial = clients.filter((c) => c.plan_status === 'Trial').length;
+      const susp = clients.filter((c) => c.plan_status === 'Suspended').length;
+      const sc = PK.state.supportCard || {};
       const q = A.q.trim().toLowerCase();
       const list = clients.filter((c) => (A.plan === 'all' || c.plan_status === A.plan) && (!q || `${c.business_name} ${c.owner_name || ''}`.toLowerCase().includes(q)));
 
@@ -68,7 +109,7 @@
           </section>
           ${loginErr ? `<div class="${PK.cls.card} p-4 !border-amber-300 !bg-amber-50 text-sm text-amber-900 flex flex-wrap items-center gap-3"><div class="flex-1"><b>Server se logins load nahi hue:</b> ${esc(loginErr)}</div><button data-check class="${PK.cls.btnSm} bg-white border border-amber-300">Run server check</button></div>` : ''}
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            ${kpi('Active Clients', `${active} / ${clients.length}`, due ? `${due} payment due` : 'Koi due nahi', 'text-emerald-700')}
+            ${kpi('Clients', nf(clients.length), `${nf(active)} Active (paid) · ${nf(trial)} Trial${due ? ` · ${nf(due)} Due` : ''}${susp ? ` · ${nf(susp)} Suspended` : ''}`, 'text-emerald-700')}
             ${kpi('Bills Today', nf(tot.bToday), 'Sab clients milake')}
             ${kpi('Sale Today', rs(tot.sToday), 'Sab clients milake')}
             ${kpi('AI Usage (wallet)', rs(ai.spent), `${nf(ai.msgs)} AI messages · 30 din`, 'text-amber-700')}
@@ -82,10 +123,37 @@
               <div class="mt-auto pt-3"><button data-go-wallet class="${PK.cls.btn} w-full bg-emerald-600 text-white hover:bg-emerald-700">Open Wallet · Add funds</button></div>
             </section>
             <section class="${PK.cls.card} p-4 lg:col-span-2">
-              <div class="flex items-center gap-2 mb-3"><h2 class="font-head text-lg font-bold mr-auto">Subscription Plans</h2><button id="ad-plans" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit plans</button></div>
+              <div class="flex flex-wrap items-center gap-2 mb-3"><h2 class="font-head text-lg font-bold mr-auto">Subscription Plans</h2>
+                <div class="flex items-center gap-2 text-sm font-semibold text-slate-600"><span id="ad-showplans-l">Show Subscription Plans on Sign-In Page</span>
+                  <button type="button" id="ad-showplans" role="switch" aria-checked="${showPlans}" aria-labelledby="ad-showplans-l" class="w-12 h-7 rounded-full relative transition ${showPlans ? 'bg-wa' : 'bg-slate-300'}"><span class="absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-all ${showPlans ? 'left-6' : 'left-1'}"></span></button>
+                  <span class="text-xs font-bold ${showPlans ? 'text-emerald-700' : 'text-slate-400'}">${showPlans ? 'ON' : 'OFF'}</span></div>
+                <button id="ad-plans" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit plans</button></div>
               <div class="grid sm:grid-cols-3 gap-2">${plans.map((p) => PK.plans.cardHTML(p, true)).join('')}</div>
             </section>
           </div>
+          <section class="${PK.cls.card} p-4 flex flex-wrap items-center gap-4" id="ad-support">
+            <span class="w-11 h-11 rounded-2xl bg-blue-50 text-wa grid place-items-center flex-none"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2zM3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/><path d="M18 17v1a3 3 0 0 1-3 3h-3"/></svg></span>
+            <div class="mr-auto min-w-0"><div class="font-head text-lg font-bold">Customer Support card</div>
+              <div class="text-xs text-slate-500 break-words">${sc.whatsapp || sc.phone || sc.email ? esc([sc.whatsapp && `WhatsApp ${sc.whatsapp}`, sc.phone && `Call ${sc.phone}`, sc.email].filter(Boolean).join(' · ')) : 'Abhi WhatsApp / phone / email set nahi'} · ${sc.enabled ? `<b class="text-emerald-700">ON</b> (portal${sc.onLogin ? ' + Sign-In page' : ''})` : '<b class="text-slate-500">OFF</b>'}</div></div>
+            <button id="ad-support-preview" class="${PK.cls.btnSm} bg-white border border-slate-300" ${sc.whatsapp || sc.phone || sc.email ? '' : 'disabled'}>Preview</button>
+            <button id="ad-support-edit" class="${PK.cls.btn} bg-slate-100 hover:bg-slate-200">Edit support details</button>
+          </section>
+          <section class="${PK.cls.card} p-3 sm:p-5" id="ad-signups">
+            <div class="flex flex-wrap items-center gap-2 mb-1"><h2 class="font-head text-xl font-bold mr-auto">New Plan Requests / Sign-Up Leads ${signups.length ? `<span class="ml-1 inline-grid place-items-center min-w-[28px] h-7 px-2 rounded-full bg-red-600 text-white text-sm align-middle">${nf(signups.length)}</span>` : ''}</h2>
+              <span class="text-xs text-slate-500">Sign-In page ke "Buy / Select Plan" aur "Sign Up" se aaye visitors</span></div>
+            ${signupErr ? `<p class="text-sm text-amber-800 bg-amber-50 rounded-lg px-3 py-2 mt-2">${esc(signupErr)}</p>` : !signups.length ? '<p class="text-sm text-slate-500 py-3">Abhi koi nayi request nahi.</p>' : `<div class="grid md:grid-cols-2 xl:grid-cols-3 gap-3 mt-3">${signups.map((r) => {
+              const msg = encodeURIComponent(`Namaste ${r.full_name} ji, ${(PK.state.brand && PK.state.brand.brand_name) || 'Pree Bolta Sunta Khata'} mein sign-up ke liye dhanyavaad! Aapka ${planName(r.plan_interest)} plan activate karne ke liye baat karte hain.`);
+              return `<article class="rounded-2xl border border-slate-200 p-3 space-y-2">
+                <div class="flex items-start gap-3">${PK.logoHTML({ business_name: r.business_name || r.full_name }, 40)}<div class="min-w-0 flex-1"><div class="font-bold truncate">${esc(r.business_name || '—')}</div><div class="text-sm text-slate-600">${esc(r.full_name)}</div></div>${PK.badge('blue', esc(planName(r.plan_interest)))}</div>
+                <div class="text-sm space-y-0.5"><div class="text-xs text-slate-500">Selected plan: <b class="text-ink">${esc(planName(r.plan_interest))}</b></div>
+                  <div class="break-all">✉️ ${esc(r.email)} ${r.email_verified_at ? '<span class="text-[11px] font-bold text-emerald-700">✓ email verified</span>' : '<span class="text-[11px] font-bold text-amber-700">email not verified</span>'}</div><div>📱 +91 ${esc(r.phone)}</div><div class="text-xs text-slate-500">${esc(PK.u.fmtDate(r.created_at))}</div></div>
+                <div class="flex flex-wrap gap-1.5">
+                  <button data-su-ok="${esc(r.id)}" class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark">Approve &amp; Create Client</button>
+                  <a href="tel:+91${esc(r.phone)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 inline-flex items-center">📞 Call</a>
+                  <a href="https://wa.me/91${esc(r.phone)}?text=${msg}" target="_blank" rel="noopener" class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 hover:bg-emerald-100 inline-flex items-center">WhatsApp</a>
+                  <button data-su-del="${esc(r.id)}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100">Reject / Delete</button></div>
+              </article>`; }).join('')}</div>`}
+          </section>
           <section class="${PK.cls.card} p-3 sm:p-5">
             <div class="flex flex-wrap items-center gap-2 mb-3">
               <h2 class="font-head text-xl font-bold mr-auto">Client Management</h2>
@@ -145,6 +213,29 @@
       root.querySelectorAll('[data-wallet]').forEach((b) => (b.onclick = () => PK.walletAdjust(find(b.dataset.wallet), () => PK.show('admin'))));
       root.querySelector('[data-go-wallet]').onclick = () => PK.show('wallet');
       root.querySelector('#ad-plans').onclick = () => plansEditor();
+      root.querySelector('#ad-support-edit').onclick = () => supportEditor();
+      root.querySelector('#ad-support-preview').onclick = () => PK.support && PK.support.open();
+      root.querySelector('#ad-showplans').onclick = async () => {
+        const next = !PK.state.showPlansLogin;
+        const rows = await PK.db.run(PK.sb.from('app_settings').update({ show_plans_login: next, updated_at: new Date().toISOString() }).eq('id', 1).select('id')).catch((e) => { PK.toast(/show_plans_login|schema cache/.test(e.message) ? 'Pehle supabase/v7-upgrade.sql chalaiye' : e.message, 'error'); return null; });
+        if (!rows) return;
+        if (!rows.length) return PK.toast('Save blocked — supabase/v7-upgrade.sql chalaiye', 'error');
+        PK.state.showPlansLogin = next; PK.toast(next ? 'Plans ab Sign-In page par dikhenge' : 'Plans Sign-In page se hata diye'); PK.show('admin');
+      };
+      const suFind = (id) => signups.find((x) => x.id === id);
+      root.querySelectorAll('[data-su-ok]').forEach((b) => (b.onclick = () => {
+        const r = suFind(b.dataset.suOk); if (!r) return;
+        clientForm(null, { business_name: r.business_name || r.full_name, owner_name: r.full_name, plan_tier: plans.some((p) => p.id === r.plan_interest) ? r.plan_interest : '' }, async (res) => {
+          await PK.sb.from('pk_signup_requests').update({ status: 'approved', client_id: res && res.client ? String(res.client.id) : null, handled_by: PK.myName(), handled_at: new Date().toISOString() }).eq('id', r.id);
+        });
+      }));
+      root.querySelectorAll('[data-su-del]').forEach((b) => (b.onclick = async () => {
+        const r = suFind(b.dataset.suDel); if (!r) return;
+        if (!(await PK.confirm({ title: 'Request reject / delete karein?', html: `<b>${esc(r.business_name || '')}</b> · ${esc(r.full_name)}<br>${esc(r.email)} · +91 ${esc(r.phone)}`, okLabel: 'Delete' }))) return;
+        const { error } = await PK.sb.from('pk_signup_requests').delete().eq('id', r.id);
+        if (error) return PK.toast(error.message, 'error');
+        PK.toast('Request delete ho gayi'); PK.show('admin');
+      }));
       root.querySelectorAll('[data-login]').forEach((b) => (b.onclick = () => loginManager(find(b.dataset.login), logins[b.dataset.login])));
       root.querySelector('#ad-brand-logo').innerHTML = PK.brandLogoHTML({ height: 72, maxWidth: 240, frame: true });
       root.querySelector('#ad-brand').onclick = brandManager;
@@ -190,6 +281,8 @@
     adminOnly: true,
     async render(root) {
       if (!PK.isAdmin()) { root.innerHTML = ''; return; }
+      await ensureBranding();
+      if (!PK.plans) return staleCard(root);
       await PK.loadClients();
       const clients = PK.state.clients;
       if (clients.length && clients[0].wallet_balance === undefined) {
@@ -308,6 +401,49 @@
   /* =====================================================================
      v6 · SUBSCRIPTION PLANS editor (names, user slabs, price / user / month, GST %, features)
      ===================================================================== */
+  /* ---------- v7: Customer Support card (saved in app_settings; shown to clients, staff and optionally the Sign-In page) ---------- */
+  function supportEditor() {
+    const sc = PK.state.supportCard || {};
+    const sw = (name, on, label, sub) => `<label class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2"><span><span class="block text-sm font-semibold">${label}</span><span class="block text-xs text-slate-500">${sub}</span></span>
+      <input type="checkbox" name="${name}" ${on ? 'checked' : ''} class="w-6 h-6 accent-blue-600 flex-none"></label>`;
+    const m = PK.modal({ title: 'Customer Support — details', wide: true, body: `
+      <form class="grid lg:grid-cols-2 gap-5">
+        <div class="space-y-3">
+          ${sw('enabled', sc.enabled, 'Customer Support button ON', 'Clients aur staff ko portal ke header / menu mein dikhega')}
+          ${sw('onLogin', sc.onLogin !== false, 'Sign-In page par bhi dikhao', 'Naye visitors bhi sampark kar sakein')}
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Quote (card ke upar)</span><textarea name="quote" rows="3" maxlength="200" class="${PK.cls.input} !h-auto py-2" placeholder="${esc(PK.support ? PK.support.DEFAULT_QUOTE : '')}">${esc(sc.quote || '')}</textarea></label>
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">WhatsApp number</span><input name="whatsapp" type="tel" inputmode="tel" maxlength="16" class="${PK.cls.input}" value="${esc(sc.whatsapp || '')}" placeholder="10 digit, e.g. 98XXXXXXXX"></label>
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Phone number (call)</span><input name="phone" type="tel" inputmode="tel" maxlength="16" class="${PK.cls.input}" value="${esc(sc.phone || '')}" placeholder="10 digit ya landline +91…"></label>
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Email address</span><input name="email" type="email" maxlength="120" class="${PK.cls.input}" value="${esc(sc.email || '')}" placeholder="support@…"></label>
+          <p data-err class="text-sm text-red-700 hidden" role="alert"></p>
+          <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">Save</button>
+        </div>
+        <div><div class="text-xs font-semibold text-slate-500 mb-2">Live preview</div><div data-prev class="rounded-2xl border border-slate-200 overflow-hidden bg-white"></div></div>
+      </form>` });
+    const f = m.el.querySelector('form'), err = m.el.querySelector('[data-err]'), prev = m.el.querySelector('[data-prev]');
+    const val = () => ({ enabled: f.elements.enabled.checked, onLogin: f.elements.onLogin.checked, quote: f.elements.quote.value.trim(), whatsapp: f.elements.whatsapp.value.trim(), phone: f.elements.phone.value.trim(), email: f.elements.email.value.trim() });
+    const draw = () => { prev.innerHTML = PK.support ? PK.support.cardHTML(val()) : ''; };
+    f.addEventListener('input', draw); draw();
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const v = val(), bad = [];
+      const digits = (x) => String(x || '').replace(/\D/g, '');
+      if (v.whatsapp && !(PK.support && PK.support.waNumber(v.whatsapp))) bad.push('WhatsApp number sahi nahi (10 digit Indian mobile ya +country code)');
+      if (v.phone && digits(v.phone).length < 8) bad.push('Phone number sahi nahi');
+      if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.email)) bad.push('Email sahi nahi');
+      if (v.enabled && !v.whatsapp && !v.phone && !v.email) bad.push('ON karne ke liye kam se kam ek — WhatsApp, phone ya email — daaliye');
+      if (bad.length) { err.textContent = bad.join(' · '); err.classList.remove('hidden'); return; }
+      const btn = f.querySelector('button'); btn.disabled = true;
+      const { data, error } = await PK.sb.from('app_settings').update({ support_enabled: v.enabled, support_on_login: v.onLogin, support_quote: v.quote || null, support_whatsapp: v.whatsapp || null,
+        support_phone: v.phone || null, support_email: v.email || null, updated_at: new Date().toISOString() }).eq('id', 1).select('id');
+      btn.disabled = false;
+      if (error) { err.textContent = /support_|schema cache/.test(error.message) ? 'Pehle Supabase mein supabase/v7-upgrade.sql chalaiye.' : error.message; err.classList.remove('hidden'); return; }
+      if (!data || !data.length) { err.textContent = 'Save blocked — Super Admin login / supabase/v7-upgrade.sql check kariye'; err.classList.remove('hidden'); return; }
+      PK.state.supportCard = v; PK.emit('brand:loaded');
+      m.close(); PK.toast(v.enabled ? 'Customer Support card save ho gaya — sabko dikhega' : 'Customer Support save ho gaya (OFF)'); PK.show('admin');
+    };
+  }
+
   function plansEditor() {
     const plans = JSON.parse(JSON.stringify(PK.plans.list()));
     const m = PK.modal({ title: 'Edit subscription plans', wide: true, body: `
@@ -330,7 +466,7 @@
     const f = m.el.querySelector('form'), err = m.el.querySelector('[data-err]');
     const save = async (list) => {
       const rows = await PK.db.run(PK.sb.from('app_settings').update({ plans: list, updated_at: new Date().toISOString() }).eq('id', 1).select('id'));
-      if (!rows.length) throw new Error('Save blocked — supabase/v6-upgrade.sql chalaiye');
+      if (!rows.length) throw new Error('Save blocked — supabase/v7-upgrade.sql chalaiye');
       PK.state.plans = list; m.close(); PK.toast('Plans save ho gaye'); PK.show('admin');
     };
     m.el.querySelector('[data-reset]').onclick = async () => { try { await save(PK.plans.defaults()); } catch (x) { err.textContent = x.message; err.classList.remove('hidden'); } };
@@ -347,14 +483,16 @@
     };
   }
 
-  function clientForm(c) {
+  /** c = client to edit (null = new). prefill = values for a new client (e.g. from a sign-up request). onCreated(result) after create. */
+  function clientForm(c, prefill = null, onCreated = null) {
     const edit = !!c;
+    const pf = prefill || {};
     const m = PK.modal({ title: edit ? `Edit – ${c.business_name}` : 'Naya Client / Add Client', body: `
       <form class="space-y-3">
-        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Business name</span><input name="business_name" required class="${PK.cls.input}" value="${esc(c ? c.business_name : '')}" placeholder="e.g. Sharma Hardware"></label>
-        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Owner name</span><input name="owner_name" class="${PK.cls.input}" value="${esc(c ? c.owner_name || '' : '')}" placeholder="e.g. Rajesh Sharma"></label>
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Business name</span><input name="business_name" required class="${PK.cls.input}" value="${esc(c ? c.business_name : pf.business_name || '')}" placeholder="e.g. Sharma Hardware"></label>
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Owner name</span><input name="owner_name" class="${PK.cls.input}" value="${esc(c ? c.owner_name || '' : pf.owner_name || '')}" placeholder="e.g. Rajesh Sharma"></label>
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 items-end">
-          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Badge (initials)</span><div class="flex items-center gap-2"><span data-mono-prev></span><input name="monogram" maxlength="3" autocapitalize="characters" class="${PK.cls.input} uppercase font-bold tracking-wider" value="${esc(c ? c.monogram || PK.plans.initials(c.business_name) : '')}"></div></label>
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Badge (initials)</span><div class="flex items-center gap-2"><span data-mono-prev></span><input name="monogram" maxlength="3" autocapitalize="characters" class="${PK.cls.input} uppercase font-bold tracking-wider" value="${esc(c ? c.monogram || PK.plans.initials(c.business_name) : pf.business_name ? PK.plans.initials(pf.business_name) : '')}"></div></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Subscription plan</span><select name="plan_tier" class="${PK.cls.input}"><option value="">Auto (users se)</option>${PK.plans.list().map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>
           <label class="block col-span-2 sm:col-span-1"><span class="block text-sm font-semibold text-slate-600 mb-1">AI rate ₹ / message <span class="font-normal text-slate-400">+ GST</span></span><input name="ai_rate" type="number" min="0" step="0.01" class="${PK.cls.input}" value="${esc(c && c.ai_rate !== undefined && c.ai_rate !== null ? c.ai_rate : 0.10)}"></label>
         </div>
@@ -388,7 +526,7 @@
       </form>`, wide: true });
     const f = m.el.querySelector('form');
     f.elements.plan_status.value = c ? (c.plan_status || 'Active') : 'Trial';
-    f.elements.plan_tier.value = c && c.plan_tier ? c.plan_tier : '';
+    f.elements.plan_tier.value = c && c.plan_tier ? c.plan_tier : pf.plan_tier || '';
     const monoPrev = () => { m.el.querySelector('[data-mono-prev]').innerHTML = PK.logoHTML({ business_name: f.elements.business_name.value, monogram: f.elements.monogram.value }, 40); };
     f.elements.monogram.oninput = () => { f.elements.monogram.dataset.touched = '1'; f.elements.monogram.value = f.elements.monogram.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase(); monoPrev(); };
     f.elements.business_name.addEventListener('input', () => { if (!f.elements.monogram.dataset.touched && !edit) f.elements.monogram.value = PK.plans.initials(f.elements.business_name.value); monoPrev(); });
@@ -401,6 +539,7 @@
       m.el.querySelector('[data-gen]').onclick = () => (E0.lpw.value = genPassword());
       E0.business_name.oninput = () => { if (!E0.lid.dataset.touched) E0.lid.value = suggestId({ business_name: E0.business_name.value }); };
       E0.lid.oninput = () => (E0.lid.dataset.touched = '1');
+      if (pf.business_name) E0.lid.value = suggestId({ business_name: pf.business_name });
     }
     if (edit) PK.api('admin', { action: 'ewb_get', client_id: c.id }).then((r) => {
       f.elements.ewb_user.value = r.ewb_username || '';
@@ -433,6 +572,7 @@
           const login = E.mklogin.checked ? { login_id: E.lid.value.trim().toLowerCase(), password: E.lpw.value, display_name: row.owner_name } : null;
           if (login && (!login.login_id || login.password.length < 8)) { err.textContent = 'User ID aur kam se kam 8 character ka password daaliye'; err.classList.remove('hidden'); btn.disabled = false; return; }
           const r = await PK.api('admin', { action: 'client_create', ...row, login });
+          if (onCreated) { try { await onCreated(r); } catch (x) { /* request marking is best effort */ } }
           await PK.loadClients(); PK.renderChrome();
           PK.toast(`${row.business_name} add ho gaya`);
           if (login) {

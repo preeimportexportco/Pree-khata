@@ -132,6 +132,11 @@ export default handler(async (req, body) => {
       needManager();
       await expireIdle(sb);
       const scope = scopeOf(caller, body);
+      // "This device" is always returned, even when the list is filtered to one shop (Super Admin
+      // filtered to a shop does not appear in that shop's list) — me_missing = this login is not registered yet.
+      const s0 = caller.session && !caller.session.revoked_at && !caller.session.ended_at ? caller.session : null;
+      const me = s0 ? { id: s0.id, user_id: s0.user_id, role: s0.role, client_id: s0.client_id, login_id: s0.login_id, device_label: s0.device_label, os: s0.os, browser: s0.browser, model: s0.model,
+        ip: s0.ip, created_at: s0.created_at, last_seen: s0.last_seen, mfa_ok: s0.mfa_ok, online: true, is_me: true } : null;
       let q = sb.from('pk_sessions').select('*').is('revoked_at', null).is('ended_at', null).order('last_seen', { ascending: false }).limit(500);
       if (scope) q = q.eq('client_id', scope).in('role', ['client', 'staff']);
       const { data, error } = await q;
@@ -143,6 +148,7 @@ export default handler(async (req, body) => {
         sessions: (data || []).map((s) => ({ id: s.id, user_id: s.user_id, role: s.role, client_id: s.client_id, login_id: s.login_id, display_name: byId[s.user_id] ? byId[s.user_id].display_name : null,
           device_id: s.device_id, device_label: s.device_label, os: s.os, browser: s.browser, model: s.model, ip: s.ip, created_at: s.created_at, last_seen: s.last_seen, mfa_ok: s.mfa_ok,
           online: Date.now() - new Date(s.last_seen) < ONLINE_MS, is_me: s.id === caller.sessionId })),
+        me, me_missing: !!caller.sessionsReady && !!caller.sessionId && !s0,
       };
     }
     case 'revoke':

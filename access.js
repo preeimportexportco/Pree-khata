@@ -1,5 +1,5 @@
 /* =====================================================================
-   Pree Khata — access.js  (v6)  ·  "Access" menu (Super Admin + Shop Owner)
+   Pree Khata — access.js  (v7)  ·  "Access" menu (Super Admin + Shop Owner)
    • Plan + AI wallet summary (owner sees own; wallet is managed only by Super Admin)
    • Invoice series: prefix (GT-), digits, start number → next number preview
    • Users & permissions: Edit bills / Delete bills switches per login ID
@@ -24,20 +24,30 @@
       if (admin && PK.state.clientId) AC.shop = String(PK.state.clientId);
       const c = admin ? (AC.shop ? PK.state.clients.find((x) => String(x.id) === AC.shop) : null) : PK.client();
       const scope = admin ? (AC.shop || undefined) : undefined;
+      // v7: safe even when branding.js (PK.plans) is missing on an old cached page
+      const PL = PK.plans || { quote: () => null, cardHTML: () => '', aiFee: () => 0.118,
+        initials: (n) => String(n || '').split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 3).toUpperCase() || 'PK' };
       root.innerHTML = '<div class="py-16 text-center text-slate-400">Loading Access…</div>';
-      let users = [], sessions = [], blocked = [], sec = null, log = [], loadErr = '';
-      try {
+      let users = [], sessions = [], blocked = [], sec = null, log = [], loadErr = '', me = null;
+      const load = async () => {
         const calls = [PK.api('security', { action: 'users', client_id: scope }), PK.api('security', { action: 'sessions', client_id: scope }), PK.api('security', { action: 'blocked', client_id: scope })];
         if (admin) calls.push(PK.api('security', { action: 'status' }), PK.api('security', { action: 'log' }));
-        const r = await Promise.all(calls);
-        users = r[0].users; sessions = r[1].sessions; blocked = r[2].blocked;
-        if (admin) { sec = r[3]; log = r[4].log; }
+        return Promise.all(calls);
+      };
+      try {
+        let r = await load();
+        // this login is not registered yet (e.g. logged in before the database update) → register, then reload once
+        if (r[1] && r[1].me_missing && PK.sec && PK.sec.ensure) { await PK.sec.ensure(); r = await load(); }
+        users = r[0].users || []; sessions = r[1].sessions || []; blocked = r[2].blocked || []; me = r[1].me || null;
+        if (admin) { sec = r[3]; log = (r[4] && r[4].log) || []; }
       } catch (e) { loadErr = e.message; }
+      // "Yeh device" always visible (the shop filter hides the Super Admin's own login)
+      const meShown = !!me && !sessions.some((x) => x.id === me.id);
       const shopName = (id) => (PK.state.clients.find((x) => String(x.id) === String(id)) || {}).business_name || '';
       const perShop = !c;
       const devCount = {}; for (const s of sessions) devCount[s.user_id] = (devCount[s.user_id] || 0) + 1;
       const shopUsers = c ? users.filter((u) => String(u.client_id) === String(c.id)) : [];
-      const quote = c ? PK.plans.quote(c, Math.max(1, shopUsers.length)) : null;
+      const quote = c ? PL.quote(c, Math.max(1, shopUsers.length)) : null;
 
       root.innerHTML = `<div class="space-y-5">
         <div class="flex flex-wrap items-end justify-between gap-3">
@@ -50,18 +60,18 @@
         ${c ? `<div class="grid lg:grid-cols-2 gap-3">
           <section class="${PK.cls.card} p-4 space-y-3">
             <h2 class="font-head text-lg font-bold">Plan &amp; AI wallet</h2>
-            ${quote ? `<div class="grid sm:grid-cols-2 gap-3 items-start">${PK.plans.cardHTML(quote.plan, true, true)}
+            ${quote ? `<div class="grid sm:grid-cols-2 gap-3 items-start">${PL.cardHTML(quote.plan, true, true)}
               <div class="space-y-1 text-sm"><div class="flex justify-between"><span class="text-slate-500">Users (owner + staff)</span><b>${nf(quote.users)}</b></div>
                 <div class="flex justify-between"><span class="text-slate-500">${nf(quote.users)} × ₹${esc(num(quote.plan.price))}</span><b>${rs(quote.base)}</b></div>
                 <div class="flex justify-between"><span class="text-slate-500">GST ${esc(num(quote.plan.gst))}%</span><b>${rs(quote.gst)}</b></div>
                 <div class="flex justify-between border-t border-slate-200 pt-1 text-base"><span class="font-semibold">Har mahina</span><b>${rs(quote.total)}</b></div>
-                ${c.wallet_balance !== undefined ? `<div class="mt-3 rounded-xl ${num(c.wallet_balance) < PK.plans.aiFee(c) * 20 ? 'bg-red-50 border-red-200' : 'bg-emerald-50 border-emerald-200'} border p-3"><div class="text-xs text-slate-500">AI wallet (chat + mic)</div><div class="font-head text-2xl font-extrabold">${rs(c.wallet_balance)}</div><div class="text-xs text-slate-600">₹${PK.plans.aiFee(c)} har AI message · ~${nf(Math.floor(num(c.wallet_balance) / (PK.plans.aiFee(c) || 1)))} message baaki${admin ? '' : '<br>Recharge: Pree Khata team se sampark kariye'}</div>${admin ? `<button data-wallet class="${PK.cls.btnSm} bg-white border border-slate-300 mt-2">Manage wallet</button>` : ''}</div>` : ''}</div></div>` : ''}
+                ${c.wallet_balance !== undefined ? `<div class="mt-3 rounded-xl ${num(c.wallet_balance) < PL.aiFee(c) * 20 ? 'bg-red-50 border-red-200' : 'bg-emerald-50 border-emerald-200'} border p-3"><div class="text-xs text-slate-500">AI wallet (chat + mic)</div><div class="font-head text-2xl font-extrabold">${rs(c.wallet_balance)}</div><div class="text-xs text-slate-600">₹${PL.aiFee(c)} har AI message · ~${nf(Math.floor(num(c.wallet_balance) / (PL.aiFee(c) || 1)))} message baaki${admin ? '' : '<br>Recharge: Pree Khata team se sampark kariye'}</div>${admin ? `<button data-wallet class="${PK.cls.btnSm} bg-white border border-slate-300 mt-2">Manage wallet</button>` : ''}</div>` : ''}</div></div>` : ''}
           </section>
           <section class="${PK.cls.card} p-4 space-y-3">
             <h2 class="font-head text-lg font-bold">Invoice series</h2>
-            <p class="text-sm text-slate-500">Har naya bill agla number lega — jaise <b class="font-mono">${esc((c.invoice_prefix ?? (PK.plans.initials(c.business_name) + '-')))}${'0'.repeat(Math.max(0, num(c.invoice_pad || 4) - 1))}1</b>, …2, …3. Bina E-Way Bill wala bill delete ho to uska number agle bill ko milta hai; E-Way Bill wale bill ka number retire ho jata hai.</p>
+            <p class="text-sm text-slate-500">Har naya bill agla number lega — jaise <b class="font-mono">${esc((c.invoice_prefix ?? (PL.initials(c.business_name) + '-')))}${'0'.repeat(Math.max(0, num(c.invoice_pad || 4) - 1))}1</b>, …2, …3. Bina E-Way Bill wala bill delete ho to uska number agle bill ko milta hai; E-Way Bill wale bill ka number retire ho jata hai.</p>
             <form id="ac-series" class="grid grid-cols-3 gap-2 items-end">
-              <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Prefix</span><input name="prefix" maxlength="12" class="${PK.cls.input} font-mono uppercase" value="${esc(c.invoice_prefix ?? (PK.plans.initials(c.business_name) + '-'))}"></label>
+              <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Prefix</span><input name="prefix" maxlength="12" class="${PK.cls.input} font-mono uppercase" value="${esc(c.invoice_prefix ?? (PL.initials(c.business_name) + '-'))}"></label>
               <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Digits</span><select name="pad" class="${PK.cls.input}">${[1, 2, 3, 4, 5, 6].map((n) => `<option ${num(c.invoice_pad || 4) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
               <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Start from</span><input name="start" type="number" min="1" class="${PK.cls.input}" value="${esc(c.invoice_start || 1)}"></label>
               <div class="col-span-3 flex flex-wrap items-center gap-2"><span class="text-sm">Agla bill: <b class="font-mono" data-next>…</b></span><button class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark ml-auto">Save series</button></div>
@@ -89,6 +99,7 @@
         <section class="${PK.cls.card} p-3 sm:p-5">
           <div class="flex flex-wrap items-center gap-2 mb-1"><h2 class="font-head text-xl font-bold mr-auto">Active devices <span class="text-base font-semibold text-slate-400">${nf(sessions.length)}</span></h2><button data-refresh class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">↻ Refresh</button></div>
           <p class="text-xs text-slate-500 mb-3">Browser privacy ki wajah se phone / laptop ka asli naam nahi milta — OS, browser aur model apne aap dikhte hain; ✎ dabakar naam rakhiye (jaise "Kunika's Dell Laptop"). 12 ghante use na ho to login apne aap expire.</p>
+          ${meShown ? `<div class="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm flex flex-wrap items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><b>Yeh device</b> · ${esc(me.device_label || PK.sec.autoLabel(me))} <span class="text-slate-500">${esc([me.os, me.browser, me.model].filter(Boolean).join(' · '))}</span> · <span class="font-mono">${esc(me.login_id || '')}</span>${c ? ` <span class="text-xs text-slate-500">(neeche sirf <b>${esc(c.business_name)}</b> ke logins dikh rahe hain)</span>` : ''}</div>` : ''}
           <div class="overflow-x-auto">${sessions.length ? `<table class="w-full text-sm"><thead><tr class="border-b border-slate-200">
             <th class="${PK.cls.th}">Device</th><th class="${PK.cls.th}">Login</th>${perShop ? `<th class="${PK.cls.th}">Shop</th>` : ''}${admin ? `<th class="${PK.cls.th}">IP</th>` : ''}<th class="${PK.cls.th}">Login time</th><th class="${PK.cls.th}">Last active</th><th></th></tr></thead>
             <tbody>${sessions.map((s) => `<tr class="border-b border-slate-100 align-top">
@@ -101,7 +112,7 @@
               <td class="${PK.cls.td} text-xs whitespace-nowrap">${s.online ? '<span class="inline-flex items-center gap-1 font-semibold text-emerald-700"><span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>Online</span>' : esc(ago(s.last_seen))}</td>
               <td class="${PK.cls.td} text-right"><div class="flex justify-end gap-1.5">
                 <button data-kick="${esc(s.id)}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100">${s.is_me ? 'Logout' : 'Remove'}</button>
-                ${s.is_me ? '' : `<button data-block="${esc(s.id)}" class="${PK.cls.btnSm} bg-ink text-white hover:bg-slate-700">Block</button>`}</div></td></tr>`).join('')}</tbody></table>` : '<p class="text-sm text-slate-500 py-4">Koi active device nahi.</p>'}</div>
+                ${s.is_me ? '' : `<button data-block="${esc(s.id)}" class="${PK.cls.btnSm} bg-ink text-white hover:bg-slate-700">Block</button>`}</div></td></tr>`).join('')}</tbody></table>` : `<p class="text-sm text-slate-500 py-4">${c ? `${esc(c.business_name)} ka koi login abhi active nahi hai.` : 'Koi active device nahi.'}${loadErr ? '' : ' <button data-refresh2 class="underline font-semibold">↻ Refresh</button>'}</p>`}</div>
           ${blocked.length ? `<div class="mt-4"><div class="text-sm font-bold mb-2">Blocked devices</div><div class="flex flex-wrap gap-2">${blocked.map((b) => `<span class="inline-flex items-center gap-2 rounded-full bg-slate-100 pl-3 pr-1 py-1 text-xs"><span>${esc(b.label || b.device_id.slice(0, 8))}</span><button data-unblock="${esc(b.device_id)}" class="rounded-full bg-white border border-slate-300 px-2 py-0.5 font-semibold">Unblock</button></span>`).join('')}</div></div>` : ''}
         </section>
 
@@ -133,6 +144,7 @@
       if ($('[data-go-staff]')) $('[data-go-staff]').onclick = () => PK.show('staff');
       if ($('[data-wallet]')) $('[data-wallet]').onclick = () => PK.walletAdjust && PK.walletAdjust(c, again);
       $('[data-refresh]') && ($('[data-refresh]').onclick = again);
+      $('[data-refresh2]') && ($('[data-refresh2]').onclick = again);
 
       // invoice series
       const sf = $('#ac-series');

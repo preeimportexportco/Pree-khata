@@ -41,7 +41,7 @@ export default handler(async (req, body) => {
 
   const data = String(body.audioBase64 || '').replace(/^data:[^,]*,/, '').replace(/\s/g, '');
   if (!data) throw new HttpError(400, 'Audio nahi mila — mic dabakar dobara boliye');
-  if (data.length > MAX_B64) throw new HttpError(413, 'Recording bahut lambi hai — 20 second tak boliye');
+  if (data.length > MAX_B64) throw new HttpError(413, 'Recording bahut lambi hai — 45 second tak boliye');
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new HttpError(400, 'Audio data kharab hai — dobara record kariye');
   const base = String(body.mimeType || '').toLowerCase().split(';')[0].trim();
   const mime = MIME_OK[base];
@@ -49,14 +49,17 @@ export default handler(async (req, body) => {
   const lang = body.lang === 'en-IN' ? 'en-IN' : 'hi-IN';
 
   const sb = serviceClient();
-  const client = await resolveShop(sb, caller, body);
+  // Speed: shop check + name lists in one parallel round trip
+  const cid = caller.profile.role === 'admin' ? body.client_id : caller.profile.client_id;
+  const known = cid !== undefined && cid !== null && cid !== '';
+  const [client, wh, it, pa] = await Promise.all([
+    resolveShop(sb, caller, body),
+    known ? sb.from('warehouses').select('name').eq('client_id', cid).limit(100) : { data: [] },
+    known ? sb.from('items').select('name').eq('client_id', cid).limit(400) : { data: [] },
+    known ? sb.from('parties').select('name').eq('client_id', cid).limit(400) : { data: [] },
+  ]);
   const wallet = walletOf(caller, client);            // voice → text is free; the command it becomes is charged in /api/ai-chat
   if (wallet.empty) throw walletEmptyError(wallet);
-  const [wh, it, pa] = await Promise.all([
-    sb.from('warehouses').select('name').eq('client_id', client.id).limit(100),
-    sb.from('items').select('name').eq('client_id', client.id).limit(400),
-    sb.from('parties').select('name').eq('client_id', client.id).limit(400),
-  ]);
   for (const r of [wh, it, pa]) if (r.error) throw new HttpError(500, r.error.message);
   const uniq = (rows, n) => [...new Set((rows || []).map((x) => clip(x.name, n)).filter(Boolean))];
   const ctx = { shop: clip(client.business_name, 80), items: uniq(it.data, 60), parties: uniq(pa.data, 50), warehouses: uniq(wh.data, 40) };

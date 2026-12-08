@@ -6,30 +6,20 @@
   <meta name="color-scheme" content="light dark">
   <title>Pree Bolta Sunta Khata – Billing, Stock & E-Way Bill</title>
   <link rel="icon" href="brand/pree-bolta-sunta-khata.png">
+  <!-- v7 speed: pre-built Tailwind CSS (was the in-browser Tailwind compiler) + early connections -->
+  <link rel="stylesheet" href="app.css?v=7">
+  <link rel="preconnect" href="https://qkyznuktlhdsvymxgjua.supabase.co" crossorigin>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
   <!-- theme.js applies the saved theme + font before anything renders -->
   <script src="theme.js"></script>
 
-  <!-- Tailwind CSS (CDN) -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: { extend: {
-        fontFamily: { head: ['var(--pk-font)'], body: ['var(--pk-font)'] },
-        // "wa" = the theme's primary colour (CSS variables set by theme.js)
-        colors: {
-          wa: { DEFAULT: 'rgb(var(--pk-primary) / <alpha-value>)', dark: 'rgb(var(--pk-primary-dark) / <alpha-value>)', light: 'rgb(var(--pk-primary-light) / <alpha-value>)', bubble: 'rgb(var(--pk-bubble) / <alpha-value>)' },
-          ink: 'rgb(var(--pk-text) / <alpha-value>)'
-        }
-      } }
-    };
-  </script>
-
   <!-- Supabase JS v2 (CDN) -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
   <!-- v6: per-tab login (always sign in on new tabs / shared links) — must load BEFORE config.js -->
   <script src="session-guard.js"></script>
+  <script>window.PK_BUILD = '7';</script>
 
   <style>
     /* ---- Theme layer: every colour comes from theme.js variables ---- */
@@ -65,8 +55,13 @@
     [data-pk-dark] .text-wa-dark { color: rgb(var(--pk-primary-light)) !important; }
     [data-pk-dark] .border-amber-200, [data-pk-dark] .border-amber-300, [data-pk-dark] .border-red-200, [data-pk-dark] .border-emerald-200, [data-pk-dark] .border-blue-200 { border-color: var(--pk-border) !important; }
     @keyframes pk-pulse { 0% { box-shadow: 0 0 0 0 rgba(239,68,68,.55); } 100% { box-shadow: 0 0 0 14px rgba(239,68,68,0); } }
-    .listening { animation: pk-pulse 1s infinite; }
-    @media (prefers-reduced-motion: reduce) { .listening, .animate-pulse { animation: none; } }
+.listening { animation: pk-pulse 1s infinite; }
+    /* v7 mic waveform + typing dots */
+    .pk-bar { flex: none; width: 3px; height: 5px; border-radius: 3px; background: rgb(var(--pk-primary)); transition: height .08s linear; }
+    .pk-dots { display: inline-flex; gap: 3px; } .pk-dots i { width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--pk-primary) / .6); animation: pk-dot 1s infinite ease-in-out; }
+    .pk-dots i:nth-child(2) { animation-delay: .15s; } .pk-dots i:nth-child(3) { animation-delay: .3s; }
+    @keyframes pk-dot { 0%, 80%, 100% { transform: translateY(0); opacity: .5; } 40% { transform: translateY(-4px); opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .listening, .animate-pulse, .pk-dots i { animation: none; } .pk-bar { transition: none; } }
     @media print {
       body * { visibility: hidden !important; }
       .print-area, .print-area * { visibility: visible !important; color: #000 !important; background: transparent !important; border-color: #999 !important; }
@@ -151,9 +146,12 @@
   <!-- App modules (order matters: config.js first) -->
   <script src="config.js"></script>
   <script src="branding.js"></script>
+  <script src="perf.js"></script>
   <script src="pk-security.js"></script>
   <script src="shell.js"></script>
   <script src="auth.js"></script>
+  <script src="signup.js"></script>
+  <script src="support.js"></script>
   <script src="parser.js"></script>
   <script src="bot-actions.js"></script>
   <script src="whatsapp-bot.js"></script>

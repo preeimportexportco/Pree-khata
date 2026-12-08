@@ -79,6 +79,8 @@
         </div>
       </div>`;
 
+    if (PK.signup) PK.signup.mount(scr);            // "New here? Sign Up" + plans showcase (if ON)
+    if (PK.support) PK.support.mountLogin(scr);     // v7: Customer Support link (if ON)
     const uf = scr.querySelector('#user-form'), af = scr.querySelector('#admin-form'), tg = scr.querySelector('#toggle-admin');
     scr.querySelectorAll('[data-eye]').forEach((btn) => (btn.onclick = () => {
       const inp = scr.querySelector('#' + btn.dataset.eye); const show = inp.type === 'password';

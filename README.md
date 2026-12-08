@@ -1,4 +1,4 @@
-# Pree Bolta Sunta Khata v6 — Billing, Stock & E-Way Bill portal (production)
+# Pree Bolta Sunta Khata v7 — Billing, Stock & E-Way Bill portal (production)
 
 Static frontend (Tailwind + Supabase JS, no build step) + Vercel API functions in `/api`.
 **No demo data anywhere** — clients, warehouses, items, parties and staff are added from the app.
@@ -174,3 +174,21 @@ Until Gmail is set, 2-step is OFF (Access shows a red warning). **Emergency only
 New: `session-guard.js`, `pk-security.js`, `branding.js`, `invoice-tools.js`, `access.js`, `brand/*`, `api/security.js`, `api/_lib/guard.js`, `api/_lib/mailer.js`, `supabase/v6-upgrade.sql`
 Changed: `index.html`, `auth.js`, `shell.js`, `whatsapp-bot.js`, `admin-portal.js`, `api/_lib/common.js`, `api/_lib/nic-ewb.js`, `api/admin.js`, `api/staff.js`, `api/ai-chat.js`, `api/transcribe.js`, `api/eway.js`, `api/health.js`, `package.json` (adds `nodemailer`), `supabase/setup.sql`
 **`config.js` is not changed** (and is not in the ZIP — keep yours).
+
+## v7 — what's new and how to switch it on
+
+**Deploy order:** upload the files (drag whole folders so `api/` and `supabase/` keep their paths) → wait for Vercel **Ready** →
+Supabase → SQL Editor → run **`supabase/v7-upgrade.sql`** once (safe to run again) → log out and log in again.
+
+1. **Speed**
+   - `app.css` = pre-built Tailwind styles (the in-browser Tailwind compiler is gone — the page paints much sooner and every chat message / page draws faster). After changing classes in a `.js` file, rebuild once: `npx tailwindcss@3.4 -c tailwind.config.cjs -i tailwind.in.css -o app.css --minify`.
+   - `perf.js`: items, parties and godowns stay in memory; Supabase is read again only after a write, a bill change on another device, or after 60 s. A sale / payment re-reads only the touched item and party rows.
+   - Live Bills show the last copy instantly and refresh in the background; AI status is re-used for 2 minutes; Super Admin panel loads everything in parallel.
+   - Server: every `/api` call reads login + device in one round trip; `/api/ai-chat` and `/api/transcribe` read the shop data in parallel; smaller chat history is sent.
+   - Database (`v7-upgrade.sql`): indexes for items / parties / godowns, and the same security rules checked once per query instead of once per row.
+   - **Tip:** put Vercel Functions in the same region as Supabase (Supabase → Project Settings → General → Region; Mumbai = Vercel region `bom1`, Vercel → Settings → Functions → Function Region).
+2. **Chat + voice**: "GT-0012 dikhao", "bill 12 print karo", "Ramesh ka last bill", "GT-0012 delete karo" (confirmation pop-up, E-Way lock, permissions, number reuse / retire), "bill 12 edit karo", "nayi party Sharma 98xxxxxxxx opening 5000", "naya item tiles 50 box 450 rate 18% gst Main godown". Every bill card: **🗑 Delete kare · ✏️ Modify kare · 🖨 Print kare**.
+3. **Mic**: tap mic → waveform bar with ✕ Cancel · ■ Stop · ↑ Send. **Stop** writes the text into the typing box (not sent) so it can be checked; ↑ sends at once; ✕ / Esc throws it away.
+4. **Customer Support**: Super Admin Panel → *Customer Support card* → WhatsApp, phone, email, quote, ON/OFF, Sign-In page. Shows as a headset button in the header + menu item.
+5. **Plans on Sign-In page + leads**: Super Admin toggle → 3 plan cards with *Buy / Select* → form pre-selected with the plan. With Gmail (`GMAIL_USER` + `GMAIL_APP_PASSWORD`) the email is verified by a 60-second OTP; without Gmail the lead is still saved as *email not verified*. Leads appear in *New Plan Requests / Sign-Up Leads* (Call · WhatsApp · Approve & Create Client · Delete).
+6. **Access**: "Yeh device" is always shown; a login made before the database update registers itself automatically.

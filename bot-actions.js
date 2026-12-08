@@ -10,8 +10,11 @@
    "Login as Client").
 
    Actions: check_stock · add_item · update_item_rate · add_warehouse ·
-            list_warehouses · add_party · list_parties · check_udhaar ·
-            add_udhaar · add_staff · eway_bill · bill_card
+            list_warehouses · add_party (+ opening balance) · list_parties · check_udhaar ·
+            add_udhaar · add_staff · eway_bill · bill_card ·
+            show_invoice / delete_invoice / edit_invoice (v7: by bill number, typed or spoken)
+   Every bill card in the chat has 3 buttons: 🗑 Delete kare · ✏️ Modify kare · 🖨 Print kare
+   (same rules as Live Bills: E-Way Bill lock, edit / delete permission, confirmation, number reuse / retire)
    (create_sale and record_payment use the bill/payment cards in whatsapp-bot.js)
    ===================================================================== */
 (function (PK) {
@@ -100,6 +103,7 @@
   const TONE = {
     blue: 'border-blue-200 bg-blue-50 text-wa-dark hover:bg-blue-100', green: 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100',
     gray: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50', orange: 'border-orange-200 bg-orange-50 text-orange-800 hover:bg-orange-100',
+    red: 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100', ink: 'border-slate-700 bg-ink text-white hover:bg-slate-700',
   };
   const btn = (attrs, label, tone = 'blue') => `<button type="button" ${attrs} class="text-xs font-semibold rounded-full px-3 py-1.5 border ${TONE[tone]}">${label}</button>`;
   const link = (href, label, tone = 'green') => `<a href="${esc(href)}" target="_blank" rel="noopener" class="inline-block text-xs font-semibold rounded-full px-3 py-1.5 border ${TONE[tone]}">${label}</a>`;
@@ -298,7 +302,7 @@
     start(d) {
       const a = d.args;
       const pin = (String(a.address || '').match(/\b\d{6}\b/) || [])[0] || '';
-      d.v = { name: title(a.name), phone: a.phone || '', gstin: a.gstin || '', address: a.address || '', pincode: pin };
+      d.v = { name: title(a.name), phone: a.phone || '', gstin: a.gstin || '', address: a.address || '', pincode: pin, opening: a.opening_balance ?? '' };
     },
     html(d, idx, env) {
       const v = d.v, near = v.name ? P().matchParty(v.name, env.S.parties).candidates.filter((c) => c.score >= 0.85).slice(0, 2) : [];
@@ -309,6 +313,7 @@
           ${field(idx, 'gstin', 'GSTIN (optional)', v.gstin, { max: 15, cls: 'uppercase font-mono' })}
           ${field(idx, 'address', 'Address / City (optional)', v.address, { wrap: 'col-span-2', max: 160 })}
           ${field(idx, 'pincode', 'Pincode (E-Way ke liye)', v.pincode, { max: 6 })}
+          ${field(idx, 'opening', 'Opening balance ₹ (purana udhaar)', v.opening, { type: 'number', wrap: 'col-span-2', ph: '0' })}
         </div>
         ${near.length ? `<p class="text-xs text-amber-700">Milti-julti party pehle se: ${near.map((c) => `<b>${esc(c.party.name)}</b>`).join(', ')}</p>` : ''}
         ${errLine(d)}${saveRow(idx, 'Save party')}`;
@@ -325,13 +330,16 @@
       if (gstin && !GSTIN_RE.test(gstin)) throw new Error('GSTIN sahi nahi (15 characters, jaise 09ABCDE1234F1Z5)');
       const pin = String(v.pincode || '').trim();
       if (pin && !/^\d{6}$/.test(pin)) throw new Error('Pincode 6 digit ka');
-      const rowData = { client_id: env.c.id, name, phone: phone || null, gstin: gstin || null, address: String(v.address || '').trim() || null, pincode: pin || null, udhaar_balance: 0 };
+      const opening = num(v.opening);
+      if (opening < 0) throw new Error('Opening balance 0 ya zyada');
+      const rowData = { client_id: env.c.id, name, phone: phone || null, gstin: gstin || null, address: String(v.address || '').trim() || null, pincode: pin || null, udhaar_balance: r2(opening) };
       if (gstin) rowData.state_code = Number(gstin.slice(0, 2));
       const { error } = await PK.sb.from('parties').insert(rowData);
       if (error) throw new Error(error.message);
       await env.refresh();
       d.after = [{ label: `${name.split(' ')[0]} ka bill banao`, prefill: `${name} ko ` }, { label: 'Sab parties', act: 'list_parties', args: {} }];
-      return `✅ Nayi party: <b>${esc(name)}</b><br><span class="text-sm text-slate-600">${[phone, gstin, rowData.address, pin].filter(Boolean).map(esc).join(' · ') || 'Phone / GSTIN baad mein Parties page par jod sakte hain'}</span>`;
+      if (opening > 0) d.after.unshift({ label: `${name.split(' ')[0]} ka udhaar`, act: 'check_udhaar', args: { party_name: name } });
+      return `✅ Nayi party: <b>${esc(name)}</b><br><span class="text-sm text-slate-600">${[phone, gstin, rowData.address, pin].filter(Boolean).map(esc).join(' · ') || 'Phone / GSTIN baad mein Parties page par jod sakte hain'}</span>${opening > 0 ? `<br><span class="text-sm">Opening balance (udhaar): <b class="text-red-600">${rs(opening)}</b></span>` : ''}`;
     },
   };
   D.list_parties = {
@@ -564,14 +572,120 @@
         <div class="flex justify-between font-bold border-t border-slate-200 pt-1"><span>Kul / Total</span><span>${rs(b.total)}</span></div>
         <div class="text-[11px] text-slate-500">Stock kam ho gaya${b.status === 'udhaar' ? ` · ${rs(b.total)} ${esc(b.party_name)} ke udhaar mein` : ''}</div>
         ${big ? '<div class="text-xs font-semibold text-amber-700">₹50,000 se zyada — E-Way Bill zaroori</div>' : ''}
-        <div class="flex flex-wrap gap-1.5 pt-1">
-          ${btn(`data-ba="print" data-inv="${esc(b.invoice_no)}" data-i="${idx}"`, 'Print')}
+        ${d.gone ? goneNote(d.gone) : `${invActions(b.invoice_no, idx, { rows: [] })}
+        <div class="flex flex-wrap gap-1.5">
           ${link(ph.length === 10 ? `https://wa.me/91${ph}?text=${encodeURIComponent(share)}` : `https://wa.me/?text=${encodeURIComponent(share)}`, 'Share')}
           ${btn(`data-ba="ewb-gen" data-inv="${esc(b.invoice_no)}" data-i="${idx}"`, 'Generate E-Way Bill', 'orange')}
           ${btn(`data-ba="ewb-portal" data-inv="${esc(b.invoice_no)}" data-i="${idx}"`, 'E-Way portal ↗', 'gray')}
-        </div></div>`;
+        </div>`}</div>`;
     },
   };
+
+  /* =====================================================================
+     10. FIND A BILL BY NUMBER — show / delete / modify / print (v7)
+     ===================================================================== */
+  const INV = () => PK.invoice;
+  /** 🗑 Delete kare · ✏️ Modify kare · 🖨 Print kare — permission / E-Way rules from invoice-tools.js */
+  function invActions(invNo, idx, g) {
+    const I = INV(), canDel = I.can('delete', g), canEdit = I.can('edit', g), locked = I.locked(g);
+    const b3 = (act, icon, label, tone, ok, why) => `<button type="button" data-ba="${act}" data-inv="${esc(invNo)}" data-i="${idx}" ${ok ? '' : `disabled title="${esc(why)}" aria-disabled="true"`}
+      class="inline-flex items-center justify-center gap-1 text-xs font-bold rounded-xl px-2 min-h-[38px] border ${ok ? TONE[tone] : 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed'}"><span aria-hidden="true">${ok ? icon : '🔒'}</span>${label}</button>`;
+    return `<div class="grid grid-cols-3 gap-1.5 pt-1" role="group" aria-label="Bill ${esc(invNo)} actions">
+      ${b3('inv-del', '🗑', 'Delete kare', 'red', canDel, 'Aapko bill delete karne ki permission nahi hai (Access mein owner / Super Admin de sakte hain)')}
+      ${b3('inv-edit', '✏️', locked ? 'Modify (vehicle)' : 'Modify kare', 'blue', canEdit, 'Aapko bill edit karne ki permission nahi hai')}
+      ${b3('inv-print', '🖨', 'Print kare', 'ink', true, '')}</div>`;
+  }
+  const goneNote = (gone) => `<div class="rounded-xl bg-slate-100 border border-slate-200 p-2 text-sm">🗑 Bill <b class="font-mono">${esc(gone.invoice_no)}</b> delete ho gaya${gone.retired ? ' · number <b>retire</b> (E-Way Bill tha)' : ' · yeh number agle naye bill ko milega'}.</div>`;
+
+  D.show_invoice = {
+    async start(d, env) {
+      d.status = 'info'; d.choices = []; d.recent = [];
+      const a = d.args, I = INV();
+      if (!I || !I.find) { d.err = 'invoice-tools.js load nahi hua — page refresh kariye'; return; }
+      let invNo = null;
+      if (a.invoice_no) {
+        const r = await I.find(env.c.id, a.invoice_no);
+        if (r.invoice_no) invNo = r.invoice_no;
+        else if (r.choices) { d.choices = r.choices; d.note = `“${a.invoice_no}” se ${r.choices.length} bill milte hain — kaunsa?`; }
+        else { d.note = `Bill “${a.invoice_no}” nahi mila.`; d.recent = await I.recent(env.c.id); }
+      } else if (a.party_name) {
+        const pm = partyPick(a.party_name, env.S);
+        const pname = pm.match ? pm.match.name : null;
+        if (!pname) d.note = `Party “${a.party_name}” nahi mili.`;
+        d.recent = await I.recent(env.c.id, pname, pname ? 5 : 6);
+        if (pname && d.recent.length) { invNo = d.recent[0].invoice_no; d.recent = d.recent.slice(1, 4); d.olderTitle = `${pname} ke purane bills`; }
+        else if (pname) d.note = `${pname} ka koi bill nahi mila.`;
+      } else { d.recent = await I.recent(env.c.id); d.note = 'Kaunsa bill? Number boliye / likhiye, ya neeche se chuniye:'; }
+      if (invNo) { d.g = await I.load(env.c.id, invNo); d.inv = invNo; }
+      if (d.g && d.name === 'delete_invoice') d.autorun = 'inv-del';
+      if (d.g && d.name === 'edit_invoice') d.autorun = 'inv-edit';
+      if (d.g && d.name === 'show_invoice' && a.print) d.autorun = 'inv-print';
+    },
+    html(d, idx, env) {
+      const pick = (list) => `<div class="flex flex-wrap gap-1.5">${list.map((x) => btn(`data-ba="inv-open" data-inv="${esc(x.invoice_no || x)}" data-i="${idx}"`, x.invoice_no ? `<span class="font-mono">${esc(x.invoice_no)}</span> · ${esc(x.party_name)} · ${rs(x.total)}` : `<span class="font-mono">${esc(x)}</span>`, 'gray')).join('')}</div>`;
+      const intent = d.name === 'delete_invoice' ? '🗑 Bill delete' : d.name === 'edit_invoice' ? '✏️ Bill modify' : '🧾 Bill details';
+      if (d.err) return `${head('🧾', intent, d)}${errLine(d)}`;
+      if (!d.g) {
+        return `${head('🧾', intent, d)}${d.note ? `<p class="text-sm">${esc(d.note)}</p>` : ''}
+          ${d.choices.length ? pick(d.choices) : ''}${d.recent.length ? `<div class="text-xs font-semibold text-slate-500 pt-1">Haal ke bills</div>${pick(d.recent)}` : ''}`;
+      }
+      const g = d.g, c = env.c, r0 = g.rows[0];
+      if (d.gone) return `${head('🧾', `Bill ${esc(g.invoice_no)}`, d)}${goneNote(d.gone)}`;
+      const party = env.S.parties.find((p) => p.name === g.party_name) || {};
+      const ps = PK.payState ? PK.payState(g) : { status: r0.payment_status || 'udhaar', paid: num(r0.paid_amount), due: Math.max(0, r2(g.total - num(r0.paid_amount))) };
+      const tone = ps.status === 'paid' ? 'green' : ps.status === 'partial' ? 'blue' : ps.status === 'pending' ? 'amber' : 'red';
+      const label = ps.status === 'paid' ? 'Paid' : ps.status === 'partial' ? 'Partial' : ps.status === 'pending' ? 'Payment pending' : 'Udhaar';
+      const ewb = g.rows.find((r) => r.eway_bill_no);
+      const lines = g.rows.map((r) => { const tx = r2(num(r.total_amount) - num(r.gst_amount)); const pct = tx > 0 ? Math.round((num(r.gst_amount) / tx) * 100) : 0;
+        return row(`${nf(r.qty)} ${esc(r.item_name)} × ${rs(r.rate)}${pct ? ` <span class="text-[11px] text-slate-500">+${pct}% GST</span>` : ''}`, `<b>${rs(r.total_amount)}</b>`); });
+      return `<div class="space-y-1.5 min-w-[250px]">
+        <div class="flex items-center justify-between gap-2"><div class="font-semibold">🧾 Bill <span class="font-mono text-sm">${esc(g.invoice_no)}</span></div>${PK.badge(tone, label)}</div>
+        ${d.ai ? '<div class="text-[10px] font-bold text-violet-600 -mt-1">AI se samjha</div>' : ''}
+        <div class="text-sm"><b>${esc(g.party_name)}</b>${party.phone ? ` · ${esc(party.phone)}` : ''}${party.gstin ? ` · <span class="font-mono text-xs">${esc(party.gstin)}</span>` : ''}</div>
+        <div class="text-xs text-slate-500">${esc(PK.u.fmtDate(g.sale_date))}${g.by ? ` · banaya: ${esc(g.by)}` : ''}${r0.edited_by_name ? ` · edit: ${esc(r0.edited_by_name)}` : ''}</div>
+        ${list(lines)}
+        ${g.gst > 0 ? row('<span class="text-slate-500">Taxable · GST</span>', `${rs(r2(g.total - g.gst))} · ${rs(g.gst)}`, 'text-xs') : ''}
+        <div class="flex justify-between font-bold border-t border-slate-200 pt-1"><span>Kul / Total</span><span>${rs(g.total)}</span></div>
+        <div class="text-xs ${ps.due > 0 ? 'text-red-600 font-semibold' : 'text-emerald-700'}">${ps.paid > 0 ? `Mila ${rs(ps.paid)} · ` : ''}${ps.due > 0 ? `Baaki ${rs(ps.due)}` : 'Poora mil gaya'}</div>
+        ${ewb ? `<div class="text-xs font-semibold ${ewb.eway_status === 'CANCELLED' ? 'text-slate-500' : 'text-emerald-700'}">E-Way Bill ${esc(ewb.eway_bill_no)}${ewb.eway_status === 'CANCELLED' ? ' (cancelled)' : ' ✓ — bill locked, sirf vehicle / transport ID badal sakte hain'}</div>` : g.total > PK.C.EWAY_LIMIT ? '<div class="text-xs font-semibold text-amber-700">₹50,000 se zyada — E-Way Bill zaroori</div>' : ''}
+        ${d.name === 'delete_invoice' && !I_can(g, 'delete') ? '<p class="text-xs text-red-700">Aapko yeh bill delete karne ki permission nahi hai.</p>' : ''}
+        ${invActions(g.invoice_no, idx, g)}
+        ${d.recent && d.recent.length ? `<div class="text-[11px] font-semibold text-slate-500 pt-1">${esc(d.olderTitle || 'Aur bills')}</div>${pick(d.recent)}` : ''}
+      </div>`;
+    },
+  };
+  const I_can = (g, kind) => INV().can(kind, g);
+  D.delete_invoice = D.show_invoice;
+  D.edit_invoice = D.show_invoice;
+
+  /** Runs one of the 3 bill buttons. m = the chat message holding the card. */
+  async function invAction(act, invNo, m, env) {
+    const I = INV(), c = env.c;
+    if (act === 'inv-print') return I.print(c.id, invNo);
+    let g;
+    try { g = await I.load(c.id, invNo); } catch (e) { return PK.toast(e.message, 'error'); }
+    if (!g) { PK.toast(`Bill ${invNo} ab nahi hai (shayad delete ho chuka)`, 'warn'); return; }
+    if (act === 'inv-del') {
+      if (!I.can('delete', g)) return PK.toast('Aapko is bill ko delete karne ki permission nahi hai', 'warn');
+      return I.remove(g, async (r) => {
+        if (m && m.data) { m.data.gone = { invoice_no: invNo, retired: !!(r && r.retired) }; }
+        await env.refresh();
+        env.push({ from: 'bot', text: `🗑 Bill ${invNo} delete ho gaya — stock wapas, udhaar adjust.${r && r.retired ? ' Number retire hua (E-Way Bill tha).' : ' Yeh number agle bill ko milega.'}` });
+      });
+    }
+    if (act === 'inv-edit') {
+      if (!I.can('edit', g)) return PK.toast('Aapko bill edit karne ki permission nahi hai', 'warn');
+      return I.edit(g, async (r) => {
+        const newNo = (r && r.invoice_no) || invNo;
+        if (m && m.data) {
+          if (m.data.name === 'bill_card') { m.data.name = 'show_invoice'; m.data.args = {}; m.data.recent = []; m.data.choices = []; m.status = 'info'; }
+          try { m.data.g = await I.load(c.id, newNo); m.data.inv = newNo; } catch (e) { /* keep old */ }
+        }
+        await env.refresh();
+        env.push({ from: 'bot', text: `✏️ Bill ${newNo} update ho gaya${r && r.total !== undefined ? ` · naya total ${rs(r.total)}` : ''}.` });
+      });
+    }
+  }
 
   /* =====================================================================
      Public API used by whatsapp-bot.js
@@ -586,6 +700,8 @@
     try { await def.start(m.data, env); } catch (e) { m.data.err = e.message || String(e); }
     m.status = m.data.status || 'pending';
     env.push(m);
+    // "GT-0012 delete karo" / "edit karo" / "print karo" → open the confirmation / edit form / print at once
+    if (m.data.autorun && m.data.g) { const run = m.data.autorun; delete m.data.autorun; setTimeout(() => invAction(run, m.data.g.invoice_no, m, env).then(() => env.draw()), 60); }
     return m;
   };
   A.billCard = (bill, env) => env.push({ from: 'bot', kind: 'ba', status: 'done', data: { name: 'bill_card', args: {}, bill } });
@@ -646,6 +762,18 @@
       case 'unpick-party': d.v.pid = ''; return env.draw();
       case 'regen': d.v.password = genPassword(); return env.draw();
       case 'print': return PK.showBill({ client_id: env.c.id, invoice_no: el.dataset.inv });
+      case 'inv-del': case 'inv-edit': case 'inv-print': { if (el.disabled) return; await invAction(el.dataset.ba, el.dataset.inv, m, env); return env.draw(); }
+      case 'inv-open': {
+        const inv = el.dataset.inv;
+        if (d && (d.name === 'show_invoice' || d.name === 'delete_invoice' || d.name === 'edit_invoice') && !d.g) {
+          d.args = { ...d.args, invoice_no: inv };
+          try { await D.show_invoice.start(d, env); } catch (e) { d.err = e.message; }
+          env.draw();
+          if (d.autorun && d.g) { const run = d.autorun; delete d.autorun; await invAction(run, d.g.invoice_no, m, env); env.draw(); }
+          return;
+        }
+        return env.dispatch({ name: 'show_invoice', args: { invoice_no: inv } });
+      }
       case 'portal': return openPortal(env, null);
       case 'ewb-portal': return openPortal(env, el.dataset.inv);
       case 'ewb-gen': {
@@ -681,6 +809,11 @@
     purchase: /\b(kharid|khareed|purchase|buying|lagat)\b/,
     portal: /\b(portal|site|website|kholo|open)\b/,
     sale: /\b(diya|diye|di|becha|beche|bechi|bheja|bheje|jama|mile|mila|received|sold)\b/,
+    bill: /\b(bill|bil|bills|invoice|invoic|invoices|inv|parchi|raseed|rasid)\b/,
+    del: /\b(delete|delet|dilit|dileet|dlt|hatao|hata|hatado|hata do|mitao|mita|mitado|remove|nikalo|cancel|radd|udao|uda do)\b/,
+    edit: /\b(edit|edt|modify|modifai|sudharo|sudhar|sudhaar|theek|thik|correct|galat|badlo|badalo|change)\b/,
+    print: /\b(print|prnt|chhapo|chapo|chhaapo|printout)\b/,
+    latest: /\b(last|latest|aakhri|akhri|pichla|pichhla|recent|naya wala)\b/,
   };
   const STOP = new Set(('help madad menu e-way eway ewb ee-ve way bill bil banao banaa bana banado banaiye generate karo kar kardo kariye do de dena chahiye chahie ke liye liya lo ' +
     'staff staph karmchari karamchari employee operator munim munshi worker naukar login id password user ' +
@@ -690,7 +823,21 @@
     'add jodo joro jod jodna jodiye naya nayi naee nai new create daalo dalo likho chadhao chadao list dikhao dikha dikhaiye sab sabhi sabhee saare kitne kitane kitna kitana kaun konse kaunse batao bataiye show all search dhundo dhoondo ' +
     'low kam khatam khatm short kami badlo badalo badal change update set rakho rakh kharid khareed purchase buying lagat portal site website kholo open ' +
     'kis kiska kiske kiski kisse kisko kaunsa kaunsi koi sabka sabke logon log poora pura poori puri saara sara saari sari full complete total entire whole overall pure ' +
-    'ka ke ki ko ne se hai h hain tha the mein me main mai par pe ek aur and the a an of for to is in on please plz pls ji bhai sir madam abhi aaj kya kyaa how much what whats me my mera meri mere apna apne rs rupaye rupay rupees inr per wala wali wale naam name phone mobile no number gstin gst address pata').split(/\s+/));
+    'ka ke ki ko ne se hai h hain tha the mein me main mai par pe ek aur and the a an of for to is in on please plz pls ji bhai sir madam abhi aaj kya kyaa how much what whats me my mera meri mere apna apne rs rupaye rupay rupees inr per wala wali wale naam name phone mobile no number gstin gst address pata ' +
+    'bills invoice invoic invoices inv parchi raseed rasid delete delet dilit dileet dlt hatao hata hatado mitao mita mitado remove nikalo cancel radd udao uda edit edt modify modifai sudharo sudhar sudhaar theek thik correct galat print prnt chhapo chapo chhaapo printout ' +
+    'last latest aakhri akhri pichla pichhla recent details detail kholo dekho dekhna nambar nmbr num opening purana purani pichla balance percent pratishat').split(/\s+/));
+  /** "GT-0012" / "GT 12" / "gt0012" / "bill no 12" → spoken invoice reference (resolved later against the shop's bills) */
+  function invoiceRef(raw, t) {
+    const U = String(raw || '').toUpperCase();
+    const old = U.match(/\b[A-Z]{1,3}\d{6}-[A-Z0-9]{4}\b/); if (old) return old[0];
+    const c = PK.client() || {};
+    const pre = String(c.invoice_prefix || '').toUpperCase().replace(/[^A-Z]/g, '');
+    if (pre) { const m = U.match(new RegExp(`\\b${pre}\\s*[-/]?\\s*(\\d{1,8})\\b`)); if (m) return `${pre}${m[1]}`; }
+    const dash = U.match(/\b([A-Z]{1,6})\s*[-/]\s*(\d{1,8})\b/); if (dash && !/^(GST|RS|INR|NO)$/.test(dash[1])) return `${dash[1]}-${dash[2]}`;
+    const no = String(t || '').match(/\b(?:bill|bil|invoice|inv|parchi)\s*(?:no|number|nambar|nmbr|num|#)?\.?\s*(\d{1,8})\b/); if (no) return no[1];
+    return null;
+  }
+  A.invoiceRef = invoiceRef;
 
   A.route = (text) => {
     const raw = String(text || '');
@@ -702,16 +849,33 @@
     const gstin = (raw.toUpperCase().match(/\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/) || [])[0];
     const inv = (raw.toUpperCase().match(/\b[A-Z]{1,3}\d{6}-[A-Z0-9]{4}\b/) || [])[0];
     const units = [];
-    const rest = () => title(t.split(' ').filter((w) => {
+    const rest = (src = t) => title(String(src).replace(/\s+/g, ' ').trim().split(' ').filter((w) => {
       if (!w || STOP.has(w) || /^\+?\d[\d.]*$/.test(w) || (gstin && w.toUpperCase() === gstin) || (inv && w.toUpperCase() === inv)) return false;
       if (P().unitOf(w)) { units.push(w); return false; }
       return true;
     }).join(' '));
 
     if (KW.help.test(t)) return { name: 'reply', args: { text: A.HELP } };
-    if (has('eway')) { const r = rest(); return { name: 'eway_bill', args: { invoice_no: inv, party_name: r || undefined, open_portal: has('portal') && !inv && !r } }; }
+    const invRef = invoiceRef(raw, t);
+    if (has('eway')) { const r = rest(); return { name: 'eway_bill', args: { invoice_no: invRef || inv, party_name: r || undefined, open_portal: has('portal') && !(invRef || inv) && !r } }; }
+    // bills by number: "GT-0012 delete karo" · "bill 12 dikhao" · "GT0012 print" · "Ramesh ka last bill"
+    const billVerb = has('del') || has('edit') || has('print');
+    const saleLike = has('sale') && /\b(ko|ne)\b/.test(t) && !billVerb;          // "Ramesh ne bill GT-0012 ke 2000 diye" → payment parser
+    if (!saleLike && (invRef || (has('bill') && (billVerb || has('latest') || /\b(dikhao|dikha|details|detail|kholo|dekho|batao|show)\b/.test(t)) && !has('add')))) {
+      const who = invRef ? undefined : (rest() || undefined);
+      const a = { invoice_no: invRef || undefined, party_name: who };
+      if (has('del')) return { name: 'delete_invoice', args: a };
+      if (has('edit') && !has('rate')) return { name: 'edit_invoice', args: a };
+      return { name: 'show_invoice', args: { ...a, print: has('print') } };
+    }
     if (has('staff')) return { name: 'add_staff', args: { staff_name: rest() } };
     if (has('sale') && /\b(ko|ne|se|from)\b/.test(t) && !has('add')) return null;           // "X ko ... diya" / "X ne ... jama" → bill / payment parser
+    // "nayi party Sharma Traders 9876543210 purana udhaar 5000" → add_party with opening balance
+    if (/\b(nayi|naya|nai|naee|new|add)\s+(party|parti|partee|customer|grahak)\b|\b(party|parti|customer|grahak)\s+(add|jodo|banao|banaiye|create)\b/.test(t)) {
+      const tp = t.replace(/(?:\+?91[\s-]?)?\b[6-9]\d{9}\b/g, ' ');
+      const ob = tp.match(/\b(?:opening|purana|purani|pichla|baaki|baki|udhaar|udhar|balance)\b\D{0,14}?(\d+(?:\.\d+)?)/);
+      return { name: 'add_party', args: { name: rest(), phone, gstin, opening_balance: ob ? Number(ob[1]) : undefined } };
+    }
     if (has('udhaar') && (has('add') || !/\bko\b.*\b\d/.test(t.replace(/\b(udhaar|udhar)\b.*$/, '')))) {
       if (has('add') && nums.length) return { name: 'add_udhaar', args: { party_name: rest(), amount: nums[0] } };
       if (!has('sale')) { const r = rest(); return { name: 'check_udhaar', args: r ? { party_name: r } : {} }; }
@@ -720,10 +884,20 @@
       return { name: 'update_item_rate', args: { item_name: rest(), [has('purchase') ? 'purchase_rate' : 'sale_rate']: nums[nums.length - 1] } };
     }
     if (has('item') && has('add') && !has('list')) {
-      const name = rest(); const a = { item_name: name };
+      // "naya item tiles 50 box 450 rate 18% gst Main godown"
+      let tt = t, gst;
+      const gm = tt.match(/\b(0|5|12|18|28)\s*(?:%|percent|pratishat)\s*(?:gst)?|\bgst\s*(?:@|:)?\s*(0|5|12|18|28)\b|\b(0|5|12|18|28)\s*gst\b/);
+      if (gm) { gst = Number(gm[1] ?? gm[2] ?? gm[3]); tt = tt.replace(gm[0], ' '); }
+      const S = PK.state || {};
+      const wh = (S.warehouses || []).slice().sort((x, y) => String(y.name).length - String(x.name).length).find((w) => w.name && tt.includes(String(w.name).toLowerCase()));
+      if (wh) tt = tt.replace(String(wh.name).toLowerCase(), ' ');
+      const ns = (tt.replace(/\b[6-9]\d{9}\b/g, ' ').match(/\d+(?:\.\d+)?/g) || []).map(Number);
+      const name = rest(tt); const a = { item_name: name };
       if (units[0]) a.unit = units[0];
-      const ri = t.search(KW.rate);
-      if (nums.length >= 2) { a.opening_stock = nums[0]; a.rate = nums[1]; } else if (nums.length === 1) { if (ri >= 0) a.rate = nums[0]; else a.opening_stock = nums[0]; }
+      if (gst !== undefined) a.gst_percent = gst;
+      if (wh) a.warehouse_name = wh.name;
+      const ri = tt.search(KW.rate);
+      if (ns.length >= 2) { a.opening_stock = ns[0]; a.rate = ns[1]; } else if (ns.length === 1) { if (ri >= 0) a.rate = ns[0]; else a.opening_stock = ns[0]; }
       return { name: 'add_item', args: a };
     }
     if (has('godown')) {
@@ -749,7 +923,11 @@
 • Godown: "naya godown Sadar banao" · "sab godown dikhao"
 • Party: "nayi party Sharma Traders 9876543210" · "sab party dikhao"
 • Staff: "naya staff Suresh banao" (User ID + password turant)
-• E-Way: "Ramesh ke bill ka e-way bill banao" · "e-way portal kholo"`;
+• E-Way: "Ramesh ke bill ka e-way bill banao" · "e-way portal kholo"
+• Bill dhundo: "GT-0012 dikhao" · "bill 12 print karo" · "Ramesh ka last bill"
+• Bill delete / modify: "GT-0012 delete karo" · "bill 12 edit karo" (confirm ke baad)
+• Party + purana udhaar: "nayi party Sharma 9876543210 opening 5000"
+• Har bill card par: 🗑 Delete kare · ✏️ Modify kare · 🖨 Print kare`;
 
   PK.botActions = A;
 })(window.PK);

@@ -40,8 +40,16 @@ export const TOOLS = [
   { name: 'add_warehouse', description: 'Create a new warehouse / godown.',
     parameters: { type: 'OBJECT', properties: { name: S('Godown name'), address: S('Location / address, optional') }, required: ['name'] } },
   { name: 'list_warehouses', description: 'List all warehouses / godowns of the shop.' },
-  { name: 'add_party', description: 'Add a new buying party / customer.',
-    parameters: { type: 'OBJECT', properties: { name: S('Party name'), phone: S('Mobile number'), gstin: S('15-character GSTIN'), address: S('Address / city') }, required: ['name'] } },
+  { name: 'add_party', description: 'Add a new buying party / customer (optionally with an opening balance = old udhaar they already owe).',
+    parameters: { type: 'OBJECT', properties: { name: S('Party name'), phone: S('Mobile number'), gstin: S('15-character GSTIN'), address: S('Address / city'),
+      opening_balance: N('Opening balance / purana udhaar the party already owes, only if spoken') }, required: ['name'] } },
+  { name: 'show_invoice', description: 'Look up ONE bill / invoice and show its full details (party, items, total, payment, E-Way Bill) — by invoice number, or the latest bill of a party. Also used to PRINT a bill.',
+    parameters: { type: 'OBJECT', properties: { invoice_no: S('Bill / invoice number as spoken, e.g. GT-0012, GT0012, 12'), party_name: S('Party whose latest bill is wanted (when no number)'),
+      print: { type: 'BOOLEAN', description: 'true if the user wants to print it (print / chhapo / printout)' } } } },
+  { name: 'delete_invoice', description: 'DELETE a bill / invoice by its number ("GT-0012 delete karo", "bill 12 hatao", "invoice 5 cancel kar do"). The app always asks for confirmation.',
+    parameters: { type: 'OBJECT', properties: { invoice_no: S('Bill / invoice number as spoken'), party_name: S('Party whose latest bill is meant, if no number') } } },
+  { name: 'edit_invoice', description: 'MODIFY / edit / correct an existing bill ("GT-0012 edit karo", "bill 12 mein qty badlo").',
+    parameters: { type: 'OBJECT', properties: { invoice_no: S('Bill / invoice number as spoken'), party_name: S('Party whose latest bill is meant, if no number') } } },
   { name: 'list_parties', description: 'List or search parties / customers.',
     parameters: { type: 'OBJECT', properties: { search: S('Name or phone to search; empty for all') } } },
   { name: 'add_staff', description: 'Create a staff member with their own login User ID and password.',
@@ -66,10 +74,13 @@ Rules:
 - payment_mode: udhaar/baaki/credit → udhaar; cash/nakad → cash; UPI/GPay/PhonePe/Paytm/online/bank → online; "X ne 2000 diye baaki udhaar" inside a sale → partial with amount_paid 2000; not said → unspecified.
 - Never invent rates, phone numbers, GSTIN, passwords or quantities that were not said — leave them out.
 - Several requests in one message → call several functions in order.
+- Bill / invoice numbers look like GT-0012, GT0012 or just "bill 12" / "invoice number 12" — copy what was said (keep letters and digits). "bill 12 delete / hatao / cancel / mitao" = delete_invoice; "bill 12 dikhao / details / kholo / kya hai" = show_invoice; "print / chhapo" = show_invoice with print true; "edit / modify / badlo / sudharo / galat hai" an existing bill = edit_invoice. Never delete without a bill number or party.
+- "nayi party X 9876543210 GST ... purana udhaar 5000" → add_party with opening_balance 5000. "naya item X 50 box 450 rate 18% GST Main godown" → add_item.
 - If the request is unclear, call reply with ONE short question.
 SHOP ITEMS (name | unit | rate | godown | stock): ${JSON.stringify(ctx.items)}
 KNOWN PARTIES: ${JSON.stringify(ctx.parties)}
 GODOWNS: ${JSON.stringify(ctx.warehouses)}
+RECENT BILLS (invoice | party | total): ${JSON.stringify(ctx.bills)}
 ${ctx.history ? `RECENT CHAT (oldest first):\n${ctx.history}` : ''}`;
 }
 
@@ -95,7 +106,11 @@ export function sanitizeCall(name, a) {
     case 'update_item_rate': Object.assign(out, { item_name: s(a.item_name, 100), sale_rate: n(a.sale_rate), purchase_rate: n(a.purchase_rate) }); break;
     case 'add_warehouse': out.name = s(a.name, 60); out.address = s(a.address, 160); break;
     case 'list_warehouses': break;
-    case 'add_party': Object.assign(out, { name: s(a.name, 60), phone: s(String(a.phone ?? '').replace(/[^\d+]/g, ''), 15), gstin: s(String(a.gstin ?? '').replace(/\s/g, '').toUpperCase(), 15), address: s(a.address, 160) }); break;
+    case 'add_party': Object.assign(out, { name: s(a.name, 60), phone: s(String(a.phone ?? '').replace(/[^\d+]/g, ''), 15), gstin: s(String(a.gstin ?? '').replace(/\s/g, '').toUpperCase(), 15), address: s(a.address, 160), opening_balance: n(a.opening_balance) }); break;
+    case 'show_invoice': case 'delete_invoice': case 'edit_invoice':
+      Object.assign(out, { invoice_no: s(String(a.invoice_no ?? '').toUpperCase().replace(/[^A-Z0-9\/-]/g, ''), 30), party_name: s(a.party_name, 60) });
+      if (name === 'show_invoice') out.print = b(a.print);
+      break;
     case 'list_parties': out.search = s(a.search, 60); break;
     case 'add_staff': Object.assign(out, { staff_name: s(a.staff_name, 40), login_id: s(String(a.login_id ?? '').toLowerCase().replace(/\s+/g, '.'), 32), password: s(a.password, 64) }); break;
     case 'eway_bill': Object.assign(out, { invoice_no: s(String(a.invoice_no ?? '').toUpperCase().replace(/\s/g, ''), 30), party_name: s(a.party_name, 60), open_portal: b(a.open_portal) }); break;
@@ -163,17 +178,22 @@ export default handler(async (req, body) => {
   const message = clip(body.message, 800);
   if (!message) throw new HttpError(400, 'message required');
   const sb = serviceClient();
-  const client = await resolveShop(sb, caller, body);
+  // Speed: the shop row and the shop's data are read in ONE parallel round trip.
+  const role = caller.profile.role;
+  const cid = role === 'admin' ? body.client_id : caller.profile.client_id;
+  const known = cid !== undefined && cid !== null && cid !== '';
+  const [client, wh, it, pa, bl] = await Promise.all([
+    resolveShop(sb, caller, body),
+    known ? sb.from('warehouses').select('id,name').eq('client_id', cid).limit(100) : { data: [] },
+    known ? sb.from('items').select('name,unit,rate,stock,warehouse_id').eq('client_id', cid).limit(500) : { data: [] },
+    known ? sb.from('parties').select('name').eq('client_id', cid).limit(500) : { data: [] },
+    known ? sb.from('bills').select('invoice_no,party_name,total_amount').eq('client_id', cid).not('invoice_no', 'is', null).order('sale_date', { ascending: false }).limit(60) : { data: [] },
+  ]);
   const wallet = walletOf(caller, client);
   if (wallet.empty) throw walletEmptyError(wallet);
-
-  // This shop's data only (server key + explicit client_id filter)
-  const [wh, it, pa] = await Promise.all([
-    sb.from('warehouses').select('id,name').eq('client_id', client.id).limit(100),
-    sb.from('items').select('name,unit,rate,stock,warehouse_id').eq('client_id', client.id).limit(500),
-    sb.from('parties').select('name').eq('client_id', client.id).limit(500),
-  ]);
   for (const r of [wh, it, pa]) if (r.error) throw new HttpError(500, r.error.message);
+  const recent = new Map();
+  for (const b of (bl && !bl.error && bl.data) || []) { const g = recent.get(b.invoice_no) || { p: b.party_name, t: 0 }; g.t += Number(b.total_amount) || 0; recent.set(b.invoice_no, g); }
   const whName = Object.fromEntries((wh.data || []).map((w) => [String(w.id), w.name]));
   const history = (Array.isArray(body.history) ? body.history : []).slice(-6)
     .map((h) => `${h && h.from === 'me' ? 'User' : 'Assistant'}: ${clip(h && h.text, 200)}`).filter((l) => l.length > 6).join('\n');
@@ -182,6 +202,7 @@ export default handler(async (req, body) => {
     items: (it.data || []).map((i) => `${clip(i.name, 60)} | ${clip(i.unit, 12)} | ${Number(i.rate) || 0} | ${clip(whName[String(i.warehouse_id)] || '-', 30)} | ${Number(i.stock) || 0}`),
     parties: (pa.data || []).map((p) => clip(p.name, 50)),
     warehouses: (wh.data || []).map((w) => clip(w.name, 40)),
+    bills: [...recent.entries()].slice(0, 12).map(([k, g]) => `${clip(k, 30)} | ${clip(g.p, 30)} | ${Math.round(g.t)}`),
   };
 
   try {

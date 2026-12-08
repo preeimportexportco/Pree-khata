@@ -68,6 +68,15 @@ export async function getCaller(req) {
   }
   if (claims.exp && claims.exp * 1000 < Date.now() - 5000) throw Object.assign(new HttpError(401, 'Session expired — please log in again'), { code: 'TOKEN_EXPIRED' });
 
+  // Speed: the profile + device-session rows are read IN PARALLEL with the token check (one round trip
+  // instead of three). They are only used after Supabase Auth confirms the token belongs to that user.
+  const sessionId = claims.session_id || null;
+  const once = (q) => { const p = Promise.resolve(q); p.catch(() => {}); return p; };   // start the query exactly once
+  const pre = claims.sub ? {
+    profile: once(serviceClient().from('profiles').select('*').eq('user_id', claims.sub).maybeSingle()),
+    session: sessionId ? once(serviceClient().from('pk_sessions').select('*').eq('id', sessionId).maybeSingle()) : null,
+  } : null;
+
   let r, body = {};
   try {
     r = await fetch(`${e.url}/auth/v1/user`, { headers: { apikey: e.key, Authorization: `Bearer ${token}` } });
@@ -83,7 +92,8 @@ export async function getCaller(req) {
   const user = body && body.id ? body : body.user;
   if (!user || !user.id) throw Object.assign(new HttpError(401, 'Session not accepted — please log in again'), { code: 'INVALID_TOKEN' });
 
-  const { data: profile, error: pErr } = await serviceClient().from('profiles').select('*').eq('user_id', user.id).maybeSingle();
+  const same = pre && claims.sub === user.id;
+  const { data: profile, error: pErr } = await (same ? pre.profile : serviceClient().from('profiles').select('*').eq('user_id', user.id).maybeSingle());
   if (pErr) {
     const g = dbErr(pErr); if (g) throw g;
     if (/api key|jwt|apikey/i.test(pErr.message)) throw Object.assign(new HttpError(500, `Supabase rejected the server key for database access: "${pErr.message}". Fix SUPABASE_SERVICE_ROLE_KEY and Redeploy`), { code: 'BAD_SERVICE_KEY' });
@@ -92,10 +102,9 @@ export async function getCaller(req) {
   if (!profile) throw Object.assign(new HttpError(403, 'This login has no Pree Khata profile (run supabase/fix-admin.sql for admins)'), { code: 'NO_PROFILE' });
 
   // v6: device sessions — a removed (kicked / blocked / expired) device is refused immediately.
-  const sessionId = claims.session_id || null;
   let session = null, sessionsReady = true;
   if (sessionId) {
-    const { data: srow, error: sErr } = await serviceClient().from('pk_sessions').select('*').eq('id', sessionId).maybeSingle();
+    const { data: srow, error: sErr } = await (same && pre.session ? pre.session : serviceClient().from('pk_sessions').select('*').eq('id', sessionId).maybeSingle());
     if (sErr) { if (/does not exist|relation|schema cache/i.test(sErr.message)) sessionsReady = false; else throw new HttpError(500, sErr.message); }
     else session = srow;
     if (session && session.user_id !== user.id) session = null;

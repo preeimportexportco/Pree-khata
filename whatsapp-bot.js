@@ -1,7 +1,8 @@
 /* =====================================================================
    Pree Khata — whatsapp-bot.js  (Dashboard)
    • Blue shop hero (shop, GST badge, warehouse switcher) + 3 KPI cards
-   • Voice / Chat: Hindi/Hinglish/English. Mic = MediaRecorder → /api/transcribe (Gemini) → text, or typing. Gemini function calling
+   • Voice / Chat: Hindi/Hinglish/English. Mic (Gemini-style bar: waveform · ✕ cancel · ■ stop · ↑ send) = MediaRecorder →
+     /api/transcribe (Gemini) → text goes INTO the typing box (not sent) so it can be checked first. Gemini function calling
      (/api/ai-chat, key stays on the server) decides the action; offline parser.js + bot-actions.js
      router when AI is off. Sale / payment cards here; every other action card in bot-actions.js.
      Everything is scoped to the shop being viewed (PK.client()) — greeting uses the SHOP name.
@@ -16,6 +17,11 @@
   const ui = { warehouse: null, billsFilter: 'today', billsSearch: '', lang: savedLang };
   const chats = {};
   let aiOff = false, aiChecked = false, walletEmpty = false, walletMsg = '';
+  const billsCache = new Map();          // v7: last Live Bills per shop + filter → instant paint, refreshed in the background
+  let aiStatus = { cid: null, at: 0 };    // v7: AI / wallet status re-used for 2 minutes
+  PK.on('bill:saved', () => billsCache.clear());
+  const cacheVer = () => (PK.cache ? PK.cache.ver() : null);
+  const refreshAfter = (v0, rows) => (PK.cache && PK.cache.refreshRows ? PK.cache.refreshRows(v0, rows) : PK.loadClientData());
   const now = () => new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 
   /* ---------------- helpers ---------------- */
@@ -106,9 +112,10 @@
 
   /* ---------------- "X ne [ ____ ] diye" — payment against a bill ---------------- */
   async function recordInvoicePayment(g, amount, mode) {
+    const v0 = cacheVer();
     const { data, error } = await PK.sb.rpc('pk_record_payment', { p_client: String(PK.state.clientId), p_invoice: g.invoice_no, p_party_name: g.party_name, p_amount: amount, p_mode: mode || 'cash', p_note: null });
     if (error) throw new Error(error.message);
-    await PK.loadClientData();
+    await refreshAfter(v0, { parties: [g.party_name] });
     PK.emit('bill:saved');
     return data;
   }
@@ -171,19 +178,21 @@
     const c = PK.client();
     const lines = computeLines(d, !!c.gst_enabled);
     const partyName = d.party.match ? d.party.match.name : d.party.newName;
+    const v0 = cacheVer();
     const { data, error } = await PK.sb.rpc('pk_create_sale', {
       p_client: String(c.id), p_party_name: partyName, p_payment: d.payMode === 'udhaar' ? 'udhaar' : 'pending', p_message: d.raw,
       p_lines: lines.map((l) => ({ item_id: String(l.item.id), qty: l.qty, rate: l.rate })),
     });
     if (error) throw new Error(error.message);
-    await PK.loadClientData();
+    await refreshAfter(v0, { items: lines.map((l) => l.item.id), parties: [partyName, data && data.party_name] });   // only the sold items + party
     PK.emit('bill:saved');
     return data;
   }
   async function commitPayment(d) {
+    const v0 = cacheVer();
     const { data, error } = await PK.sb.rpc('pk_record_payment', { p_client: String(PK.state.clientId), p_invoice: null, p_party_name: d.party.match.name, p_amount: d.amount, p_mode: d.mode || 'cash', p_note: d.raw || null });
     if (error) throw new Error(error.message);
-    await PK.loadClientData();
+    await refreshAfter(v0, { parties: [d.party.match.name] });
     return data.party_udhaar;
   }
 
@@ -235,14 +244,14 @@
             </div>
             <div id="wb-msgs" class="chatbg h-[400px] overflow-y-auto p-3 space-y-2"></div>
             <div id="wb-samples" class="border-t border-slate-100 bg-white px-3 pt-2 pb-1 flex gap-2 overflow-x-auto"></div>
-            <div id="wb-listen" class="px-3 pt-2 hidden" role="status" aria-live="polite"></div>
-            <form id="wb-form" class="flex items-center gap-2 p-3">
-              <input id="wb-input" autocomplete="off" class="flex-1 h-12 px-4 rounded-full border border-slate-300 text-base bg-white focus:outline-none focus:ring-2 focus:ring-wa/40 focus:border-wa" placeholder="Bolo ya likho: party, maal, qty, rate…">
+            <div id="wb-listen" class="hidden" role="status" aria-live="polite"></div>
+            <form id="wb-form" class="flex items-end gap-2 p-3">
+              <textarea id="wb-input" rows="1" autocomplete="off" enterkeyhint="send" aria-label="Message" class="flex-1 min-h-[48px] max-h-36 py-3 px-4 rounded-3xl border border-slate-300 text-base leading-6 bg-white resize-none focus:outline-none focus:ring-2 focus:ring-wa/40 focus:border-wa" placeholder="Bolo ya likho: party, maal, qty, rate…"></textarea>
               <button type="button" id="wb-lang" class="h-12 min-w-[44px] px-2 rounded-full flex-none bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50"></button>
               <button type="button" id="wb-mic" aria-label="Speak" class="w-12 h-12 rounded-full grid place-items-center flex-none bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-              <button type="submit" aria-label="Send" class="w-12 h-12 rounded-full bg-wa text-white grid place-items-center flex-none hover:bg-wa-dark">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5 21 12 3 3.5l2.5 7L15 12l-9.5 1.5z"/></svg></button>
+              <button type="submit" id="wb-send" aria-label="Send" class="w-12 h-12 rounded-full bg-wa text-white grid place-items-center flex-none hover:bg-wa-dark">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
             </form>
             <p id="wb-note" class="px-4 pb-3 -mt-1 text-xs text-amber-700 hidden"></p>
           </section>
@@ -286,20 +295,25 @@
 
       /* Live bills */
       let invoices = [];
+      const billsKey = () => `${key}|${ui.billsFilter}|${PK.u.today()}`;
       async function loadBills() {
         const days = ui.billsFilter === 'today' ? 0 : Number(ui.billsFilter) - 1;
         const [gte, lt] = PK.dateBounds(PK.u.addDays(PK.u.today(), -days), PK.u.today());
-        const rows = await PK.db.all(() => PK.sb.from('bills').select('*').eq('client_id', c.id).gte('sale_date', gte).lt('sale_date', lt).order('sale_date', { ascending: false }), 5000);
+        const [g2, l2] = PK.dateBounds(PK.u.today(), PK.u.today());
+        const k = billsKey();
+        const [rows, t] = await Promise.all([            // both queries at the same time
+          PK.db.all(() => PK.sb.from('bills').select('*').eq('client_id', c.id).gte('sale_date', gte).lt('sale_date', lt).order('sale_date', { ascending: false }), 5000),
+          ui.billsFilter === 'today' ? null : PK.db.run(PK.sb.from('bills').select('total_amount,invoice_no').eq('client_id', c.id).gte('sale_date', g2).lt('sale_date', l2)),
+        ]);
+        if (k !== billsKey()) return;                     // filter changed meanwhile
         invoices = groupInvoices(rows);
         const todayInv = invoices.filter((g) => PK.u.dayKey(g.sale_date) === PK.u.today());
-        if (ui.billsFilter === 'today') { todaySale = todayInv.reduce((s, g) => s + g.total, 0); todayCount = todayInv.length; }
-        else {
-          const [g2, l2] = PK.dateBounds(PK.u.today(), PK.u.today());
-          const t = await PK.db.run(PK.sb.from('bills').select('total_amount,invoice_no').eq('client_id', c.id).gte('sale_date', g2).lt('sale_date', l2));
-          todaySale = t.reduce((s, b) => s + num(b.total_amount), 0); todayCount = new Set(t.map((b) => b.invoice_no || Math.random())).size;
-        }
+        if (!t) { todaySale = todayInv.reduce((s, g) => s + g.total, 0); todayCount = todayInv.length; }
+        else { todaySale = t.reduce((s, b) => s + num(b.total_amount), 0); todayCount = new Set(t.map((b) => b.invoice_no || Math.random())).size; }
+        billsCache.set(k, { invoices, todaySale, todayCount, ver: cacheVer() });
         drawKpis(); drawBills();
       }
+
       function drawBills() {
         const el = $('#wb-bills'); if (!el) return;
         const q = ui.billsSearch.trim().toLowerCase();
@@ -334,7 +348,7 @@
         msgsEl.innerHTML = chats[key].map((m, idx) => `
           <div class="flex ${m.from === 'me' ? 'justify-end' : 'justify-start'}">
             <div class="max-w-[92%] rounded-2xl px-3 py-2 shadow-sm ${m.from === 'me' ? 'bg-wa text-white rounded-tr-md' : 'bg-white rounded-tl-md'}">
-              ${m.kind === 'confirm' ? cardHTML(m, idx) : m.kind === 'paycard' ? payCardHTML(m, idx) : m.kind === 'ba' ? PK.botActions.html(m, idx, env) : m.kind === 'typing' ? '<p class="text-sm text-slate-500">Samajh raha hoon…</p>' : `<p class="text-[15px] whitespace-pre-wrap">${esc(m.text)}</p>`}
+              ${m.kind === 'confirm' ? cardHTML(m, idx) : m.kind === 'paycard' ? payCardHTML(m, idx) : m.kind === 'ba' ? PK.botActions.html(m, idx, env) : m.kind === 'typing' ? '<p class="text-sm text-slate-500 inline-flex items-center gap-1.5" aria-label="Samajh raha hoon"><span class="pk-dots"><i></i><i></i><i></i></span>Samajh raha hoon…</p>' : `<p class="text-[15px] whitespace-pre-wrap">${esc(m.text)}</p>`}
               <div class="text-[11px] ${m.from === 'me' ? 'text-blue-100' : 'text-slate-400'} text-right mt-0.5">${esc(m.time)}</div>
             </div>
           </div>`).join('');
@@ -538,7 +552,8 @@
       }
       async function think(text) {
         if (!aiOff && !walletEmpty) {
-          const history = chats[key].filter((x) => typeof x.text === 'string' && !x.kind).slice(-7, -1).map((x) => ({ from: x.from, text: x.text }));
+          // v7: smaller request — last 4 plain messages, 160 characters each
+          const history = chats[key].filter((x) => typeof x.text === 'string' && !x.kind).slice(-5, -1).map((x) => ({ from: x.from, text: String(x.text).slice(0, 160) }));
           const typing = { from: 'bot', kind: 'typing' }; chats[key].push(typing); drawMsgs();
           try {
             const r = await Promise.race([
@@ -610,14 +625,14 @@
         msgs: () => chats[key],
         push, draw: () => drawMsgs(),
         dispatch: (call) => dispatch(call, '', false),
-        prefill: (t) => { const i = $('#wb-input'); if (i) { i.value = t; i.focus(); } },
+        prefill: (t) => { const i = $('#wb-input'); if (i) { i.value = t; fitInput(); i.focus(); } },
         refresh: async () => { await PK.loadClientData(); drawKpis(); renderSamples(); drawMsgs(); await loadBills().catch(() => {}); },
       };
 
       async function send(text) {
         text = String(text || '').trim();
         if (!text) return;
-        $('#wb-input').value = '';
+        $('#wb-input').value = ''; fitInput();
         push({ from: 'me', text });
         const lt = P().toRoman(text).toLowerCase().trim();
         const pending = () => { for (let i = chats[key].length - 1; i >= 0; i--) if (chats[key][i].status === 'pending') return i; return -1; };
@@ -649,7 +664,15 @@
         box.innerHTML = s.map((x) => `<button type="button" class="flex-none text-xs bg-slate-50 border border-slate-200 text-slate-600 rounded-full px-3 py-1.5 hover:bg-blue-50 hover:text-wa-dark whitespace-nowrap">${esc(x)}</button>`).join('');
         box.querySelectorAll('button').forEach((b) => (b.onclick = () => send(b.textContent)));
       }
-      $('#wb-form').onsubmit = (e) => { e.preventDefault(); if (mode === 'rec') stopRec(true); setNote(''); send($('#wb-input').value); };
+      /* ---- Typing box: grows with the text · Enter = send · Shift+Enter = new line ---- */
+      const inputEl = $('#wb-input'), formEl = $('#wb-form');
+      function fitInput() { if (!inputEl) return; inputEl.style.height = 'auto'; inputEl.style.height = `${Math.min(Math.max(inputEl.scrollHeight, 48), 144)}px`; }
+      inputEl.addEventListener('input', fitInput);
+      if (window.innerWidth && window.innerWidth < 640) inputEl.placeholder = 'Bolo ya likho…';     // short on phones (one line)
+      inputEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (formEl.requestSubmit) formEl.requestSubmit(); else formEl.dispatchEvent(new Event('submit', { cancelable: true })); }
+      });
+      formEl.onsubmit = (e) => { e.preventDefault(); if (mode !== 'idle') return; setNote(''); send(inputEl.value); };
       const onEdit = (e) => {
         const t = e.target;
         if (t.dataset.baF !== undefined) return PK.botActions.input(t, env);
@@ -659,34 +682,84 @@
       msgsEl.addEventListener('input', onEdit);
       msgsEl.addEventListener('change', onEdit);
 
-      /* Voice: MediaRecorder (Chrome, Edge, Android, iPhone Safari) → /api/transcribe (Gemini, server key)
-         → real transcript in the chat box → normal command flow. No demo / fake text: errors are shown as they are. */
-      const MAX_REC_MS = 20000;
+      /* ---- Voice: Gemini-style bar ----
+         Mic → recording bar: live waveform · timer · ✕ Cancel · ■ Stop · ↑ Send
+         ■ Stop  → audio → /api/transcribe (Gemini, server key) → the text is written INTO the typing box
+                   (NOT sent) → check / edit / delete → Send. Misheard audio never reaches the AI wallet.
+         ↑ Send  → same, but sent straight away.     ✕ / Esc → thrown away (nothing goes to the server).
+         No demo / fake text: errors are shown as they are. */
+      const MAX_REC_MS = 45000;
       const MIME_PREF = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
-      let mode = 'idle', recorder = null, stream = null, chunks = [], recStart = 0, recCancel = false, stopT = null, tickT = null;
-      const micBtn = $('#wb-mic'), listenEl = $('#wb-listen'), inputEl = $('#wb-input');
+      const BARS = 36;
+      const rAF = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : (f) => setTimeout(() => f(Date.now()), 70);
+      const cAF = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : clearTimeout;
+      let mode = 'idle', recorder = null, stream = null, chunks = [], recStart = 0, recCancel = false, sendAfter = false, stopT = null, job = 0;
+      let actx = null, analyser = null, raf = 0, levels = [], bars = [];
+      const micBtn = $('#wb-mic'), recEl = $('#wb-listen');
       function setNote(t, tone = 'warn') {
         const n = $('#wb-note'); if (!n) return;
-        n.textContent = t; n.classList.toggle('hidden', !t);
-        n.className = `px-4 pb-3 -mt-1 text-xs ${tone === 'error' ? 'text-red-700 font-semibold' : 'text-amber-700'} ${t ? '' : 'hidden'}`;
+        n.textContent = t;
+        n.className = `px-4 pb-3 -mt-1 text-xs ${tone === 'error' ? 'text-red-700 font-semibold' : tone === 'info' ? 'text-emerald-700 font-semibold' : 'text-amber-700'} ${t ? '' : 'hidden'}`;
         n.setAttribute('role', tone === 'error' ? 'alert' : 'status');
       }
       const voiceError = (t) => setNote(`🎤 ${t}`, 'error');
+      const ICON_X = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+      const ICON_UP = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+      const ICON_STOP = '<svg width="14" height="14" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor"/></svg>';
+      function drawRecBar() {
+        recEl.innerHTML = `<div class="p-3"><div class="flex items-center gap-1.5 h-12 rounded-full bg-slate-100 border border-slate-200 px-1">
+            <button type="button" data-rc="cancel" class="w-10 h-10 rounded-full grid place-items-center flex-none text-slate-600 hover:bg-white" aria-label="Cancel recording" title="Cancel (Esc)">${ICON_X}</button>
+            <div data-wave class="flex-1 h-9 flex items-center justify-center gap-[3px] overflow-hidden" aria-hidden="true">${'<span class="pk-bar"></span>'.repeat(BARS)}</div>
+            <span data-rtime class="text-sm font-semibold tabular-nums text-slate-600 w-11 text-right flex-none">0:00</span>
+            <button type="button" data-rc="stop" class="w-10 h-10 rounded-full grid place-items-center flex-none bg-white border border-slate-300 text-ink hover:bg-slate-50" aria-label="Stop — text typing box mein aayega" title="Stop: text typing box mein aayega — check karke bhejiye">${ICON_STOP}</button>
+            <button type="button" data-rc="send" class="w-10 h-10 rounded-full grid place-items-center flex-none bg-wa text-white hover:bg-wa-dark" aria-label="Stop and send now" title="Seedha bhejo">${ICON_UP}</button>
+          </div>
+          <p class="text-[11px] text-slate-500 text-center mt-1"><span class="inline-block w-2 h-2 rounded-full bg-red-500 listening align-middle mr-1"></span>Sun raha hoon… <b>■ Stop</b> = text box mein aayega · <b>↑</b> = seedha bhejo · <b>✕</b> = cancel</p></div>`;
+        bars = [...recEl.querySelectorAll('.pk-bar')];
+      }
       function setMode(m) {
         mode = m;
-        const rec = m === 'rec', busy = m === 'busy';
-        micBtn.className = `w-12 h-12 rounded-full grid place-items-center flex-none ${rec ? 'bg-red-500 text-white listening' : busy ? 'bg-slate-200 text-slate-500 cursor-wait' : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'}`;
-        micBtn.setAttribute('aria-pressed', String(rec));
-        micBtn.setAttribute('aria-busy', String(busy));
-        listenEl.classList.toggle('hidden', m === 'idle');
-        if (rec) drawTimer();
-        else if (busy) listenEl.innerHTML = '<span class="inline-flex items-center gap-2 bg-slate-700 text-white text-sm font-semibold rounded-full pl-2 pr-3 py-1"><span class="w-3 h-3 rounded-full border-2 border-white border-t-transparent animate-spin"></span>Samajh raha hoon… (voice → text)</span>';
-        else listenEl.innerHTML = '';
+        formEl.classList.toggle('hidden', m !== 'idle');
+        recEl.classList.toggle('hidden', m === 'idle');
+        micBtn.setAttribute('aria-pressed', String(m === 'rec'));
+        if (m === 'rec') drawRecBar();
+        else if (m === 'busy') recEl.innerHTML = `<div class="p-3"><div class="flex items-center gap-2 h-12 rounded-full bg-slate-100 border border-slate-200 pl-4 pr-1">
+            <span class="w-4 h-4 rounded-full border-2 border-wa border-t-transparent animate-spin flex-none"></span>
+            <span class="flex-1 text-sm font-semibold text-slate-700 truncate">${sendAfter ? 'Text bana raha hoon… phir bhej dunga' : 'Text bana raha hoon… (typing box mein aayega)'}</span>
+            <button type="button" data-rc="abort" class="h-10 px-3 rounded-full text-sm font-semibold text-slate-600 hover:bg-white">Cancel</button></div></div>`;
+        else if (m === 'starting') recEl.innerHTML = '<div class="p-3"><div class="h-12 rounded-full bg-slate-100 border border-slate-200 grid place-items-center text-sm text-slate-600">Mic khul raha hai… (permission maange to Allow dabaiye)</div></div>';
+        else recEl.innerHTML = '';
       }
-      function drawTimer() {
-        if (mode !== 'rec') return;
-        const sec = Math.min(MAX_REC_MS, Date.now() - recStart) / 1000;
-        listenEl.innerHTML = `<span class="inline-flex items-center gap-2 bg-red-500 text-white text-sm font-semibold rounded-full pl-2 pr-3 py-1"><span class="w-3 h-3 rounded-full bg-white listening"></span>Recording... Tap mic to stop <span class="font-normal opacity-90 tabular-nums">0:${String(Math.floor(sec)).padStart(2, '0')} / 0:${MAX_REC_MS / 1000}</span></span>`;
+      function startWave() {
+        levels = new Array(BARS).fill(0.06);
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC && stream) {
+          try {
+            actx = new AC();
+            const src = actx.createMediaStreamSource(stream);
+            analyser = actx.createAnalyser(); analyser.fftSize = 512; src.connect(analyser);
+            if (actx.state === 'suspended' && actx.resume) actx.resume().catch(() => {});
+          } catch (e) { actx = null; analyser = null; }
+        }
+        const buf = analyser ? new Uint8Array(analyser.fftSize) : null;
+        let last = 0;
+        const frame = (t) => {
+          raf = rAF(frame);
+          if (t - last < 70) return; last = t;
+          let lv;
+          if (analyser) { analyser.getByteTimeDomainData(buf); let sum = 0; for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; } lv = Math.min(1, Math.sqrt(sum / buf.length) * 5); }
+          else lv = 0.15 + Math.random() * 0.45;                         // no Web Audio → gentle animation
+          levels.push(Math.max(0.06, lv)); levels.shift();
+          for (let i = 0; i < bars.length; i++) bars[i].style.height = `${Math.round(5 + levels[i] * 28)}px`;
+          const tm = recEl.querySelector('[data-rtime]');
+          if (tm) { const sec = Math.floor((Date.now() - recStart) / 1000); tm.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; }
+        };
+        raf = rAF(frame);
+      }
+      function stopWave() {
+        if (raf) cAF(raf); raf = 0;
+        if (actx) { try { actx.close(); } catch (e) { /* ignore */ } }
+        actx = null; analyser = null;
       }
       const langBtn = $('#wb-lang');
       function drawLang() {
@@ -694,7 +767,7 @@
         langBtn.textContent = hi ? 'हिं' : 'EN';
         langBtn.title = hi ? 'Voice: Hindi / Hinglish (hi-IN) — badalne ke liye dabaiye' : 'Voice: English (en-IN) — badalne ke liye dabaiye';
         langBtn.setAttribute('aria-label', hi ? 'Voice language Hindi, tap for English' : 'Voice language English, tap for Hindi');
-        micBtn.setAttribute('aria-label', mode === 'rec' ? 'Stop recording' : hi ? 'Record voice in Hindi' : 'Record voice in English');
+        micBtn.setAttribute('aria-label', hi ? 'Record voice in Hindi' : 'Record voice in English');
       }
       langBtn.onclick = () => { ui.lang = ui.lang === 'hi-IN' ? 'en-IN' : 'hi-IN'; try { localStorage.setItem('pk-mic-lang', ui.lang); } catch (e) { /* storage blocked */ } drawLang(); };
       drawLang();
@@ -704,7 +777,7 @@
         return MIME_PREF.find((t) => { try { return MediaRecorder.isTypeSupported(t); } catch (e) { return false; } }) || '';
       }
       function releaseMic() {
-        clearTimeout(stopT); clearInterval(tickT); stopT = tickT = null;
+        clearTimeout(stopT); stopT = null; stopWave();
         if (stream) { stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) { /* already stopped */ } }); stream = null; }
       }
       function micErrorText(e) {
@@ -722,12 +795,13 @@
         }
         if (aiOff) return voiceError('Voice ke liye Gemini AI chahiye — Super Admin: Vercel mein GEMINI_API_KEY daal kar Redeploy kariye. Tab tak likhkar bhejiye.');
         if (walletEmpty) return voiceError(walletMsg || 'AI wallet mein balance khatam — Pree Khata team se recharge karaiye. Tab tak likhkar bhejiye.');
-        setMode('busy');
+        sendAfter = false;
+        setMode('starting');
         try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
         catch (e) { setMode('idle'); return voiceError(micErrorText(e)); }
-        if (!document.body.contains(micBtn)) { releaseMic(); return; }     // user left the page while the permission prompt was open
+        if (!document.body.contains(micBtn) || mode !== 'starting') { releaseMic(); return; }     // left the page / cancelled meanwhile
         const mime = pickMime();
-        try { recorder = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : { audioBitsPerSecond: 32000 }); }
+        try { recorder = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 24000 } : { audioBitsPerSecond: 24000 }); }
         catch (e) {
           try { recorder = new MediaRecorder(stream); }
           catch (e2) { releaseMic(); setMode('idle'); return voiceError(`Recording start nahi hui: ${e2.name || ''} ${e2.message || e2}`.trim()); }
@@ -738,38 +812,54 @@
         recorder.onstop = () => onRecStop(mime);
         try { recorder.start(1000); }
         catch (e) { releaseMic(); setMode('idle'); return voiceError(`Recording start nahi hui: ${e.name || ''} ${e.message || e}`.trim()); }
-        recStart = Date.now(); setMode('rec'); drawLang();
-        tickT = setInterval(drawTimer, 500);
-        stopT = setTimeout(() => stopRec(false), MAX_REC_MS);     // auto-stop after 20 s
+        recStart = Date.now(); setMode('rec'); startWave();
+        stopT = setTimeout(() => stopRec(false, false), MAX_REC_MS);    // auto-stop → text into the box
       }
-      function stopRec(cancel) {
-        recCancel = !!cancel;
-        clearTimeout(stopT); clearInterval(tickT);
+      /** cancel = throw away · send = transcribe and send at once (else the text goes into the typing box) */
+      function stopRec(cancel, sendNow = false) {
+        recCancel = !!cancel; sendAfter = !cancel && !!sendNow;
+        clearTimeout(stopT); stopWave();
         if (recorder && recorder.state !== 'inactive') { try { recorder.stop(); } catch (e) { releaseMic(); setMode('idle'); } }
-        else { releaseMic(); if (mode === 'rec') setMode('idle'); }
+        else { releaseMic(); if (mode !== 'idle') setMode('idle'); }
       }
       async function onRecStop(mime) {
         const took = Date.now() - recStart;
         releaseMic(); drawLang();
-        if (recCancel) { setMode('idle'); return; }
+        if (recCancel) { setMode('idle'); setNote(''); inputEl.focus(); return; }
         const type = (recorder && recorder.mimeType) || mime || (chunks[0] && chunks[0].type) || 'audio/webm';
         const blob = new Blob(chunks, { type });
         chunks = [];
-        if (took < 700 || blob.size < 1000) { setMode('idle'); return setNote('Recording bahut chhoti thi — mic dabaiye, poora boliye, phir dobara mic dabaiye.'); }
+        if (took < 700 || blob.size < 1000) { setMode('idle'); return setNote('Recording bahut chhoti thi — mic dabaiye, poora boliye, phir ■ Stop dabaiye.'); }
+        const my = ++job;
         setMode('busy');
         try {
           const text = await transcribe(blob);
+          if (my !== job) return;                                       // cancelled while waiting
           setMode('idle');
           if (!text) return setNote('Kuch saaf sunai nahi diya — mic ke paas dobara boliye.');
-          inputEl.value = text;
-          await send(text);                                          // same flow as typing → /api/ai-chat
+          const before = inputEl.value.trim();
+          inputEl.value = before ? `${before} ${text}` : text; fitInput();
+          if (sendAfter) { sendAfter = false; setNote(''); return send(inputEl.value); }
+          inputEl.focus(); try { inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length); } catch (e) { /* ignore */ }
+          setNote('✍️ Text box mein likh diya — padh lijiye, zaroorat ho to badliye, phir ↑ Send dabaiye.', 'info');
         } catch (e) {
+          if (my !== job) return;
           setMode('idle');
           if (e.code === 'NO_AI') { aiOff = true; setAiBadge('off'); }
           if (e.code === 'WALLET_EMPTY') { walletEmpty = true; walletMsg = e.message; setAiBadge('wallet'); }
           voiceError(e.message || String(e));
         }
       }
+      recEl.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-rc]'); if (!b) return;
+        const a = b.dataset.rc;
+        if (a === 'cancel') stopRec(true);
+        else if (a === 'stop') stopRec(false, false);
+        else if (a === 'send') stopRec(false, true);
+        else if (a === 'abort') { job++; sendAfter = false; setMode('idle'); setNote('Voice cancel kar di.', 'info'); }
+      });
+      const onEsc = (e) => { if (e.key === 'Escape' && (mode === 'rec' || mode === 'starting')) { e.preventDefault(); stopRec(true); } };
+      document.addEventListener('keydown', onEsc);
       const toB64 = (blob) => new Promise((res, rej) => {
         const fr = new FileReader();
         fr.onload = () => res(String(fr.result).split(',')[1] || '');
@@ -812,32 +902,33 @@
         for (let i = 0; i < pcm.length; i++) { const v = Math.max(-1, Math.min(1, pcm[i])); view.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true); }
         return new Blob([view], { type: 'audio/wav' });
       }
-      micBtn.onclick = () => {
-        if (mode === 'busy') return;
-        if (mode === 'rec') return stopRec(false);
-        startRec();
-      };
+      micBtn.onclick = () => { if (mode === 'idle') startRec(); };
 
       /* Realtime */
       let channel = null;
       try {
         channel = PK.sb.channel('bills-' + key)
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'bills', filter: `client_id=eq.${c.id}` }, PK.u.debounce(() => loadBills().catch(() => {}), 400))
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'bills', filter: `client_id=eq.${c.id}` }, PK.u.debounce(() => { billsCache.clear(); loadBills().catch(() => {}); }, 400))
           .subscribe((st) => { const l = $('#wb-live'); if (l) l.textContent = st === 'SUBSCRIBED' ? '● live' : ''; });
       } catch (e) { /* optional */ }
-      PK.onLeave(() => { if (mode === 'rec') stopRec(true); releaseMic(); if (channel) PK.sb.removeChannel(channel); });
+      PK.onLeave(() => { if (mode === 'rec') stopRec(true); job++; releaseMic(); document.removeEventListener('keydown', onEsc); if (channel) PK.sb.removeChannel(channel); });
 
       setAiBadge(aiOff ? 'off' : 'ai');
-      {   // checked on every dashboard load, so a wallet recharge works straight away
+      // AI / wallet status: re-used for 2 minutes (and re-checked at once when the wallet was empty, so a recharge works straight away)
+      if (aiStatus.cid !== key || Date.now() - aiStatus.at > 120000 || walletEmpty) {
         aiChecked = true;
         PK.api('ai-chat', { action: 'status', client_id: String(c.id) }).then((r) => {
+          aiStatus = { cid: key, at: Date.now() };
           aiOff = !r.ai; walletEmpty = !!(r.wallet && r.wallet.empty);
           if (walletEmpty) walletMsg = `AI wallet mein balance khatam (₹${Number(r.wallet.balance || 0).toFixed(2)}). Pree Khata team se recharge karaiye — tab tak likhkar bhejiye.`;
           setAiBadge(r.ai ? 'ai' : 'off');
         }).catch((e) => { if (e.status === 404 || e.status === 501) { aiOff = true; setAiBadge('off'); } });
       }
+      // Live Bills: show the last copy at once, then refresh in the background
+      const cb0 = billsCache.get(billsKey()), cb = cb0 && cb0.ver === cacheVer() ? cb0 : null;    // nothing written since
+      if (cb) { invoices = cb.invoices; todaySale = cb.todaySale; todayCount = cb.todayCount; }
       drawKpis(); renderSamples(); drawMsgs();
-      await loadBills();
+      if (cb) { drawBills(); loadBills().catch(() => {}); } else await loadBills();
     },
   });
 })(window.PK);

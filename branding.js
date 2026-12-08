@@ -1,5 +1,5 @@
 /* =====================================================================
-   Pree Khata — branding.js  (v6)
+   Pree Khata — branding.js  (v7)
    • Master brand logo "Pree · Bolta Sunta Khata" (brand/ folder) — used when the
      Super Admin has not uploaded another one ("Change my logo / name").
      Shown in the sidebar corner (every Admin / Client / Staff page), the mobile
@@ -74,17 +74,32 @@
     },
   };
 
-  /* ---------- Brand settings now also load the plans (same single query) ---------- */
-  PK.loadBrand = async () => {
-    try {
-      const { data } = await PK.sb.from('app_settings').select('*').eq('id', 1).maybeSingle();
-      if (data) {
-        PK.state.brand = { brand_name: data.brand_name, logo_url: data.logo_url };
-        PK.state.appearance = data.appearance || {};
-        if (Array.isArray(data.plans)) PK.state.plans = data.plans;
-        if (PK.theme) PK.theme.apply(data.appearance || {});
-      }
-    } catch (e) { /* keep default brand */ }
+  /* ---------- Brand settings now also load the plans + Customer Support card (same single query) ----------
+     v7 speed: boot and login both asked for this row → now read once and re-used for 30 s
+     (any change to app_settings, e.g. by the Super Admin, clears it: see perf.js). */
+  let brandAt = 0, brandP = null;
+  PK.brandDirty = () => { brandAt = 0; };
+  PK.loadBrand = async (force = false) => {
+    if (!force && brandP && Date.now() - brandAt < 30000) return brandP;
+    brandAt = Date.now();
+    brandP = (async () => {
+      try {
+        const { data } = await PK.sb.from('app_settings').select('*').eq('id', 1).maybeSingle();
+        if (data) {
+          PK.state.brand = { brand_name: data.brand_name, logo_url: data.logo_url };
+          PK.state.appearance = data.appearance || {};
+          if (Array.isArray(data.plans)) PK.state.plans = data.plans;
+          PK.state.showPlansLogin = !!data.show_plans_login;     // toggle: plans on the Sign-In page
+          PK.state.supportCard = {                                // v7: Customer Support card
+            enabled: !!data.support_enabled, onLogin: data.support_on_login !== false,
+            whatsapp: data.support_whatsapp || '', phone: data.support_phone || '', email: data.support_email || '', quote: data.support_quote || '',
+          };
+          if (PK.theme) PK.theme.apply(data.appearance || {});
+          PK.emit('brand:loaded');
+        }
+      } catch (e) { brandAt = 0; /* keep default brand */ }
+    })();
+    return brandP;
   };
 
   /* ---------- Sidebar corner + mobile header: master logo on every page ---------- */
