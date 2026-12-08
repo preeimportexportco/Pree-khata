@@ -1,5 +1,5 @@
 /* =====================================================================
-   Pree Khata — signup.js  (v7, public Sign-In page)
+   Pree Khata — signup.js  (v8, public Sign-In page)
    • "New here? Don't have a User ID? Sign Up" under the login card
    • Plans showcase (Essential / Elite / Exclusive) when the Super Admin turned
      "Show Subscription Plans on Sign-In Page" ON
@@ -25,28 +25,21 @@
   const plans = () => (PK.plans ? PK.plans.list() : []);
 
   /** Called by auth.js after the login screen is drawn. */
+  /** v8 login page: "Sign Up" heading + the 3 plans in ONE row (when the Super Admin toggle is ON) → pop-up form */
   SU.mount = (scr) => {
-    const wrap = scr.firstElementChild;
-    const card = wrap && wrap.firstElementChild;
-    if (!card) return;
-    const cta = document.createElement('div');
-    cta.className = 'mt-5 pt-4 border-t border-slate-200 text-center';
-    cta.innerHTML = `<p class="text-sm text-slate-600">New here? Don't have a User ID?</p>
-      <button type="button" data-signup class="${PK.cls.btn} w-full mt-2 bg-white border-2 border-wa text-wa-dark hover:bg-blue-50">Sign Up</button>`;
-    card.appendChild(cta);
-    cta.querySelector('[data-signup]').onclick = () => SU.open();
-    if (PK.state.showPlansLogin && PK.plans) {
-      const sec = document.createElement('section');
-      sec.className = 'w-full max-w-5xl mt-8';
-      sec.setAttribute('aria-label', 'Subscription plans');
-      sec.innerHTML = `<h2 class="font-head text-2xl sm:text-3xl font-extrabold text-center">Plans &amp; Pricing</h2>
-        <p class="text-center text-sm text-slate-500 mb-4">Har user ka mahine ka rate · GST alag</p>
-        <div class="grid md:grid-cols-3 gap-4">${plans().map((p) => `<div class="flex flex-col gap-2">${PK.plans.cardHTML(p)}
-          <button type="button" data-plan="${esc(p.id)}" class="${PK.cls.btn} w-full bg-ink text-white hover:bg-slate-700">Buy / Select ${esc(p.name)} →</button></div>`).join('')}</div>
-        <p class="text-center text-xs text-slate-500 mt-3">Plan chuniye → naam, email aur mobile daaliye → Pree team aapko call karke User ID degi.</p>`;
-      wrap.appendChild(sec);
-      sec.querySelectorAll('[data-plan]').forEach((b) => (b.onclick = () => SU.open(b.dataset.plan)));
-    }
+    const slot = scr.querySelector('#login-signup');
+    if (!slot) return;
+    const show = !!(PK.state.showPlansLogin && PK.plans);
+    const rule = (label) => `<div class="flex items-center gap-3"><span class="h-px flex-1 bg-blue-200"></span>${label}<span class="h-px flex-1 bg-blue-200"></span></div>`;
+    slot.innerHTML = show
+      ? `${rule('<button type="button" data-signup class="font-head text-2xl sm:text-3xl font-extrabold text-ink hover:text-wa-dark min-h-[44px] px-1">Sign Up</button>')}
+        <div class="grid grid-cols-3 gap-2 sm:gap-3 mt-2" role="list">${plans().map((p) => `<button type="button" role="listitem" data-plan="${esc(p.id)}" class="block text-left rounded-2xl focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-300" aria-label="Buy / Select ${esc(p.name)} plan — ₹${esc(String(p.price))} per user per month">${PK.plans.miniCardHTML(p)}</button>`).join('')}</div>
+        <p class="text-center text-[11px] sm:text-xs text-slate-500 mt-2">Plan par tap kariye → naam, email, mobile → Pree team User ID degi</p>`
+      : `${rule('<span class="font-head text-xl font-extrabold text-ink">Sign Up</span>')}
+        <p class="text-center text-sm text-slate-600 mt-2">New here? Don't have a User ID?</p>
+        <button type="button" data-signup class="${PK.cls.btn} w-full mt-2 bg-white border-2 border-wa text-wa-dark hover:bg-blue-50">Sign Up</button>`;
+    slot.querySelectorAll('[data-signup]').forEach((b) => (b.onclick = () => SU.open()));
+    slot.querySelectorAll('[data-plan]').forEach((b) => (b.onclick = () => SU.open(b.dataset.plan)));
   };
 
   /** The Sign-Up pop-up. */

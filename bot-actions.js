@@ -566,7 +566,7 @@
       const share = `*${c.business_name || ''}*\nBill: ${b.invoice_no}\nDate: ${PK.u.fmtDate(b.date)}\nParty: ${b.party_name}\n\n${b.lines.map((l) => `• ${nf(l.qty)} ${l.unit || ''} ${l.name} @ ${rs(l.rate)} = ${rs(l.amount)}`).join('\n')}\n\n*Total: ${rs(b.total)}*\n\nDhanyavaad!`;
       const big = b.total > PK.C.EWAY_LIMIT;
       return `<div class="space-y-1.5 min-w-[240px]">
-        <div class="flex items-center justify-between gap-2"><div class="font-semibold">🧾 Bill <span class="font-mono text-sm">${esc(b.invoice_no)}</span></div>${PK.badge(b.status === 'udhaar' ? 'red' : 'amber', b.status === 'udhaar' ? 'Udhaar' : 'Payment pending')}</div>
+        <div class="flex items-center justify-between gap-2"><div class="font-semibold">🧾 Bill <span class="font-mono text-sm">${esc(b.invoice_no)}</span></div>${PK.badge(b.status === 'udhaar' ? 'red' : b.status === 'paid' ? 'green' : b.status === 'partial' ? 'blue' : 'amber', b.status === 'udhaar' ? 'Udhaar' : b.status === 'paid' ? 'Paid' : b.status === 'partial' ? `Partial · ${rs(b.due)} baaki` : 'Payment pending')}</div>
         <div class="text-sm"><b>${esc(b.party_name)}</b> · ${esc(PK.u.fmtDate(b.date))}</div>
         ${list(b.lines.map((l) => row(`${nf(l.qty)} ${esc(l.unit || '')} ${esc(l.name)} × ${rs(l.rate)}${l.gstPct ? ` <span class="text-[11px] text-slate-500">+${l.gstPct}% GST</span>` : ''}`, `<b>${rs(l.amount)}</b>`)))}
         <div class="flex justify-between font-bold border-t border-slate-200 pt-1"><span>Kul / Total</span><span>${rs(b.total)}</span></div>
@@ -928,6 +928,81 @@
 • Bill delete / modify: "GT-0012 delete karo" · "bill 12 edit karo" (confirm ke baad)
 • Party + purana udhaar: "nayi party Sharma 9876543210 opening 5000"
 • Har bill card par: 🗑 Delete kare · ✏️ Modify kare · 🖨 Print kare`;
+
+  /* =====================================================================
+     v8 · Natural Hinglish confirmations + payment / udhaar sentences
+     ===================================================================== */
+  const ROMAN = (t) => (PK.parser && PK.parser.toRoman ? PK.parser.toRoman(t) : String(t || '')).toLowerCase();
+  const W = (list) => new Set(list.split(/\s+/));
+  const YES = W('1 haan haa ha han hn haanji haaji hanji yes y yep yeah ya ok okay okk okey k theek thik thikk tik accha acha achha achchha chalega pakka bilkul done confirm confirmed sahi sure hmm hm save sev saev kar kardo karde karo kariye kijiye karein bana banao banado banaiye banaye');
+  const NO = W('2 nahi nahin nai nahii nhi nahiin no nope cancel cancle mat rehne rahne galat chhodo chodo choddo stop ruko radd');
+  const FILL = W('ji bhai sir madam please plz pls abhi isko ise is ye yeh wo woh bill entry sab do de dijiye diya dena hai h ho hoga gaya jaldi bhi to toh bas ek wala wali ab chalo karna dijie aap na');
+  /** "haan save karo", "kar do", "theek hai", "ji haan" → 'yes' · "nahi", "mat karo", "rehne do", "galat hai" → 'no' · else null */
+  A.yesNo = (text) => {
+    const toks = ROMAN(text).replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+    if (!toks.length || toks.length > 7) return null;
+    if (!toks.every((t) => YES.has(t) || NO.has(t) || FILL.has(t))) return null;
+    if (toks.some((t) => NO.has(t))) return 'no';
+    if (toks.some((t) => YES.has(t))) return 'yes';
+    if (toks.length === 1 && toks[0] === 'na') return 'no';
+    return null;
+  };
+  const NUM = '(\\d+(?:\\.\\d+)?)';
+  const RS = '(?:\\s*(?:rs\\.?|rupaye|rupay|rupees|rupee|rupiya|rupaiye|rupaya|₹))?';
+  const DUE_W = '(?:udhaar|udhar|udaar|udhari|udhaari|baaki|baki|baqi|bakaya|due)';
+  const DUE1 = new RegExp(`(?:₹\\s*)?${NUM}${RS}\\s*(?:ka|ki|ke)?\\s*${DUE_W}\\b`);
+  const DUE2 = new RegExp(`\\b${DUE_W}\\s*(?:hai|me|mein|mai|rakho|likho|likh|raha|rahe|rahega|h)?\\s*(?:do|dijiye)?\\s*(?:rs\\.?|₹)?\\s*${NUM}`);
+  const FULL = [
+    /\b(?:poora|pura|poore|pure|puri|poori|full|saara|sara|saare|sare|sab|purey)\b[^0-9]{0,14}\b(?:payment|paise|paisa|pese|paisay|rupees|rupaye|rupay|amount|bhugtan|paid|de diye|de diya|diye|diya|chuka|clear)\b/,
+    /\bpayment\b[^0-9]{0,10}\b(?:poora|pura|full|ho gaya|ho gya|hogaya|mil gaya|mil gya|kar diya|kiya|done|clear|aa gaya)\b/,
+    /\b(?:paise|paisa|pese|payment)\s+(?:mil gaye|mil gaya|mil gye|mile|aa gaye|aa gaya|de diye|de diya)\b/,
+    /\b(?:cash|nakad|nakd|online|upi|gpay|phonepe|paytm)\s+(?:me\s+|mein\s+|se\s+)?(?:de diya|de diye|diya|diye|mil gaya|mila|mile|kiya|kar diya|aaya|aa gaya)\b/,
+    /\bfull\s*paid\b|\bpaid\s+(?:hai|ho gaya|kar diya)\b|\bkoi udhaar nahi\b|\budhaar nahi\b/,
+  ];
+  /** "inhone 300 rupaye udhar kiye" → { due: 300 } · "poora payment ho gaya" → { full: true } · else null */
+  A.payPhrase = (text) => {
+    const t = ROMAN(text).replace(/,(?=\d{3})/g, '');
+    const d = t.match(DUE1) || t.match(DUE2);
+    if (d && !/\bkitna\b|\bkitne\b|\bkya\b/.test(t)) return { due: Number(d[1]), match: d[0] };
+    for (const re of FULL) { const m = t.match(re); if (m) return { full: true, match: m[0] }; }
+    return null;
+  };
+
+  /* ---------------- what the AI voice says for a card ---------------- */
+  const SAY_PENDING = { add_party: 'Nayi party ki details tayaar hain', add_item: 'Naye item ki details tayaar hain', add_warehouse: 'Naya godown tayaar hai', add_udhaar: 'Udhaar entry tayaar hai',
+    update_item_rate: 'Naya rate tayaar hai', add_staff: 'Staff login ki details tayaar hain' };
+  const plain = (h) => String(h || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const rsSay = (v) => `${nf(Math.round(num(v) * 100) / 100)} rupaye`;
+  A.speech = (m, env) => {
+    const d = m.data || {}, S = env.S;
+    if (d.err) return d.err;
+    if (m.status === 'done' && d.name !== 'bill_card') return plain(d.result);
+    if (m.status === 'cancelled') return 'Theek hai, cancel kar diya.';
+    switch (d.name) {
+      case 'check_stock': {
+        const items = (d.ids || []).map((id) => S.items.find((i) => String(i.id) === id)).filter(Boolean);
+        if (items.length === 1) return `${items[0].name} ka stock ${nf(items[0].stock)} ${items[0].unit || ''} hai.`;
+        if (!items.length) return plain(d.title) || 'Koi item nahi mila.';
+        return `${nf(items.length)} items. ${items.slice(0, 3).map((i) => `${i.name} ${nf(i.stock)} ${i.unit || ''}`).join(', ')}.`;
+      }
+      case 'check_udhaar': {
+        if (d.pid) { const p = S.parties.find((x) => String(x.id) === d.pid); if (!p) return ''; const bal = num(p.udhaar_balance); return bal > 0 ? `${p.name} ka ${rsSay(bal)} udhaar baaki hai.` : `${p.name} ka koi udhaar baaki nahi hai.`; }
+        if (d.args.party_name) return `${d.args.party_name} naam ki party nahi mili.`;
+        const due = S.parties.filter((p) => num(p.udhaar_balance) > 0);
+        return due.length ? `Kul ${rsSay(due.reduce((s, p) => s + num(p.udhaar_balance), 0))} udhaar, ${nf(due.length)} parties se lena hai.` : 'Kisi ka udhaar baaki nahi hai.';
+      }
+      case 'show_invoice': case 'delete_invoice': case 'edit_invoice': {
+        if (!d.g) return d.note || 'Kaunsa bill? Bill number boliye.';
+        const g = d.g, r0 = g.rows[0] || {}, paid = PK.payState ? PK.payState(g).paid : num(r0.paid_amount), due = Math.max(0, r2(g.total - paid));
+        const base = `Bill ${g.invoice_no}: ${g.party_name}, kul ${rsSay(g.total)}${due > 0 ? `, ${rsSay(due)} baaki` : ', poora paid'}.`;
+        return d.name === 'delete_invoice' ? `${base} Delete karne ke liye confirm kariye.` : base;
+      }
+      case 'bill_card': return d.gone ? '' : `Bill ${d.bill.invoice_no} ban gaya. Kul ${rsSay(d.bill.total)}.`;
+      case 'list_parties': return 'Parties ki list yeh rahi.';
+      case 'list_warehouses': return `${nf(S.warehouses.length)} godown hain.`;
+      default: return m.status === 'pending' ? `${SAY_PENDING[d.name] || 'Details tayaar hain'}. Check karke haan boliye.` : '';
+    }
+  };
 
   PK.botActions = A;
 })(window.PK);

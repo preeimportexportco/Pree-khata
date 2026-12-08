@@ -1,5 +1,5 @@
 /* =====================================================================
-   Pree Khata — access.js  (v7)  ·  "Access" menu (Super Admin + Shop Owner)
+   Pree Khata — access.js  (v8)  ·  "Access" menu (Super Admin + Shop Owner)
    • Plan + AI wallet summary (owner sees own; wallet is managed only by Super Admin)
    • Invoice series: prefix (GT-), digits, start number → next number preview
    • Users & permissions: Edit bills / Delete bills switches per login ID
@@ -18,8 +18,9 @@
 
   PK.register('access', {
     managersOnly: true,
-    async render(root) {
+    async render(root, opts = {}) {
       if (!PK.canManageStaff()) { root.innerHTML = ''; return; }
+      const embed = !!opts.embed;                 // v8: inside Super Admin → Admin Accounts
       const admin = PK.isAdmin();
       if (admin && PK.state.clientId) AC.shop = String(PK.state.clientId);
       const c = admin ? (AC.shop ? PK.state.clients.find((x) => String(x.id) === AC.shop) : null) : PK.client();
@@ -51,8 +52,8 @@
 
       root.innerHTML = `<div class="space-y-5">
         <div class="flex flex-wrap items-end justify-between gap-3">
-          <div><h1 class="font-head text-3xl sm:text-4xl font-extrabold leading-none">Access</h1>
-            <p class="text-sm text-slate-500 mt-1">${admin ? 'Sab logins, permissions aur active devices' : `${esc(c ? c.business_name : '')} · aapke aur staff ke logins`}</p></div>
+          ${embed ? '<p class="text-sm text-slate-500">Sab logins, permissions, active devices, 2-step aur security log</p>' : `<div><h1 class="font-head text-3xl sm:text-4xl font-extrabold leading-none">Access</h1>
+            <p class="text-sm text-slate-500 mt-1">${admin ? 'Sab logins, permissions aur active devices' : `${esc(c ? c.business_name : '')} · aapke aur staff ke logins`}</p></div>`}
           ${admin ? `<label class="flex items-center gap-2 text-sm"><span class="font-semibold text-slate-600">Shop</span><select id="ac-shop" class="h-10 border border-slate-300 rounded-lg px-2 bg-white"><option value="">Sab (Admin + sab shops)</option>${PK.state.clients.map((x) => `<option value="${esc(x.id)}" ${String(x.id) === AC.shop ? 'selected' : ''}>${esc(x.business_name)}</option>`).join('')}</select></label>` : ''}
         </div>
         ${loadErr ? `<div class="${PK.cls.card} p-4 !bg-amber-50 !border-amber-300 text-sm text-amber-900"><b>Access load nahi hua:</b> ${esc(loadErr)}<div class="mt-1">Agar "does not exist" likha hai to Supabase mein <code>supabase/v6-upgrade.sql</code> chalaiye. <button data-check class="underline font-semibold">Server check</button></div></div>` : ''}
@@ -136,10 +137,10 @@
         </section>` : ''}
       </div>`;
 
-      const again = () => PK.show('access');
+      const again = () => (embed ? PK.views.access.render(root, opts) : PK.show('access'));
       const $ = (q) => root.querySelector(q);
       const userOf = (id) => users.find((u) => u.user_id === id);
-      if ($('#ac-shop')) $('#ac-shop').onchange = (e) => { AC.shop = e.target.value; if (PK.state.clientId && AC.shop !== String(PK.state.clientId)) { PK.state.clientId = null; PK.state.support = false; PK.renderChrome(); } again(); };
+      if ($('#ac-shop')) $('#ac-shop').onchange = (e) => { AC.shop = e.target.value; if (!embed && PK.state.clientId && AC.shop !== String(PK.state.clientId)) { PK.state.clientId = null; PK.state.support = false; PK.renderChrome(); } again(); };
       root.querySelectorAll('[data-check]').forEach((b) => (b.onclick = PK.serverCheck));
       if ($('[data-go-staff]')) $('[data-go-staff]').onclick = () => PK.show('staff');
       if ($('[data-wallet]')) $('[data-wallet]').onclick = () => PK.walletAdjust && PK.walletAdjust(c, again);

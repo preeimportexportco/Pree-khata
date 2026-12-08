@@ -78,9 +78,9 @@
    * Falls back to a full reload when anything else changed in between.
    */
   PK.cache.ver = () => C.ver;
-  PK.cache.refreshRows = async (v0, { items = [], parties = [] } = {}) => {
+  PK.cache.refreshRows = async (v0, { items = [], parties = [] } = {}, writes = 1) => {
     const id = PK.state.clientId, key = String(id || '');
-    const ok = id && C.data && C.cid === key && C.loadedVer === v0 && C.ver === v0 + 1;
+    const ok = id && C.data && C.cid === key && C.loadedVer === v0 && C.ver === v0 + writes;
     if (!ok) return PK.loadClientData();
     const v = C.ver;
     try {

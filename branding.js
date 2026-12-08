@@ -1,5 +1,5 @@
 /* =====================================================================
-   Pree Khata — branding.js  (v7)
+   Pree Khata — branding.js  (v8)
    • Master brand logo "Pree · Bolta Sunta Khata" (brand/ folder) — used when the
      Super Admin has not uploaded another one ("Change my logo / name").
      Shown in the sidebar corner (every Admin / Client / Staff page), the mobile
@@ -41,6 +41,7 @@
     gold: { bg: 'linear-gradient(135deg,#3a2600,#92400e 50%,#d97706)', ring: '#fcd34d', tick: '#f59e0b', icon: '<svg viewBox="0 0 64 64" width="40" height="40"><path d="m32 6 7.6 16 17.4 2.2-12.8 12 3.3 17.3L32 45l-15.5 8.5 3.3-17.3L7 24.2 24.4 22z" fill="#fcd34d" stroke="#fef3c7" stroke-width="2"/></svg>' },
     purple: { bg: 'linear-gradient(135deg,#1e0b3a,#5b21b6 55%,#7c3aed)', ring: '#c4b5fd', tick: '#8b5cf6', icon: '<svg viewBox="0 0 64 64" width="40" height="40"><path d="m32 14 5 10.5 11.5 1.5-8.4 7.9 2.2 11.4L32 39.7l-10.3 5.6 2.2-11.4-8.4-7.9L27 24.5z" fill="#fcd34d"/><path d="M12 22c-4 10 0 22 10 28M52 22c4 10 0 22-10 28" stroke="#fcd34d" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M10 30l-4-2M10 38l-4 0M14 45l-4 2M54 30l4-2M54 38h4M50 45l4 2" stroke="#fcd34d" stroke-width="3" stroke-linecap="round"/></svg>' },
   };
+  const PALE = { blue: { bg: '#eaf2ff', border: '#93c5fd', text: '#1e3a8a' }, gold: { bg: '#fff6e0', border: '#fcd34d', text: '#78350f' }, purple: { bg: '#f3ecff', border: '#c4b5fd', text: '#4c1d95' } };
   PK.plans = {
     initials,
     list: () => { const p = PK.state.plans; return Array.isArray(p) && p.length ? p : DEFAULT_PLANS; },
@@ -61,6 +62,21 @@
     },
     /** AI fee per message incl. GST */
     aiFee: (c) => (c && c.ai_rate !== undefined && c.ai_rate !== null ? Math.round(num(c.ai_rate) * (1 + num(c.ai_gst ?? 18) / 100) * 1000) / 1000 : 0.118),
+    /** v8 login page: small card (colour header + icon + name, pale body with price + top points) — 3 fit in one row */
+    miniCardHTML(p) {
+      const t = TONES[p.tone] || TONES.blue, pale = PALE[p.tone] || PALE.blue;
+      const feats = (p.features || []).slice(0, 3);
+      return `<span class="block h-full rounded-2xl overflow-hidden text-left border-2 transition hover:-translate-y-0.5 hover:shadow-lg" style="border-color:${pale.border};background:${pale.bg}">
+        <span class="block px-2 pt-2.5 pb-2 text-center text-white" style="background:${t.bg}">
+          <span class="flex justify-center [&>svg]:w-8 [&>svg]:h-8 sm:[&>svg]:w-10 sm:[&>svg]:h-10" aria-hidden="true">${t.icon}</span>
+          <span class="block font-head font-extrabold text-[15px] sm:text-xl leading-tight mt-1 truncate">${esc(p.name)}</span>
+          <span class="block mx-auto mt-1.5 h-[3px] w-3/5 rounded-full" style="background:${t.ring}"></span></span>
+        <span class="block px-2 py-2 sm:px-3" style="color:${pale.text}">
+          <span class="block font-head font-extrabold text-lg sm:text-2xl leading-none">₹${esc(num(p.price))}<span class="text-[10px] sm:text-xs font-semibold opacity-80">/user/mo</span></span>
+          <span class="block text-[10px] sm:text-[11px] opacity-75 mt-0.5">+${esc(num(p.gst))}% GST</span>
+          <span class="mt-1.5 space-y-1 block">${feats.map((f, i) => `<span class="${i > 1 ? 'hidden sm:flex' : 'flex'} items-start gap-1 text-[10.5px] sm:text-xs leading-tight"><span class="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full grid place-items-center flex-none mt-px" style="background:${t.tick}"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="4"><path d="m5 12 5 5 9-10"/></svg></span><span class="min-w-0 line-clamp-2">${esc(f)}</span></span>`).join('')}</span>
+        </span></span>`;
+    },
     cardHTML(p, compact = false, highlight = false) {
       const t = TONES[p.tone] || TONES.blue;
       const slab = p.max_users === null || p.max_users === undefined || p.max_users === '' ? `${num(p.min_users)}+ users` : num(p.min_users) <= 1 ? `≤ ${num(p.max_users)} users` : `${num(p.min_users)}–${num(p.max_users)} users`;
@@ -93,6 +109,9 @@
           PK.state.supportCard = {                                // v7: Customer Support card
             enabled: !!data.support_enabled, onLogin: data.support_on_login !== false,
             whatsapp: data.support_whatsapp || '', phone: data.support_phone || '', email: data.support_email || '', quote: data.support_quote || '',
+          };
+          PK.state.speak = {                                      // v8: AI Speaking (voice replies)
+            enabled: !!data.speak_enabled, rate: data.speak_rate ?? 0.05, gst: data.speak_gst ?? 18, greeting: data.speak_greeting || '',
           };
           if (PK.theme) PK.theme.apply(data.appearance || {});
           PK.emit('brand:loaded');

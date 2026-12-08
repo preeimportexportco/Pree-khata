@@ -7,7 +7,7 @@
 // being viewed); shop owners and staff are always limited to their own shop.
 import { handler, getCaller, serviceClient, HttpError } from './_lib/common.js';
 import { geminiGenerate, geminiKey } from './_lib/gemini.js';
-import { resolveShop, walletOf, walletEmptyError } from './ai-chat.js';
+import { resolveShop, walletOf, walletEmptyError, aiOffError } from './ai-chat.js';
 
 const MAX_B64 = 4 * 1024 * 1024;           // ~3 MB of audio; a 20 s clip at 32 kbps is ~110 KB
 const MIME_OK = {
@@ -59,6 +59,7 @@ export default handler(async (req, body) => {
     known ? sb.from('parties').select('name').eq('client_id', cid).limit(400) : { data: [] },
   ]);
   const wallet = walletOf(caller, client);            // voice → text is free; the command it becomes is charged in /api/ai-chat
+  if (client.ai_enabled === false) throw aiOffError();      // v8: AI chat + mic switched off for this shop
   if (wallet.empty) throw walletEmptyError(wallet);
   for (const r of [wh, it, pa]) if (r.error) throw new HttpError(500, r.error.message);
   const uniq = (rows, n) => [...new Set((rows || []).map((x) => clip(x.name, n)).filter(Boolean))];

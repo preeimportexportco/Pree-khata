@@ -7,7 +7,7 @@
   <title>Pree Bolta Sunta Khata – Billing, Stock & E-Way Bill</title>
   <link rel="icon" href="brand/pree-bolta-sunta-khata.png">
   <!-- v7 speed: pre-built Tailwind CSS (was the in-browser Tailwind compiler) + early connections -->
-  <link rel="stylesheet" href="app.css?v=7">
+  <link rel="stylesheet" href="app.css?v=8">
   <link rel="preconnect" href="https://qkyznuktlhdsvymxgjua.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -19,7 +19,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
   <!-- v6: per-tab login (always sign in on new tabs / shared links) — must load BEFORE config.js -->
   <script src="session-guard.js"></script>
-  <script>window.PK_BUILD = '7';</script>
+  <script>window.PK_BUILD = '8';</script>
 
   <style>
     /* ---- Theme layer: every colour comes from theme.js variables ---- */
@@ -56,6 +56,17 @@
     [data-pk-dark] .border-amber-200, [data-pk-dark] .border-amber-300, [data-pk-dark] .border-red-200, [data-pk-dark] .border-emerald-200, [data-pk-dark] .border-blue-200 { border-color: var(--pk-border) !important; }
     @keyframes pk-pulse { 0% { box-shadow: 0 0 0 0 rgba(239,68,68,.55); } 100% { box-shadow: 0 0 0 14px rgba(239,68,68,0); } }
 .listening { animation: pk-pulse 1s infinite; }
+    /* v8 login page background (soft theme-colour waves) */
+    .pk-login-bg { background:
+      radial-gradient(48% 42% at 100% 0%, rgb(var(--pk-primary) / .55), transparent 72%),
+      radial-gradient(52% 40% at 0% 100%, rgb(var(--pk-primary) / .45), transparent 72%),
+      radial-gradient(30% 30% at 92% 92%, rgb(var(--pk-primary) / .18), transparent 70%),
+      linear-gradient(180deg, #f1f6ff, #e4edff); }
+    /* v8 Super Admin sections: tabs + toggle-into-toggle */
+    .pk-sub > summary { list-style: none; } .pk-sub > summary::-webkit-details-marker { display: none; }
+    .pk-sub[open] > summary .pk-chev { transform: rotate(180deg); }
+    .pk-sub > summary:focus-visible { outline: 3px solid rgb(var(--pk-primary) / .45); outline-offset: 2px; border-radius: 1rem; }
+    .pk-adtabs { scrollbar-width: none; } .pk-adtabs::-webkit-scrollbar { display: none; }
     /* v7 mic waveform + typing dots */
     .pk-bar { flex: none; width: 3px; height: 5px; border-radius: 3px; background: rgb(var(--pk-primary)); transition: height .08s linear; }
     .pk-dots { display: inline-flex; gap: 3px; } .pk-dots i { width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--pk-primary) / .6); animation: pk-dot 1s infinite ease-in-out; }
@@ -147,6 +158,7 @@
   <script src="config.js"></script>
   <script src="branding.js"></script>
   <script src="perf.js"></script>
+  <script src="speak.js"></script>
   <script src="pk-security.js"></script>
   <script src="shell.js"></script>
   <script src="auth.js"></script>

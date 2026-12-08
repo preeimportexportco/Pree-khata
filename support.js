@@ -1,5 +1,5 @@
 /* =====================================================================
-   Pree Khata — support.js  (v7) · Customer Support card
+   Pree Khata — support.js  (v8) · Customer Support card
    • Header button (headset) + menu item for clients, staff and the Super Admin
    • Optional link on the Sign-In page
    • Card: warm quote on top + tappable WhatsApp (wa.me) · Call (tel:) · Email (mailto:)
@@ -94,13 +94,13 @@
 
   /* ---------- Sign-In page link (called by auth.js) ---------- */
   SP.mountLogin = (scr) => {
-    if (!SP.visible('login')) return;
-    const wrap = scr.firstElementChild, card = wrap && wrap.firstElementChild;
-    if (!card || card.querySelector('[data-support-login]')) return;
-    const box = document.createElement('div');
-    box.className = 'mt-4 text-center';
-    box.innerHTML = `<button type="button" data-support-login class="inline-flex items-center gap-2 text-sm font-semibold text-wa-dark hover:underline underline-offset-4 min-h-[40px]">${IC.head.replace('width="26" height="26"', 'width="18" height="18"')}Customer Support — madad chahiye?</button>`;
-    card.appendChild(box);
-    box.querySelector('button').onclick = SP.open;
+    const slot = scr.querySelector('#login-support');
+    if (!slot) return;
+    if (!SP.visible('login')) { slot.innerHTML = ''; slot.classList.add('hidden'); return; }
+    slot.classList.remove('hidden');
+    slot.innerHTML = `<div class="flex items-center gap-3"><span class="h-px flex-1 bg-blue-200"></span>
+      <button type="button" data-support-login class="inline-flex items-center gap-2 font-head text-base sm:text-lg font-bold text-ink hover:text-wa-dark min-h-[44px] px-1">${IC.head.replace('width="26" height="26"', 'width="20" height="20"')}Customer Support</button>
+      <span class="h-px flex-1 bg-blue-200"></span></div>`;
+    slot.querySelector('button').onclick = SP.open;
   };
 })(window.PK);

@@ -1,0 +1,115 @@
+/* =====================================================================
+   Pree Khata — speak.js  (v8) · AI Speaking (voice replies)
+   • Uses the browser's own Hindi voice (speechSynthesis, hi-IN) — free, no extra API key
+   • Super Admin: master ON/OFF + charge per spoken reply (+ GST) — global default, per client
+     own charge and per client ON/OFF (Super Admin → AI). Each spoken reply is charged from the
+     shop's AI wallet through /api/ai-chat {action:'speak'}; Super Admin's own use is free.
+   • Clients / staff: speaker ON/OFF button in the chat bar (muted = nothing spoken, nothing charged)
+   • Wallet ₹0 → speaking stops with a recharge notice
+   • Hindi greeting after login (unlocked on the Login button click so phones allow audio)
+   ===================================================================== */
+(function (PK) {
+  'use strict';
+  const V = (PK.voice = {});
+  const synth = () => (typeof window !== 'undefined' && window.speechSynthesis && window.SpeechSynthesisUtterance ? window.speechSynthesis : null);
+  V.DEFAULT_GREETING = 'Namaste {name}! Aap kya jaanna chahenge ya kya karna chahte hain?';
+  let stopped = '';            // reason speaking was stopped for this page (wallet empty / switched off)
+
+  /** settings: app_settings (master, default charge, GST, greeting) + this shop's row */
+  V.cfg = () => {
+    const s = PK.state.speak || {}, c = PK.client ? PK.client() : null;
+    const rate = c && c.speak_rate !== undefined && c.speak_rate !== null && c.speak_rate !== '' ? Number(c.speak_rate) : Number(s.rate ?? 0.05);
+    const gst = Number(s.gst ?? 18);
+    return { master: !!s.enabled, shopOn: !!c && c.speak_enabled !== false, rate, gst, fee: Math.round(rate * (1 + gst / 100) * 10000) / 10000, greeting: s.greeting || '', shop: c };
+  };
+  V.supported = () => !!synth();
+  /** Speaking can be used in the chat now (master ON + shop ON + browser can speak) */
+  V.available = () => { const k = V.cfg(); return V.supported() && k.master && k.shopOn && !!PK.state.profile; };
+  const muteKey = () => `pk-speak-off-${(PK.state.profile && PK.state.profile.user_id) || (PK.state.session && PK.state.session.user && PK.state.session.user.id) || 'x'}`;
+  V.muted = () => { try { return localStorage.getItem(muteKey()) === '1'; } catch (e) { return false; } };
+  V.setMuted = (on) => { try { localStorage.setItem(muteKey(), on ? '1' : '0'); } catch (e) { /* storage blocked */ } if (on) V.stop(); PK.emit('voice:changed'); };
+  V.on = () => V.available() && !V.muted() && !stopped;
+  V.stoppedReason = () => stopped;
+  V.stop = () => { const s = synth(); if (s) { try { s.cancel(); } catch (e) { /* ignore */ } } };
+
+  /* ---------- voice ---------- */
+  let voice = null;
+  const pickVoice = () => {
+    const s = synth(); if (!s) return null;
+    const vs = s.getVoices() || [];
+    voice = vs.find((v) => /hi[-_]IN/i.test(v.lang) && /google/i.test(v.name)) || vs.find((v) => /hi[-_]IN/i.test(v.lang)) || vs.find((v) => /^hi/i.test(v.lang))
+      || vs.find((v) => /en[-_]IN/i.test(v.lang)) || null;
+    return voice;
+  };
+  if (synth()) { pickVoice(); try { synth().addEventListener('voiceschanged', pickVoice); } catch (e) { synth().onvoiceschanged = pickVoice; } }
+
+  /** Call inside a click (Login button): mobile browsers only allow speech that starts from a tap. */
+  V.unlock = () => {
+    const s = synth(); if (!s) return;
+    try { s.cancel(); const u = new window.SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'hi-IN'; s.speak(u); if (s.resume) s.resume(); } catch (e) { /* ignore */ }
+    pickVoice();
+  };
+
+  /** Text → something pleasant to hear: no emojis / symbols, ₹ → rupaye, short. */
+  V.clean = (text) => {
+    let t = String(text || '').replace(/<[^>]+>/g, ' ');
+    t = t.replace(/₹\s*([\d,]+(?:\.\d+)?)/g, (m, n) => `${n.replace(/,/g, '')} rupaye`).replace(/(\d),(\d{2,3})/g, '$1$2');
+    t = t.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}]/gu, ' ');
+    t = t.replace(/[•·|→←↑✓✔✕✗"“”*_#]/g, ' ').replace(/\s*\n+\s*/g, '. ').replace(/\s+/g, ' ').replace(/(\.\s*){2,}/g, '. ').trim();
+    if (t.length > 320) { const cut = t.slice(0, 320); const i = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? ')); t = i > 120 ? cut.slice(0, i + 1) : `${cut}…`; }
+    return t;
+  };
+
+  const utter = (text) => {
+    const s = synth(); if (!s || !text) return;
+    const u = new window.SpeechSynthesisUtterance(text);
+    u.lang = (voice && voice.lang) || 'hi-IN'; if (voice) u.voice = voice;
+    u.rate = 1; u.pitch = 1;
+    try { s.cancel(); s.speak(u); if (s.resume) s.resume(); } catch (e) { /* ignore */ }
+  };
+  const notice = (msg) => PK.emit('voice:notice', msg);
+
+  /**
+   * Speaks one reply. charge=true → the speaking fee is taken from the shop's wallet (in parallel,
+   * so the voice starts at once; if the wallet is empty the voice is stopped).
+   */
+  V.say = async (text, { charge = true } = {}) => {
+    const t = V.clean(text);
+    if (!t || !V.on()) return false;
+    const k = V.cfg(), admin = PK.isAdmin && PK.isAdmin();
+    if (charge && !admin && k.fee > 0 && k.shop && k.shop.wallet_balance !== undefined && Number(k.shop.wallet_balance) < k.fee) {
+      stopped = 'wallet'; notice('🔇 AI wallet mein balance khatam — bolna band. Recharge ke liye Pree Khata team se sampark kariye.'); PK.emit('voice:changed'); return false;
+    }
+    utter(t);
+    if (!charge || admin) return true;
+    try {
+      const r = await PK.api('ai-chat', { action: 'speak', client_id: String(k.shop.id), text: t.slice(0, 120) });
+      if (r && r.balance !== null && r.balance !== undefined && PK.updateClientLocal) PK.updateClientLocal(k.shop.id, { wallet_balance: r.balance });
+      return true;
+    } catch (e) {
+      V.stop();
+      if (e.code === 'WALLET_EMPTY') { stopped = 'wallet'; if (PK.updateClientLocal) PK.updateClientLocal(k.shop.id, { wallet_balance: 0 }); notice(`🔇 ${e.message}`); }
+      else if (e.code === 'SPEAK_OFF' || e.code === 'NO_SPEAK') { stopped = 'off'; notice(`🔇 ${e.message}`); }
+      PK.emit('voice:changed');
+      return false;
+    }
+  };
+
+  /* ---------- Hindi greeting after login ---------- */
+  const GKEY = 'pk-greet';
+  V.armGreeting = () => { try { sessionStorage.setItem(GKEY, '1'); } catch (e) { /* ignore */ } };
+  V.greetingText = (tpl) => {
+    const p = PK.state.profile || {}, c = PK.client ? PK.client() : null;
+    const name = String(p.display_name || '').trim() || (c && c.owner_name) || p.login_id || '';
+    return String(tpl || V.cfg().greeting || V.DEFAULT_GREETING).replace(/\{name\}/g, name || (c ? c.business_name : '')).replace(/\{shop\}/g, c ? c.business_name : '').replace(/\s+!/g, '!');
+  };
+  /** Once, right after a Login click, for clients and staff (free — not a chat reply). */
+  V.greetOnce = () => {
+    let armed = false; try { armed = sessionStorage.getItem(GKEY) === '1'; sessionStorage.removeItem(GKEY); } catch (e) { armed = false; }
+    if (!armed || PK.isAdmin() || !V.on()) return false;
+    setTimeout(() => utter(V.clean(V.greetingText())), 250);
+    return true;
+  };
+  /** Super Admin preview (free) */
+  V.preview = (text) => { if (!synth()) return PK.toast('Is browser mein bolne ki suvidha (speech) nahi hai', 'warn'); pickVoice(); utter(V.clean(text)); };
+})(window.PK);

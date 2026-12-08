@@ -11,7 +11,7 @@
   /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
      loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
      1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
-  const BUILD = '7';
+  const BUILD = '8';
   if (window.PK_BUILD !== BUILD) {
     try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
   }
@@ -33,7 +33,25 @@
     root.innerHTML = `<div class="${PK.cls.card} p-6 max-w-xl"><h2 class="font-head text-2xl font-bold mb-2">Naya version aaya hai</h2><p class="text-slate-600 mb-4">Yeh page purane version ka hai. Ek baar refresh kariye.</p><button data-reload class="${PK.cls.btn} bg-wa text-white hover:bg-wa-dark">Refresh page</button></div>`;
     root.querySelector('[data-reload]').onclick = () => location.reload();
   };
-  const A = { q: '', plan: 'all' };
+  const A = { q: '', plan: 'all', tab: (() => { try { return sessionStorage.getItem('pk-ad-tab') || 'main'; } catch (e) { return 'main'; } })(), closed: new Set() };
+  /* v8: 9 sections (tabs) — each with collapsible sub-sections (toggle-into-toggle) */
+  const IC = (d) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const TABS = [
+    ['main', 'Main', IC('<path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/>')],
+    ['plans', 'Subscription Plans', IC('<path d="M12 2 15 8.5 22 9.3l-5.2 4.8 1.4 7-6.2-3.5L5.8 21l1.4-7L2 9.3 9 8.5z"/>')],
+    ['ai', 'AI', IC('<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/>')],
+    ['fund', 'Add Fund', IC('<rect x="2" y="6" width="20" height="14" rx="2"/><path d="M16 13h2M2 10h20"/>')],
+    ['support', 'Customer Support Card', IC('<path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2zM3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/>')],
+    ['leads', 'Sign Up Leads', IC('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>')],
+    ['clients', 'Client Management', IC('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/>')],
+    ['ewb', 'E-Way Bill API Config', IC('<path d="M1 6h13v10H1zM14 9h4l3 3v4h-7"/><circle cx="5.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>')],
+    ['admins', 'Admin Accounts', IC('<path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/>')],
+  ];
+  const swBtn = (id, on, label, extra = '') => `<button type="button" ${id ? `id="${id}"` : ''} ${extra} role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" class="w-12 h-7 rounded-full relative transition flex-none ${on ? 'bg-wa' : 'bg-slate-300'}"><span class="absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-all ${on ? 'left-6' : 'left-1'}"></span></button>`;
+  const sub = (id, title, hint, body) => `<details class="pk-sub rounded-2xl border border-slate-200 bg-white" data-sub="${id}" ${A.closed.has(id) ? '' : 'open'}>
+      <summary class="flex items-center gap-3 px-4 py-3 cursor-pointer select-none min-h-[52px]"><span class="flex-1 min-w-0"><span class="block font-head text-lg font-bold leading-tight">${title}</span>${hint ? `<span class="block text-xs text-slate-500">${hint}</span>` : ''}</span>
+        <svg class="pk-chev flex-none text-slate-400 transition-transform" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="px-3 pb-4 sm:px-4">${body}</div></details>`;
 
   PK.register('admin', {
     adminOnly: true,
@@ -46,14 +64,13 @@
       let signups = [], signupErr = '';
       const from30 = PK.u.addDays(PK.u.today(), -29);
       const [gte, lt] = PK.dateBounds(from30, PK.u.today());
-      // v7 speed: every independent read of this page runs at the same time
+      // every independent read of this page runs at the same time
       const quiet = (p) => p.then((v) => ({ v }), (e) => ({ e }));
       const [suR, lgR, bR, txR] = await Promise.all([
-        // plan requests / sign-up leads (table from v7-upgrade.sql). A Supabase error is returned, not thrown → no red toast.
         quiet(PK.sb.from('pk_signup_requests').select('*').eq('status', 'new').order('created_at', { ascending: false }).limit(200).then(({ data, error }) => { if (error) throw error; return data || []; })),
         quiet(Promise.all([PK.api('admin', { action: 'logins_list' }), PK.api('admin', { action: 'admins_list' })])),
         quiet(PK.db.all(() => PK.sb.from('bills').select('client_id,total_amount,sale_date,whatsapp_message').gte('sale_date', gte).lt('sale_date', lt))),
-        quiet(PK.db.all(() => PK.sb.from('wallet_txns').select('client_id,amount').eq('kind', 'ai').gte('created_at', new Date(Date.now() - 30 * 864e5).toISOString()))),
+        quiet(PK.sb.from('wallet_txns').select('client_id,amount,kind').in('kind', ['ai', 'speak']).gte('created_at', new Date(Date.now() - 30 * 864e5).toISOString()).limit(20000).then(({ data, error }) => { if (error) throw error; return data || []; })),
       ]);
       if (suR.e) signupErr = /does not exist|schema cache|pk_signup/i.test(suR.e.message || '') ? 'Plan requests / sign-up leads ke liye Supabase mein supabase/v7-upgrade.sql chalaiye.' : (suR.e.message || String(suR.e));
       else signups = suR.v;
@@ -72,11 +89,13 @@
         if (PK.u.dayKey(b.sale_date) === today) { s.bToday++; s.sToday += num(b.total_amount); }
       }
       const tot = Object.values(stats).reduce((a, s) => ({ bToday: a.bToday + s.bToday, sToday: a.sToday + s.sToday }), { bToday: 0, sToday: 0 });
-      // v6: real AI usage from the wallet ledger (last 30 days)
-      const ai = { msgs: 0, spent: 0, by: {} };
-      for (const t of (txR.v || [])) { ai.msgs++; ai.spent -= num(t.amount); const b = (ai.by[t.client_id] = ai.by[t.client_id] || { msgs: 0, spent: 0 }); b.msgs++; b.spent -= num(t.amount); }
-      const walletTotal = clients.reduce((a, c) => a + num(c.wallet_balance), 0);
-      const lowWallet = clients.filter((c) => c.wallet_balance !== undefined && num(c.wallet_balance) < PK.plans.aiFee(c) * 20).length;
+      // real AI + speaking usage from the wallet ledger (last 30 days)
+      const ai = { msgs: 0, spent: 0, by: {}, spk: 0, spkSpent: 0 };
+      for (const t of (txR.v || [])) {
+        const b = (ai.by[t.client_id] = ai.by[t.client_id] || { msgs: 0, spent: 0, spk: 0, spkSpent: 0 });
+        if (t.kind === 'speak') { ai.spk++; ai.spkSpent -= num(t.amount); b.spk++; b.spkSpent -= num(t.amount); }
+        else { ai.msgs++; ai.spent -= num(t.amount); b.msgs++; b.spent -= num(t.amount); }
+      }
       const plans = PK.plans ? PK.plans.list() : [];
       const planName = (id) => { const p = plans.find((x) => x.id === id); return p ? p.name : (id || '—'); };
       const showPlans = !!PK.state.showPlansLogin;
@@ -86,124 +105,198 @@
       const trial = clients.filter((c) => c.plan_status === 'Trial').length;
       const susp = clients.filter((c) => c.plan_status === 'Suspended').length;
       const sc = PK.state.supportCard || {};
+      const sp = PK.state.speak || { enabled: false, rate: 0.05, gst: 18, greeting: '' };
+      const v8 = clients.length === 0 || clients[0].speak_enabled !== undefined;      // v8-upgrade.sql installed?
+      const spFee = (c) => { const r = c && c.speak_rate !== null && c.speak_rate !== undefined && c.speak_rate !== '' ? num(c.speak_rate) : num(sp.rate); return Math.round(r * (1 + num(sp.gst) / 100) * 10000) / 10000; };
       const q = A.q.trim().toLowerCase();
       const list = clients.filter((c) => (A.plan === 'all' || c.plan_status === A.plan) && (!q || `${c.business_name} ${c.owner_name || ''}`.toLowerCase().includes(q)));
+      if (!TABS.some((t) => t[0] === A.tab)) A.tab = 'main';
+      const need8 = v8 ? '' : `<p class="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 mb-3">AI Speaking aur per-client AI switches ke liye Supabase → SQL Editor mein <code>supabase/v8-upgrade.sql</code> ek baar chalaiye.</p>`;
 
       const kpi = (l, v, s, tone = '') => `<div class="${PK.cls.card} p-4"><div class="text-sm font-semibold text-slate-500">${l}</div><div class="font-head font-extrabold leading-none mt-2 whitespace-nowrap ${tone}" style="font-size:clamp(24px,3.4vw,34px)">${v}</div><div class="text-xs text-slate-500 mt-1">${s}</div></div>`;
-      root.innerHTML = `
-        <div class="space-y-5">
-          <div class="flex flex-wrap items-end justify-between gap-2">
-            <div><h1 class="font-head text-3xl sm:text-4xl font-extrabold leading-none">Pree Admin</h1><p class="text-sm text-slate-500 mt-1">Super Admin Portal · sab clients ek jagah</p></div>
-            <div class="flex gap-2 flex-wrap">
-              <button id="ad-check" class="${PK.cls.btn} bg-white border border-slate-300 hover:bg-slate-50">Server check</button>
-              <button id="ad-add" class="${PK.cls.btn} bg-wa text-white hover:bg-wa-dark">+ Add Client</button>
-            </div>
-          </div>
-          <section class="${PK.cls.card} p-4 flex flex-wrap items-center gap-4">
-            <div id="ad-brand-logo" class="flex-none"></div>
-            <div class="mr-auto"><div class="text-xs font-semibold text-slate-500">Aapka brand / Master logo</div><div class="font-head text-xl font-bold">${esc(PK.state.brand.brand_name || 'Bolta Sunta Khata')}</div><div class="text-xs text-slate-500">Login page, header aur har Client / Staff dashboard ke corner mein dikhta hai</div></div>
-            <button id="ad-brand" class="${PK.cls.btn} bg-slate-100 hover:bg-slate-200">Change my logo / name</button>
-            <button id="ad-brand-reset" class="${PK.cls.btn} bg-white border border-slate-300">Reset logo &amp; name</button>
-            <button data-go-appearance class="${PK.cls.btn} bg-slate-100 hover:bg-slate-200">Themes &amp; fonts</button>
-            <button id="btn-mypass" class="${PK.cls.btn} bg-slate-100 hover:bg-slate-200">Change my password</button>
-          </section>
-          ${loginErr ? `<div class="${PK.cls.card} p-4 !border-amber-300 !bg-amber-50 text-sm text-amber-900 flex flex-wrap items-center gap-3"><div class="flex-1"><b>Server se logins load nahi hue:</b> ${esc(loginErr)}</div><button data-check class="${PK.cls.btnSm} bg-white border border-amber-300">Run server check</button></div>` : ''}
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+
+      /* ---------- 1. Main ---------- */
+      const pMain = `
+        ${loginErr ? `<div class="${PK.cls.card} p-4 !border-amber-300 !bg-amber-50 text-sm text-amber-900 flex flex-wrap items-center gap-3"><div class="flex-1"><b>Server se logins load nahi hue:</b> ${esc(loginErr)}</div><button data-check class="${PK.cls.btnSm} bg-white border border-amber-300">Run server check</button></div>` : ''}
+        ${sub('m-kpi', 'Summary', 'Clients, aaj ke bills aur sale', `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
             ${kpi('Clients', nf(clients.length), `${nf(active)} Active (paid) · ${nf(trial)} Trial${due ? ` · ${nf(due)} Due` : ''}${susp ? ` · ${nf(susp)} Suspended` : ''}`, 'text-emerald-700')}
             ${kpi('Bills Today', nf(tot.bToday), 'Sab clients milake')}
             ${kpi('Sale Today', rs(tot.sToday), 'Sab clients milake')}
-            ${kpi('AI Usage (wallet)', rs(ai.spent), `${nf(ai.msgs)} AI messages · 30 din`, 'text-amber-700')}
-          </div>
-          <div class="grid lg:grid-cols-3 gap-3">
-            <section class="${PK.cls.card} p-4 lg:col-span-1 flex flex-col">
-              <div class="flex items-center gap-2"><span class="w-9 h-9 rounded-xl bg-emerald-50 grid place-items-center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="2"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M16 13h2M2 10h20M6 6V4h12v2"/></svg></span><h2 class="font-head text-lg font-bold">Wallet</h2></div>
-              <div class="font-head font-extrabold text-3xl mt-3">${rs(walletTotal)}</div>
-              <div class="text-xs text-slate-500">Sab clients ka total AI wallet balance${lowWallet ? ` · <b class="text-red-600">${nf(lowWallet)} client low</b>` : ''}</div>
-              <ul class="mt-3 space-y-1.5 text-sm">${[...clients].filter((c) => c.wallet_balance !== undefined).sort((x, y) => num(x.wallet_balance) - num(y.wallet_balance)).slice(0, 4).map((c) => `<li class="flex items-center gap-2">${PK.logoHTML(c, 26)}<span class="flex-1 truncate">${esc(c.business_name)}</span><button data-wallet="${esc(c.id)}" class="font-bold ${num(c.wallet_balance) < PK.plans.aiFee(c) * 20 ? 'text-red-600' : 'text-emerald-700'} hover:underline">${rs(c.wallet_balance)}</button></li>`).join('')}</ul>
-              <div class="mt-auto pt-3"><button data-go-wallet class="${PK.cls.btn} w-full bg-emerald-600 text-white hover:bg-emerald-700">Open Wallet · Add funds</button></div>
-            </section>
-            <section class="${PK.cls.card} p-4 lg:col-span-2">
-              <div class="flex flex-wrap items-center gap-2 mb-3"><h2 class="font-head text-lg font-bold mr-auto">Subscription Plans</h2>
-                <div class="flex items-center gap-2 text-sm font-semibold text-slate-600"><span id="ad-showplans-l">Show Subscription Plans on Sign-In Page</span>
-                  <button type="button" id="ad-showplans" role="switch" aria-checked="${showPlans}" aria-labelledby="ad-showplans-l" class="w-12 h-7 rounded-full relative transition ${showPlans ? 'bg-wa' : 'bg-slate-300'}"><span class="absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-all ${showPlans ? 'left-6' : 'left-1'}"></span></button>
-                  <span class="text-xs font-bold ${showPlans ? 'text-emerald-700' : 'text-slate-400'}">${showPlans ? 'ON' : 'OFF'}</span></div>
-                <button id="ad-plans" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit plans</button></div>
-              <div class="grid sm:grid-cols-3 gap-2">${plans.map((p) => PK.plans.cardHTML(p, true)).join('')}</div>
-            </section>
-          </div>
-          <section class="${PK.cls.card} p-4 flex flex-wrap items-center gap-4" id="ad-support">
-            <span class="w-11 h-11 rounded-2xl bg-blue-50 text-wa grid place-items-center flex-none"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2zM3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/><path d="M18 17v1a3 3 0 0 1-3 3h-3"/></svg></span>
-            <div class="mr-auto min-w-0"><div class="font-head text-lg font-bold">Customer Support card</div>
-              <div class="text-xs text-slate-500 break-words">${sc.whatsapp || sc.phone || sc.email ? esc([sc.whatsapp && `WhatsApp ${sc.whatsapp}`, sc.phone && `Call ${sc.phone}`, sc.email].filter(Boolean).join(' · ')) : 'Abhi WhatsApp / phone / email set nahi'} · ${sc.enabled ? `<b class="text-emerald-700">ON</b> (portal${sc.onLogin ? ' + Sign-In page' : ''})` : '<b class="text-slate-500">OFF</b>'}</div></div>
-            <button id="ad-support-preview" class="${PK.cls.btnSm} bg-white border border-slate-300" ${sc.whatsapp || sc.phone || sc.email ? '' : 'disabled'}>Preview</button>
-            <button id="ad-support-edit" class="${PK.cls.btn} bg-slate-100 hover:bg-slate-200">Edit support details</button>
-          </section>
-          <section class="${PK.cls.card} p-3 sm:p-5" id="ad-signups">
-            <div class="flex flex-wrap items-center gap-2 mb-1"><h2 class="font-head text-xl font-bold mr-auto">New Plan Requests / Sign-Up Leads ${signups.length ? `<span class="ml-1 inline-grid place-items-center min-w-[28px] h-7 px-2 rounded-full bg-red-600 text-white text-sm align-middle">${nf(signups.length)}</span>` : ''}</h2>
-              <span class="text-xs text-slate-500">Sign-In page ke "Buy / Select Plan" aur "Sign Up" se aaye visitors</span></div>
-            ${signupErr ? `<p class="text-sm text-amber-800 bg-amber-50 rounded-lg px-3 py-2 mt-2">${esc(signupErr)}</p>` : !signups.length ? '<p class="text-sm text-slate-500 py-3">Abhi koi nayi request nahi.</p>' : `<div class="grid md:grid-cols-2 xl:grid-cols-3 gap-3 mt-3">${signups.map((r) => {
-              const msg = encodeURIComponent(`Namaste ${r.full_name} ji, ${(PK.state.brand && PK.state.brand.brand_name) || 'Pree Bolta Sunta Khata'} mein sign-up ke liye dhanyavaad! Aapka ${planName(r.plan_interest)} plan activate karne ke liye baat karte hain.`);
-              return `<article class="rounded-2xl border border-slate-200 p-3 space-y-2">
-                <div class="flex items-start gap-3">${PK.logoHTML({ business_name: r.business_name || r.full_name }, 40)}<div class="min-w-0 flex-1"><div class="font-bold truncate">${esc(r.business_name || '—')}</div><div class="text-sm text-slate-600">${esc(r.full_name)}</div></div>${PK.badge('blue', esc(planName(r.plan_interest)))}</div>
-                <div class="text-sm space-y-0.5"><div class="text-xs text-slate-500">Selected plan: <b class="text-ink">${esc(planName(r.plan_interest))}</b></div>
-                  <div class="break-all">✉️ ${esc(r.email)} ${r.email_verified_at ? '<span class="text-[11px] font-bold text-emerald-700">✓ email verified</span>' : '<span class="text-[11px] font-bold text-amber-700">email not verified</span>'}</div><div>📱 +91 ${esc(r.phone)}</div><div class="text-xs text-slate-500">${esc(PK.u.fmtDate(r.created_at))}</div></div>
-                <div class="flex flex-wrap gap-1.5">
-                  <button data-su-ok="${esc(r.id)}" class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark">Approve &amp; Create Client</button>
-                  <a href="tel:+91${esc(r.phone)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 inline-flex items-center">📞 Call</a>
-                  <a href="https://wa.me/91${esc(r.phone)}?text=${msg}" target="_blank" rel="noopener" class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 hover:bg-emerald-100 inline-flex items-center">WhatsApp</a>
-                  <button data-su-del="${esc(r.id)}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100">Reject / Delete</button></div>
-              </article>`; }).join('')}</div>`}
-          </section>
-          <section class="${PK.cls.card} p-3 sm:p-5">
-            <div class="flex flex-wrap items-center gap-2 mb-3">
-              <h2 class="font-head text-xl font-bold mr-auto">Client Management</h2>
-              <input id="ad-q" class="${PK.cls.input} !h-10 max-w-[220px]" placeholder="Search business / owner" value="${esc(A.q)}">
-              <select id="ad-plan" class="h-10 border border-slate-300 rounded-lg px-2 bg-white"><option value="all">All plans</option>${PK.C.PLANS.map((p) => `<option>${esc(p)}</option>`).join('')}</select>
-            </div>
-            <div class="overflow-x-auto">
-            ${list.length ? `<table class="w-full text-sm min-w-[1180px]"><thead><tr class="border-b border-slate-200">
-              <th class="${PK.cls.th}">Business</th><th class="${PK.cls.th}">Plan Status</th><th class="${PK.cls.th}">GST</th><th class="${PK.cls.th}">Owner Login</th><th class="${PK.cls.th} text-right">Staff</th><th class="${PK.cls.th}">Plan</th><th class="${PK.cls.th} text-right">Wallet</th><th class="${PK.cls.th} text-right">Bills (30d)</th><th class="${PK.cls.th} text-right">Today</th><th></th></tr></thead>
-              <tbody>${list.map((c) => { const s = stats[c.id] || { b30: 0, bToday: 0, sToday: 0 }; const qt = PK.plans.quote(c, usersOf(c)); const aiC = ai.by[String(c.id)] || { msgs: 0 }; return `
-                <tr class="border-b border-slate-100">
-                  <td class="${PK.cls.td} min-w-[190px]"><div class="flex items-center gap-3">${PK.logoHTML(c, 40)}<div><div class="font-semibold">${esc(c.business_name)}</div><div class="text-xs text-slate-500">${esc(c.owner_name || '—')}</div></div></div></td>
-                  <td class="${PK.cls.td}"><select data-plan="${esc(c.id)}" class="h-9 border border-slate-300 rounded-lg px-2 bg-white text-sm">${PK.C.PLANS.concat(PK.C.PLANS.includes(c.plan_status) || !c.plan_status ? [] : [c.plan_status]).map((p) => `<option ${p === c.plan_status ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select><div class="mt-1">${PK.planBadge(c.plan_status)}</div></td>
-                  <td class="${PK.cls.td}"><button data-gst="${esc(c.id)}" role="switch" aria-checked="${!!c.gst_enabled}" class="w-14 h-8 rounded-full relative ${c.gst_enabled ? 'bg-wa' : 'bg-slate-300'}" aria-label="GST for ${esc(c.business_name)}"><span class="absolute top-1 w-6 h-6 rounded-full bg-white shadow transition-all ${c.gst_enabled ? 'left-7' : 'left-1'}"></span></button><div class="text-xs text-slate-500 mt-1">${c.gst_enabled ? 'ON' : 'OFF'}</div></td>
-                  <td class="${PK.cls.td}">${(() => { const l = logins[String(c.id)]; return l
-                    ? `<div class="font-mono text-sm">${esc(l.login_id)}</div>${l.disabled ? PK.badge('red', 'Disabled') : PK.badge('green', 'Active')} <button data-login="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 mt-1">Manage</button>`
-                    : `<button data-login="${esc(c.id)}" ${loginErr ? 'disabled' : ''} class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 hover:bg-emerald-100 whitespace-nowrap">+ Create login</button>`; })()}</td>
-                  <td class="${PK.cls.td} text-right"><button data-staff="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 whitespace-nowrap">${nf(staffCount[c.id] || staffCount[String(c.id)] || 0)} staff</button></td>
-                  <td class="${PK.cls.td} whitespace-nowrap">${qt ? `<div class="font-semibold">${esc(qt.plan.name)}${c.plan_tier ? '' : ' <span class="text-[10px] text-slate-400">auto</span>'}</div><div class="text-xs text-slate-500">${nf(qt.users)} user · ${rs(qt.total)}/mo</div>` : '—'}</td>
-                  <td class="${PK.cls.td} text-right whitespace-nowrap"><button data-wallet="${esc(c.id)}" class="font-bold ${num(c.wallet_balance) < PK.plans.aiFee(c) * 20 ? 'text-red-600' : 'text-emerald-700'} hover:underline">${rs(c.wallet_balance)}</button><div class="text-[11px] text-slate-500">${nf(aiC.msgs)} AI msg · ₹${PK.plans.aiFee(c)}/msg</div></td>
-                  <td class="${PK.cls.td} text-right font-semibold">${nf(s.b30)}</td>
-                  <td class="${PK.cls.td} text-right whitespace-nowrap">${nf(s.bToday)} · ${rs(s.sToday)}</td>
-                  <td class="${PK.cls.td} text-right"><div class="flex justify-end gap-2 flex-wrap">
-                    <button data-edit="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button>
-                    <button data-viewas="${esc(c.id)}" class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark whitespace-nowrap">Login as Client</button>
-                    <button data-cdel="${esc(c.id)}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100">Delete</button>
-                  </div></td>
-                </tr>`; }).join('')}</tbody></table>`
-            : `<p class="text-slate-500 py-10 text-center">${clients.length ? 'Is filter mein koi client nahi.' : 'Abhi koi client nahi — "+ Add Client" dabaiye.'}</p>`}
-            </div>
-          </section>
+            ${kpi('AI Usage (wallet)', rs(ai.spent + ai.spkSpent), `${nf(ai.msgs)} AI msg · ${nf(ai.spk)} spoken · 30 din`, 'text-amber-700')}</div>`)}
+        ${sub('m-brand', 'Master Logo &amp; Name', 'Login page, header aur har dashboard ke corner mein', `<div class="flex flex-wrap items-center gap-4">
+            <div id="ad-brand-logo" class="flex-none"></div>
+            <div class="mr-auto"><div class="text-xs font-semibold text-slate-500">Aapka brand / Master logo</div><div class="font-head text-xl font-bold">${esc(PK.state.brand.brand_name || 'Bolta Sunta Khata')}</div></div>
+            <button id="ad-brand" class="${PK.cls.btn} bg-slate-100 hover:bg-slate-200">Change my logo / name</button>
+            <button id="ad-brand-reset" class="${PK.cls.btn} bg-white border border-slate-300">Reset logo &amp; name</button></div>`)}
+        ${sub('m-tools', 'Server Check · Themes · Password', 'Setup check, rang / font, apna password', `<div class="flex flex-wrap gap-2">
+            <button id="ad-check" class="${PK.cls.btn} bg-white border border-slate-300 hover:bg-slate-50">Server check</button>
+            <button data-go-appearance class="${PK.cls.btn} bg-slate-100 hover:bg-slate-200">Themes &amp; fonts</button>
+            <button id="btn-mypass" class="${PK.cls.btn} bg-slate-100 hover:bg-slate-200">Change my password</button></div>`)}`;
 
-          <section id="ad-ewb" class="${PK.cls.card} p-3 sm:p-5"></section>
+      /* ---------- 2. Subscription Plans ---------- */
+      const pPlans = `
+        ${sub('p-vis', 'Login page par plans', 'Sign-In page ke "Sign Up" mein 3 plan cards', `<div class="flex flex-wrap items-center gap-3 text-sm font-semibold text-slate-600">
+            <span id="ad-showplans-l">Show Subscription Plans on Sign-In Page</span>${swBtn('ad-showplans', showPlans, 'Show Subscription Plans on Sign-In Page', 'aria-labelledby="ad-showplans-l"')}
+            <span class="text-xs font-bold ${showPlans ? 'text-emerald-700' : 'text-slate-400'}">${showPlans ? 'ON' : 'OFF'}</span></div>`)}
+        ${sub('p-cards', 'Essential · Elite · Exclusive', 'Naam, user slabs, rate / user / month, GST %, features', `<div class="flex justify-end mb-2"><button id="ad-plans" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit plans</button></div>
+            <div class="grid sm:grid-cols-3 gap-2">${plans.map((p) => PK.plans.cardHTML(p, true)).join('')}</div>`)}`;
 
-          <section class="${PK.cls.card} p-3 sm:p-5">
-            <div class="flex flex-wrap items-center gap-2 mb-3">
-              <h2 class="font-head text-xl font-bold mr-auto">Admin Accounts</h2>
-              <button id="ad-newadmin" ${loginErr ? 'disabled' : ''} class="${PK.cls.btn} bg-ink text-white">+ Add Admin</button>
-            </div>
-            ${admins.length ? `<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">Naam</th><th class="${PK.cls.th}">Admin ID</th><th class="${PK.cls.th}">Status</th><th></th></tr></thead>
-              <tbody>${admins.map((a) => `<tr class="border-b border-slate-100">
-                <td class="${PK.cls.td} font-semibold">${esc(a.display_name || '—')} ${a.self ? PK.badge('blue', 'You') : ''}</td>
-                <td class="${PK.cls.td} font-mono">${esc(a.login_id)}</td>
-                <td class="${PK.cls.td}">${a.disabled ? PK.badge('red', 'Disabled') : PK.badge('green', 'Active')}</td>
-                <td class="${PK.cls.td} text-right"><button data-admin="${esc(a.user_id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">${a.self ? 'Edit my ID / password' : 'Manage'}</button></td></tr>`).join('')}</tbody></table></div>`
-            : `<p class="text-sm text-slate-500">${loginErr ? 'Admin list load nahi hui.' : 'Koi admin nahi mila.'}</p>`}
-          </section>
+      /* ---------- 3. AI ---------- */
+      const tdS = PK.cls.td;
+      const pAi = `${need8}
+        ${sub('a-chat', 'AI Chat &amp; Mic', 'Gemini samajhta hai · har message par client wallet se fee', `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
+            ${kpi('AI messages', nf(ai.msgs), '30 din · chat + mic')}
+            ${kpi('AI fee', rs(ai.spent), '30 din', 'text-amber-700')}
+            ${kpi('Spoken replies', nf(ai.spk), '30 din')}
+            ${kpi('Speaking fee', rs(ai.spkSpent), '30 din', 'text-amber-700')}</div>
+            <p class="text-xs text-slate-500">Gemini key ka status: <button data-check class="underline font-semibold">Server check</button> · Client ka AI rate: "Add Fund" section · AI band karna ho to neeche "Har client" mein switch.</p>`)}
+        ${sub('a-speak', 'AI Speaking (Voice Reply)', 'AI jawab Hindi mein bolkar sunata hai (browser ki free hi-IN awaaz) · har bole gaye jawab par fee + GST', `<div class="space-y-4">
+            <div class="flex flex-wrap items-center gap-3 rounded-xl border ${sp.enabled ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200 bg-slate-50'} p-3">
+              <span class="font-semibold mr-auto" id="ad-speak-l">AI Speaking — sab clients ke liye (master)</span>${swBtn('ad-speak', sp.enabled, 'AI Speaking master switch', `aria-labelledby="ad-speak-l" ${v8 ? '' : 'disabled'}`)}
+              <b class="text-sm ${sp.enabled ? 'text-emerald-700' : 'text-slate-500'}">${sp.enabled ? 'ON' : 'OFF'}</b></div>
+            <form id="ad-speak-rate" class="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+              <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Default ₹ / spoken reply</span><input name="rate" type="number" min="0" step="0.01" class="${PK.cls.input}" value="${esc(num(sp.rate))}"></label>
+              <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">GST %</span><input name="gst" type="number" min="0" max="28" step="0.01" class="${PK.cls.input}" value="${esc(num(sp.gst))}"></label>
+              <div class="text-sm pb-3" data-fee>= <b>₹${spFee({})}</b> / jawab</div>
+              <button class="${PK.cls.btn} bg-wa text-white hover:bg-wa-dark" ${v8 ? '' : 'disabled'}>Save charge</button>
+            </form>
+            <form id="ad-greet" class="space-y-2">
+              <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Hindi login greeting <span class="font-normal">({name} = user ka naam, {shop} = dukaan)</span></span>
+                <textarea name="g" rows="2" maxlength="200" class="${PK.cls.input} !h-auto py-2" placeholder="${esc(PK.voice ? PK.voice.DEFAULT_GREETING : '')}">${esc(sp.greeting || '')}</textarea></label>
+              <div class="flex flex-wrap gap-2"><button type="button" data-greet-play class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">▶ Suniye</button><button class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark" ${v8 ? '' : 'disabled'}>Save greeting</button></div>
+            </form>
+            <p class="text-xs text-slate-500">Clients / staff chat bar ke 🔊 button se bolna band / chalu kar sakte hain (band = koi fee nahi). Wallet ₹0 hote hi bolna ruk jata hai. Login greeting free hai. Aapka (Super Admin) use free hai.</p></div>`)}
+        ${sub('a-clients', 'Har client — AI &amp; Speaking', 'Per client ON / OFF aur apna speaking charge (khali = default)', clients.length ? `<div class="overflow-x-auto"><table class="w-full text-sm min-w-[640px]"><thead><tr class="border-b border-slate-200">
+            <th class="${PK.cls.th}">Business</th><th class="${PK.cls.th}">AI chat &amp; mic</th><th class="${PK.cls.th}">AI Speaking</th><th class="${PK.cls.th}">₹ / spoken reply</th><th class="${PK.cls.th} text-right">Spoken (30d)</th><th></th></tr></thead>
+            <tbody>${clients.map((c) => { const u = ai.by[String(c.id)] || { spk: 0, spkSpent: 0 }; return `<tr class="border-b border-slate-100">
+              <td class="${tdS}"><div class="flex items-center gap-2">${PK.logoHTML(c, 32)}<span class="font-semibold">${esc(c.business_name)}</span></div></td>
+              <td class="${tdS}">${swBtn('', c.ai_enabled !== false, `AI chat ${c.business_name}`, `data-cai="${esc(c.id)}" ${v8 ? '' : 'disabled'}`)}</td>
+              <td class="${tdS}">${swBtn('', c.speak_enabled !== false, `AI Speaking ${c.business_name}`, `data-cspk="${esc(c.id)}" ${v8 ? '' : 'disabled'}`)}</td>
+              <td class="${tdS}"><div class="flex items-center gap-1.5"><input data-csr="${esc(c.id)}" type="number" min="0" step="0.01" class="w-24 h-9 px-2 rounded-lg border border-slate-300" placeholder="${esc(num(sp.rate))}" value="${c.speak_rate === null || c.speak_rate === undefined ? '' : esc(num(c.speak_rate))}" aria-label="Speaking charge ${esc(c.business_name)}"><span class="text-[11px] text-slate-500 whitespace-nowrap">= ₹${spFee(c)}</span></div></td>
+              <td class="${tdS} text-right whitespace-nowrap">${nf(u.spk)} · ${rs(u.spkSpent)}</td>
+              <td class="${tdS} text-right"><button data-csr-save="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200" ${v8 ? '' : 'disabled'}>Save</button></td></tr>`; }).join('')}</tbody></table></div>` : '<p class="text-sm text-slate-500">Abhi koi client nahi.</p>')}`;
+
+      /* ---------- 5. Customer Support Card ---------- */
+      const pSupport = `
+        ${sub('s-details', 'Details &amp; switches', 'WhatsApp, phone, email, quote · portal / Sign-In page', `<div class="flex flex-wrap items-center gap-4" id="ad-support">
+            <div class="mr-auto min-w-0 text-sm space-y-1">
+              <div>Portal (clients + staff): ${sc.enabled ? '<b class="text-emerald-700">ON</b>' : '<b class="text-slate-500">OFF</b>'} · Sign-In page: ${sc.enabled && sc.onLogin ? '<b class="text-emerald-700">ON</b>' : '<b class="text-slate-500">OFF</b>'}</div>
+              <div class="text-slate-600 break-words">${sc.whatsapp || sc.phone || sc.email ? esc([sc.whatsapp && `WhatsApp ${sc.whatsapp}`, sc.phone && `Call ${sc.phone}`, sc.email].filter(Boolean).join(' · ')) : 'Abhi WhatsApp / phone / email set nahi'}</div></div>
+            <button id="ad-support-preview" class="${PK.cls.btnSm} bg-white border border-slate-300" ${sc.whatsapp || sc.phone || sc.email ? '' : 'disabled'}>Preview pop-up</button>
+            <button id="ad-support-edit" class="${PK.cls.btn} bg-wa text-white hover:bg-wa-dark">Edit support details</button></div>`)}
+        ${sub('s-preview', 'Live preview', 'Clients ko aisa dikhega', `<div class="max-w-md rounded-2xl border border-slate-200 overflow-hidden">${PK.support ? PK.support.cardHTML(sc) : ''}</div>`)}`;
+
+      /* ---------- 6. Sign Up Leads ---------- */
+      const pLeads = sub('l-new', `New Plan Requests / Sign-Up Leads ${signups.length ? `<span class="ml-1 inline-grid place-items-center min-w-[28px] h-7 px-2 rounded-full bg-red-600 text-white text-sm align-middle">${nf(signups.length)}</span>` : ''}`, 'Sign-In page ke plan cards aur "Sign Up" se aaye visitors',
+        `<div id="ad-signups">${signupErr ? `<p class="text-sm text-amber-800 bg-amber-50 rounded-lg px-3 py-2">${esc(signupErr)}</p>` : !signups.length ? '<p class="text-sm text-slate-500 py-3">Abhi koi nayi request nahi.</p>' : `<div class="grid md:grid-cols-2 xl:grid-cols-3 gap-3">${signups.map((r) => {
+          const msg = encodeURIComponent(`Namaste ${r.full_name} ji, ${(PK.state.brand && PK.state.brand.brand_name) || 'Pree Bolta Sunta Khata'} mein sign-up ke liye dhanyavaad! Aapka ${planName(r.plan_interest)} plan activate karne ke liye baat karte hain.`);
+          return `<article class="rounded-2xl border border-slate-200 p-3 space-y-2">
+            <div class="flex items-start gap-3">${PK.logoHTML({ business_name: r.business_name || r.full_name }, 40)}<div class="min-w-0 flex-1"><div class="font-bold truncate">${esc(r.business_name || '—')}</div><div class="text-sm text-slate-600">${esc(r.full_name)}</div></div>${PK.badge('blue', esc(planName(r.plan_interest)))}</div>
+            <div class="text-sm space-y-0.5"><div class="text-xs text-slate-500">Selected plan: <b class="text-ink">${esc(planName(r.plan_interest))}</b></div>
+              <div class="break-all">✉️ ${esc(r.email)} ${r.email_verified_at ? '<span class="text-[11px] font-bold text-emerald-700">✓ email verified</span>' : '<span class="text-[11px] font-bold text-amber-700">email not verified</span>'}</div><div>📱 +91 ${esc(r.phone)}</div><div class="text-xs text-slate-500">${esc(PK.u.fmtDate(r.created_at))}</div></div>
+            <div class="flex flex-wrap gap-1.5">
+              <button data-su-ok="${esc(r.id)}" class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark">Approve &amp; Create Client</button>
+              <a href="tel:+91${esc(r.phone)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 inline-flex items-center">📞 Call</a>
+              <a href="https://wa.me/91${esc(r.phone)}?text=${msg}" target="_blank" rel="noopener" class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 hover:bg-emerald-100 inline-flex items-center">WhatsApp</a>
+              <button data-su-del="${esc(r.id)}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100">Reject / Delete</button></div>
+          </article>`; }).join('')}</div>`}</div>`);
+
+      /* ---------- 7. Client Management ---------- */
+      const pClients = sub('c-list', 'Clients', 'Search, plan status, GST, logins, staff, wallet, AI &amp; Speaking, Login as Client', `
+        <div class="flex flex-wrap items-center gap-2 mb-3">
+          <input id="ad-q" class="${PK.cls.input} !h-10 max-w-[220px]" placeholder="Search business / owner" value="${esc(A.q)}">
+          <select id="ad-plan" class="h-10 border border-slate-300 rounded-lg px-2 bg-white"><option value="all">All plans</option>${PK.C.PLANS.map((p) => `<option>${esc(p)}</option>`).join('')}</select>
+          <button id="ad-add" class="${PK.cls.btn} bg-wa text-white hover:bg-wa-dark ml-auto">+ Add Client</button>
+        </div>
+        <div class="overflow-x-auto">
+        ${list.length ? `<table class="w-full text-sm min-w-[1260px]"><thead><tr class="border-b border-slate-200">
+          <th class="${PK.cls.th}">Business</th><th class="${PK.cls.th}">Plan Status</th><th class="${PK.cls.th}">GST</th><th class="${PK.cls.th}">AI / Speak</th><th class="${PK.cls.th}">Owner Login</th><th class="${PK.cls.th} text-right">Staff</th><th class="${PK.cls.th}">Plan</th><th class="${PK.cls.th} text-right">Wallet</th><th class="${PK.cls.th} text-right">Bills (30d)</th><th class="${PK.cls.th} text-right">Today</th><th></th></tr></thead>
+          <tbody>${list.map((c) => { const s = stats[c.id] || { b30: 0, bToday: 0, sToday: 0 }; const qt = PK.plans.quote(c, usersOf(c)); const aiC = ai.by[String(c.id)] || { msgs: 0 }; return `
+            <tr class="border-b border-slate-100">
+              <td class="${PK.cls.td} min-w-[190px]"><div class="flex items-center gap-3">${PK.logoHTML(c, 40)}<div><div class="font-semibold">${esc(c.business_name)}</div><div class="text-xs text-slate-500">${esc(c.owner_name || '—')}</div></div></div></td>
+              <td class="${PK.cls.td}"><select data-plan="${esc(c.id)}" class="h-9 border border-slate-300 rounded-lg px-2 bg-white text-sm">${PK.C.PLANS.concat(PK.C.PLANS.includes(c.plan_status) || !c.plan_status ? [] : [c.plan_status]).map((p) => `<option ${p === c.plan_status ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select><div class="mt-1">${PK.planBadge(c.plan_status)}</div></td>
+              <td class="${PK.cls.td}"><button data-gst="${esc(c.id)}" role="switch" aria-checked="${!!c.gst_enabled}" class="w-14 h-8 rounded-full relative ${c.gst_enabled ? 'bg-wa' : 'bg-slate-300'}" aria-label="GST for ${esc(c.business_name)}"><span class="absolute top-1 w-6 h-6 rounded-full bg-white shadow transition-all ${c.gst_enabled ? 'left-7' : 'left-1'}"></span></button><div class="text-xs text-slate-500 mt-1">${c.gst_enabled ? 'ON' : 'OFF'}</div></td>
+              <td class="${PK.cls.td}"><div class="flex flex-col gap-1.5 text-[11px] text-slate-500"><span class="flex items-center gap-1.5">${swBtn('', c.ai_enabled !== false, `AI chat ${c.business_name}`, `data-cai="${esc(c.id)}" ${v8 ? '' : 'disabled'}`)}AI</span><span class="flex items-center gap-1.5">${swBtn('', c.speak_enabled !== false, `AI Speaking ${c.business_name}`, `data-cspk="${esc(c.id)}" ${v8 ? '' : 'disabled'}`)}Speak</span></div></td>
+              <td class="${PK.cls.td}">${(() => { const l = logins[String(c.id)]; return l
+                ? `<div class="font-mono text-sm">${esc(l.login_id)}</div>${l.disabled ? PK.badge('red', 'Disabled') : PK.badge('green', 'Active')} <button data-login="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 mt-1">Manage</button>`
+                : `<button data-login="${esc(c.id)}" ${loginErr ? 'disabled' : ''} class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 hover:bg-emerald-100 whitespace-nowrap">+ Create login</button>`; })()}</td>
+              <td class="${PK.cls.td} text-right"><button data-staff="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 whitespace-nowrap">${nf(staffCount[c.id] || staffCount[String(c.id)] || 0)} staff</button></td>
+              <td class="${PK.cls.td} whitespace-nowrap">${qt ? `<div class="font-semibold">${esc(qt.plan.name)}${c.plan_tier ? '' : ' <span class="text-[10px] text-slate-400">auto</span>'}</div><div class="text-xs text-slate-500">${nf(qt.users)} user · ${rs(qt.total)}/mo</div>` : '—'}</td>
+              <td class="${PK.cls.td} text-right whitespace-nowrap"><button data-wallet="${esc(c.id)}" class="font-bold ${num(c.wallet_balance) < PK.plans.aiFee(c) * 20 ? 'text-red-600' : 'text-emerald-700'} hover:underline">${rs(c.wallet_balance)}</button><div class="text-[11px] text-slate-500">${nf(aiC.msgs)} AI msg · ₹${PK.plans.aiFee(c)}/msg</div></td>
+              <td class="${PK.cls.td} text-right font-semibold">${nf(s.b30)}</td>
+              <td class="${PK.cls.td} text-right whitespace-nowrap">${nf(s.bToday)} · ${rs(s.sToday)}</td>
+              <td class="${PK.cls.td} text-right"><div class="flex justify-end gap-2 flex-wrap">
+                <button data-edit="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button>
+                <button data-viewas="${esc(c.id)}" class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark whitespace-nowrap">Login as Client</button>
+                <button data-cdel="${esc(c.id)}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100">Delete</button>
+              </div></td>
+            </tr>`; }).join('')}</tbody></table>`
+        : `<p class="text-slate-500 py-10 text-center">${clients.length ? 'Is filter mein koi client nahi.' : 'Abhi koi client nahi — "+ Add Client" dabaiye.'}</p>`}
+        </div>`);
+
+      /* ---------- 9. Admin Accounts ---------- */
+      const pAdmins = `
+        ${sub('d-ids', 'Super Admin IDs', 'Admin login IDs aur passwords', `<div class="flex justify-end mb-2"><button id="ad-newadmin" ${loginErr ? 'disabled' : ''} class="${PK.cls.btn} bg-ink text-white">+ Add Admin</button></div>
+          ${admins.length ? `<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">Naam</th><th class="${PK.cls.th}">Admin ID</th><th class="${PK.cls.th}">Status</th><th></th></tr></thead>
+            <tbody>${admins.map((a) => `<tr class="border-b border-slate-100">
+              <td class="${PK.cls.td} font-semibold">${esc(a.display_name || '—')} ${a.self ? PK.badge('blue', 'You') : ''}</td>
+              <td class="${PK.cls.td} font-mono">${esc(a.login_id)}</td>
+              <td class="${PK.cls.td}">${a.disabled ? PK.badge('red', 'Disabled') : PK.badge('green', 'Active')}</td>
+              <td class="${PK.cls.td} text-right"><button data-admin="${esc(a.user_id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">${a.self ? 'Edit my ID / password' : 'Manage'}</button></td></tr>`).join('')}</tbody></table></div>`
+          : `<p class="text-sm text-slate-500">${loginErr ? 'Admin list load nahi hui.' : 'Koi admin nahi mila.'}</p>`}`)}
+        ${sub('d-sec', '2-Step · Protected emails · Active devices · Security log', 'Sab logins, permissions aur devices', '<div id="ad-access" class="text-slate-400 py-6 text-center">Loading…</div>')}`;
+
+      const panels = {
+        main: pMain, plans: pPlans, ai: pAi,
+        fund: sub('f-wallet', 'Client wallets', 'Add funds, deduct / adjust, AI rate, speaking charge, ledger', '<div id="ad-fund" class="text-slate-400 py-6 text-center">Loading…</div>'),
+        support: pSupport, leads: pLeads, clients: pClients,
+        ewb: '<section id="ad-ewb" class="rounded-2xl border border-slate-200 bg-white p-3 sm:p-5"></section>',
+        admins: pAdmins,
+      };
+      root.innerHTML = `
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-end justify-between gap-2">
+            <div><h1 class="font-head text-3xl sm:text-4xl font-extrabold leading-none">Pree Admin</h1><p class="text-sm text-slate-500 mt-1">Super Admin Portal · sab clients ek jagah</p></div>
+          </div>
+          <div class="pk-adtabs flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 lg:flex-wrap lg:overflow-visible snap-x" role="tablist" aria-label="Super Admin sections">
+            ${TABS.map(([id, label, icon], i) => `<button type="button" role="tab" id="adt-${id}" data-tab="${id}" aria-controls="adp-${id}" aria-selected="${A.tab === id}" tabindex="${A.tab === id ? 0 : -1}"
+              class="snap-start flex-none inline-flex items-center gap-2 rounded-xl border px-3 min-h-[44px] text-sm font-semibold whitespace-nowrap transition ${A.tab === id ? 'bg-wa text-white border-wa shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">
+              <span class="text-[11px] font-bold opacity-60">${i + 1}</span>${icon}<span>${label}</span>${id === 'leads' && signups.length ? `<span data-tab-badge class="min-w-[22px] h-[22px] px-1.5 rounded-full bg-red-600 text-white text-xs grid place-items-center">${nf(signups.length)}</span>` : ''}</button>`).join('')}
+          </div>
+          ${TABS.map(([id, label]) => `<section role="tabpanel" id="adp-${id}" aria-labelledby="adt-${id}" class="space-y-3 ${A.tab === id ? '' : 'hidden'}"><h2 class="sr-only">${label}</h2>${panels[id]}</section>`).join('')}
         </div>`;
 
       const $ = (s) => root.querySelector(s);
+      const loaded = new Set();
+      const loadLazy = (id) => {
+        if (loaded.has(id)) return; loaded.add(id);
+        if (id === 'fund') { const box = $('#ad-fund'); const again = () => walletInto(box, again, true); again(); }
+        if (id === 'ewb') ewbConfigSection($('#ad-ewb'));
+        if (id === 'admins' && PK.views.access) { const box = $('#ad-access'); PK.views.access.render(box, { embed: true }); }
+      };
+      const openTab = (id, focus = false) => {
+        A.tab = id; try { sessionStorage.setItem('pk-ad-tab', id); } catch (e) { /* ignore */ }
+        root.querySelectorAll('[data-tab]').forEach((b) => {
+          const on = b.dataset.tab === id;
+          b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
+          b.className = b.className.replace(/bg-wa text-white border-wa shadow-sm|bg-white text-slate-700 border-slate-200 hover:bg-slate-50/, on ? 'bg-wa text-white border-wa shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50');
+          if (on && focus) b.focus();
+          if (on && b.scrollIntoView) try { b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* ignore */ }
+        });
+        root.querySelectorAll('[role=tabpanel]').forEach((p) => p.classList.toggle('hidden', p.id !== `adp-${id}`));
+        loadLazy(id);
+      };
+      root.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => openTab(b.dataset.tab)));
+      $('[role=tablist]').addEventListener('keydown', (e) => {
+        if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+        e.preventDefault();
+        const ids = TABS.map((t) => t[0]), i = ids.indexOf(A.tab);
+        const n = e.key === 'Home' ? 0 : e.key === 'End' ? ids.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + ids.length) % ids.length;
+        openTab(ids[n], true);
+      });
+      root.querySelectorAll('details[data-sub]').forEach((d) => d.addEventListener('toggle', () => { if (d.open) A.closed.delete(d.dataset.sub); else A.closed.add(d.dataset.sub); }));
+      loadLazy(A.tab);
+
       $('#ad-plan').value = A.plan;
       $('#ad-plan').onchange = (e) => { A.plan = e.target.value; PK.show('admin'); };
       $('#ad-q').oninput = PK.u.debounce((e) => { A.q = e.target.value; PK.show('admin'); }, 400);
@@ -211,17 +304,51 @@
       root.querySelectorAll('[data-plan]').forEach((s) => (s.onchange = () => setPlan(s.dataset.plan, s.value)));
       root.querySelectorAll('[data-gst]').forEach((b) => (b.onclick = () => PK.toggleGst(b.dataset.gst)));
       root.querySelectorAll('[data-wallet]').forEach((b) => (b.onclick = () => PK.walletAdjust(find(b.dataset.wallet), () => PK.show('admin'))));
-      root.querySelector('[data-go-wallet]').onclick = () => PK.show('wallet');
-      root.querySelector('#ad-plans').onclick = () => plansEditor();
-      root.querySelector('#ad-support-edit').onclick = () => supportEditor();
-      root.querySelector('#ad-support-preview').onclick = () => PK.support && PK.support.open();
-      root.querySelector('#ad-showplans').onclick = async () => {
-        const next = !PK.state.showPlansLogin;
-        const rows = await PK.db.run(PK.sb.from('app_settings').update({ show_plans_login: next, updated_at: new Date().toISOString() }).eq('id', 1).select('id')).catch((e) => { PK.toast(/show_plans_login|schema cache/.test(e.message) ? 'Pehle supabase/v7-upgrade.sql chalaiye' : e.message, 'error'); return null; });
-        if (!rows) return;
-        if (!rows.length) return PK.toast('Save blocked — supabase/v7-upgrade.sql chalaiye', 'error');
-        PK.state.showPlansLogin = next; PK.toast(next ? 'Plans ab Sign-In page par dikhenge' : 'Plans Sign-In page se hata diye'); PK.show('admin');
+      $('#ad-plans').onclick = () => plansEditor();
+      $('#ad-support-edit').onclick = () => supportEditor();
+      $('#ad-support-preview').onclick = () => PK.support && PK.support.open();
+      const saveSettings = async (patch, okMsg) => {
+        const rows = await PK.db.run(PK.sb.from('app_settings').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', 1).select('id')).catch((e) => { PK.toast(/speak_|show_plans_login|schema cache/.test(e.message) ? 'Pehle Supabase mein supabase/v8-upgrade.sql chalaiye' : e.message, 'error'); return null; });
+        if (!rows) return false;
+        if (!rows.length) { PK.toast('Save blocked — Super Admin login / SQL update check kariye', 'error'); return false; }
+        if (okMsg) PK.toast(okMsg);
+        return true;
       };
+      $('#ad-showplans').onclick = async () => {
+        const next = !PK.state.showPlansLogin;
+        if (!(await saveSettings({ show_plans_login: next }, next ? 'Plans ab Sign-In page par dikhenge' : 'Plans Sign-In page se hata diye'))) return;
+        PK.state.showPlansLogin = next; PK.show('admin');
+      };
+      // AI Speaking
+      $('#ad-speak').onclick = async () => {
+        const next = !sp.enabled;
+        if (!(await saveSettings({ speak_enabled: next }, next ? 'AI Speaking ON — clients ke chat mein 🔊 button aa jayega' : 'AI Speaking OFF'))) return;
+        PK.state.speak = { ...sp, enabled: next }; PK.emit('voice:changed'); PK.show('admin');
+      };
+      const rf = $('#ad-speak-rate');
+      rf.addEventListener('input', () => { rf.querySelector('[data-fee]').innerHTML = `= <b>₹${Math.round(num(rf.elements.rate.value) * (1 + num(rf.elements.gst.value) / 100) * 10000) / 10000}</b> / jawab`; });
+      rf.onsubmit = async (e) => {
+        e.preventDefault();
+        const rate = Math.max(0, num(rf.elements.rate.value)), gst = Math.min(28, Math.max(0, num(rf.elements.gst.value)));
+        if (!(await saveSettings({ speak_rate: rate, speak_gst: gst }, 'Speaking charge save ho gaya'))) return;
+        PK.state.speak = { ...sp, rate, gst }; PK.show('admin');
+      };
+      const gf = $('#ad-greet');
+      gf.querySelector('[data-greet-play]').onclick = () => PK.voice && PK.voice.preview(PK.voice.greetingText(gf.elements.g.value.trim() || PK.voice.DEFAULT_GREETING).replace(/^Namaste\s*!/, 'Namaste Preetam!'));
+      gf.onsubmit = async (e) => {
+        e.preventDefault();
+        const g = gf.elements.g.value.trim().slice(0, 200);
+        if (!(await saveSettings({ speak_greeting: g || null }, 'Greeting save ho gayi'))) return;
+        PK.state.speak = { ...sp, greeting: g };
+      };
+      // per client: AI chat & mic · AI Speaking · own speaking charge
+      root.querySelectorAll('[data-cai]').forEach((b) => (b.onclick = async () => { const c = find(b.dataset.cai); try { await updateClient(c.id, { ai_enabled: c.ai_enabled === false }, `${c.business_name}: AI chat & mic ${c.ai_enabled === false ? 'ON' : 'OFF'}`); } catch (e) { /* toast shown */ } PK.show('admin'); }));
+      root.querySelectorAll('[data-cspk]').forEach((b) => (b.onclick = async () => { const c = find(b.dataset.cspk); try { await updateClient(c.id, { speak_enabled: c.speak_enabled === false }, `${c.business_name}: AI Speaking ${c.speak_enabled === false ? 'ON' : 'OFF'}`); } catch (e) { /* toast shown */ } PK.show('admin'); }));
+      root.querySelectorAll('[data-csr-save]').forEach((b) => (b.onclick = async () => {
+        const c = find(b.dataset.csrSave), v = root.querySelector(`[data-csr="${b.dataset.csrSave}"]`).value.trim();
+        try { await updateClient(c.id, { speak_rate: v === '' ? null : Math.max(0, num(v)) }, `${c.business_name}: speaking charge ${v === '' ? 'default' : `₹${num(v)}`}`); } catch (e) { /* toast shown */ }
+        PK.show('admin');
+      }));
       const suFind = (id) => signups.find((x) => x.id === id);
       root.querySelectorAll('[data-su-ok]').forEach((b) => (b.onclick = () => {
         const r = suFind(b.dataset.suOk); if (!r) return;
@@ -237,17 +364,16 @@
         PK.toast('Request delete ho gayi'); PK.show('admin');
       }));
       root.querySelectorAll('[data-login]').forEach((b) => (b.onclick = () => loginManager(find(b.dataset.login), logins[b.dataset.login])));
-      root.querySelector('#ad-brand-logo').innerHTML = PK.brandLogoHTML({ height: 72, maxWidth: 240, frame: true });
-      root.querySelector('#ad-brand').onclick = brandManager;
-      root.querySelector('[data-go-appearance]').onclick = () => PK.show('appearance');
-      root.querySelector('#ad-brand-reset').onclick = async () => {
+      $('#ad-brand-logo').innerHTML = PK.brandLogoHTML({ height: 72, maxWidth: 240, frame: true });
+      $('#ad-brand').onclick = brandManager;
+      $('[data-go-appearance]').onclick = () => PK.show('appearance');
+      $('#ad-brand-reset').onclick = async () => {
         if (!(await PK.confirm({ title: 'Reset brand?', html: 'Logo wapas official "Pree Bolta Sunta Khata" master logo ho jayega aur naam "Bolta Sunta Khata".', okLabel: 'Reset', danger: false }))) return;
         const rows = await PK.db.run(PK.sb.from('app_settings').update({ logo_url: null, brand_name: 'Bolta Sunta Khata', updated_at: new Date().toISOString() }).eq('id', 1).select('id'));
         if (!rows.length) return PK.toast('Reset blocked — run supabase/setup.sql', 'error');
         PK.state.brand = { brand_name: 'Bolta Sunta Khata', logo_url: null }; PK.renderChrome(); PK.toast('Brand reset ho gaya'); PK.show('admin');
       };
-      ewbConfigSection(root.querySelector('#ad-ewb'));
-      root.querySelector('#ad-newadmin').onclick = adminCreate;
+      $('#ad-newadmin').onclick = adminCreate;
       root.querySelectorAll('[data-admin]').forEach((b) => (b.onclick = () => adminManage(admins.find((a) => a.user_id === b.dataset.admin), admins.length)));
       root.querySelectorAll('[data-staff]').forEach((b) => (b.onclick = () => PK.loginAsClient(b.dataset.staff, 'staff')));
       root.querySelectorAll('[data-cdel]').forEach((b) => (b.onclick = () => deleteClient(find(b.dataset.cdel), logins[b.dataset.cdel], staffCount[b.dataset.cdel] || 0)));
@@ -283,6 +409,12 @@
       if (!PK.isAdmin()) { root.innerHTML = ''; return; }
       await ensureBranding();
       if (!PK.plans) return staleCard(root);
+      return walletInto(root, () => PK.show('wallet'));
+    },
+  });
+  /** Wallet page — also shown inside Super Admin → "Add Fund" (embed = no page title) */
+  async function walletInto(root, again, embed = false) {
+    {
       await PK.loadClients();
       const clients = PK.state.clients;
       if (clients.length && clients[0].wallet_balance === undefined) {
@@ -292,7 +424,9 @@
       const since = new Date(Date.now() - 30 * 864e5).toISOString();
       let tx = []; try { tx = await PK.db.all(() => PK.sb.from('wallet_txns').select('client_id,amount,kind').gte('created_at', since)); } catch (e) { tx = []; }
       const by = {};
-      for (const t of tx) { const b = (by[t.client_id] = by[t.client_id] || { msgs: 0, spent: 0, added: 0 }); if (t.kind === 'ai') { b.msgs++; b.spent -= num(t.amount); } else if (num(t.amount) > 0) b.added += num(t.amount); }
+      for (const t of tx) { const b = (by[t.client_id] = by[t.client_id] || { msgs: 0, spent: 0, added: 0, spk: 0 }); if (t.kind === 'ai' || t.kind === 'speak') { if (t.kind === 'ai') b.msgs++; else b.spk++; b.spent -= num(t.amount); } else if (num(t.amount) > 0) b.added += num(t.amount); }
+      const sp = PK.state.speak || { rate: 0.05, gst: 18 };
+      const spFee = (c) => { const r = c.speak_rate !== null && c.speak_rate !== undefined && c.speak_rate !== '' ? num(c.speak_rate) : num(sp.rate); return Math.round(r * (1 + num(sp.gst) / 100) * 10000) / 10000; };
       const sum = (f) => Object.values(by).reduce((a, b) => a + b[f], 0);
       const total = clients.reduce((a, c) => a + num(c.wallet_balance), 0);
       const low = clients.filter((c) => num(c.wallet_balance) < PK.plans.aiFee(c) * 20);
@@ -300,7 +434,7 @@
       const list = clients.filter((c) => !q || c.business_name.toLowerCase().includes(q));
       const kpi = (l, v, sub, tone = '') => `<div class="${PK.cls.card} p-4"><div class="text-sm font-semibold text-slate-500">${l}</div><div class="font-head font-extrabold text-3xl mt-2 ${tone}">${v}</div><div class="text-xs text-slate-500 mt-1">${sub}</div></div>`;
       root.innerHTML = `<div class="space-y-5">
-        <div><h1 class="font-head text-3xl sm:text-4xl font-extrabold leading-none">Wallet</h1><p class="text-sm text-slate-500 mt-1">Sirf Super Admin · har AI message (chat ya mic) par client ke wallet se fee kat-ti hai (rate + GST). Aapka apna use free hai.</p></div>
+        ${embed ? '<p class="text-sm text-slate-500">Har AI message (chat ya mic) aur har bola gaya jawab (AI Speaking) par client ke wallet se fee kat-ti hai (rate + GST). Aapka apna use free hai.</p>' : '<div><h1 class="font-head text-3xl sm:text-4xl font-extrabold leading-none">Wallet</h1><p class="text-sm text-slate-500 mt-1">Sirf Super Admin · har AI message (chat ya mic) aur har bola gaya jawab (AI Speaking) par client ke wallet se fee kat-ti hai (rate + GST). Aapka apna use free hai.</p></div>'}
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
           ${kpi('Total balance', rs(total), `${nf(clients.length)} clients`, 'text-emerald-700')}
           ${kpi('AI used (30 din)', rs(sum('spent')), `${nf(sum('msgs'))} AI messages`, 'text-amber-700')}
@@ -310,28 +444,50 @@
         <section class="${PK.cls.card} p-3 sm:p-5">
           <div class="flex flex-wrap items-center gap-2 mb-3"><h2 class="font-head text-xl font-bold mr-auto">Client wallets</h2><input id="wl-q" class="${PK.cls.input} !h-10 max-w-[240px]" placeholder="Search business" value="${esc(W.q)}"></div>
           <div class="overflow-x-auto">${list.length ? `<table class="w-full text-sm"><thead><tr class="border-b border-slate-200">
-            <th class="${PK.cls.th}">Business</th><th class="${PK.cls.th} text-right">Balance</th><th class="${PK.cls.th} text-right">AI rate</th><th class="${PK.cls.th} text-right">Messages left</th><th class="${PK.cls.th} text-right">AI msgs (30d)</th><th class="${PK.cls.th} text-right">Used (30d)</th><th></th></tr></thead>
-            <tbody>${list.map((c) => { const b = by[String(c.id)] || { msgs: 0, spent: 0 }; const fee = PK.plans.aiFee(c); const left = fee > 0 ? Math.floor(num(c.wallet_balance) / fee) : '∞'; return `<tr class="border-b border-slate-100">
+            <th class="${PK.cls.th}">Business</th><th class="${PK.cls.th} text-right">Balance</th><th class="${PK.cls.th} text-right">AI rate</th><th class="${PK.cls.th} text-right">Speaking</th><th class="${PK.cls.th} text-right">Messages left</th><th class="${PK.cls.th} text-right">AI msgs · spoken (30d)</th><th class="${PK.cls.th} text-right">Used (30d)</th><th></th></tr></thead>
+            <tbody>${list.map((c) => { const b = by[String(c.id)] || { msgs: 0, spent: 0, spk: 0 }; const fee = PK.plans.aiFee(c); const left = fee > 0 ? Math.floor(num(c.wallet_balance) / fee) : '∞'; return `<tr class="border-b border-slate-100">
               <td class="${PK.cls.td}"><div class="flex items-center gap-3">${PK.logoHTML(c, 36)}<div class="font-semibold">${esc(c.business_name)}</div></div></td>
               <td class="${PK.cls.td} text-right font-bold whitespace-nowrap ${num(c.wallet_balance) < fee * 20 ? 'text-red-600' : 'text-emerald-700'}">${rs(c.wallet_balance)}</td>
               <td class="${PK.cls.td} text-right whitespace-nowrap">₹${esc(num(c.ai_rate))} + ${esc(num(c.ai_gst ?? 18))}%<div class="text-[11px] text-slate-500">= ₹${fee}/msg</div></td>
+              <td class="${PK.cls.td} text-right whitespace-nowrap">${c.speak_enabled === false ? '<span class="text-xs text-slate-400">OFF</span>' : `₹${spFee(c)}<div class="text-[11px] text-slate-500">${c.speak_rate === null || c.speak_rate === undefined ? 'default' : 'apna rate'}</div>`}</td>
               <td class="${PK.cls.td} text-right">${typeof left === 'number' ? nf(left) : left}</td>
-              <td class="${PK.cls.td} text-right">${nf(b.msgs)}</td>
+              <td class="${PK.cls.td} text-right">${nf(b.msgs)} · ${nf(b.spk)}</td>
               <td class="${PK.cls.td} text-right">${rs(b.spent)}</td>
               <td class="${PK.cls.td} text-right"><div class="flex justify-end gap-1.5 flex-wrap">
                 <button data-wadd="${esc(c.id)}" class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 hover:bg-emerald-100 whitespace-nowrap">+ Add funds</button>
                 <button data-wded="${esc(c.id)}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100">− Deduct</button>
                 <button data-wrate="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">AI rate</button>
+                <button data-wspk="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 whitespace-nowrap" ${c.speak_enabled === undefined ? 'disabled title="supabase/v8-upgrade.sql chalaiye"' : ''}>Speaking rate</button>
                 <button data-whist="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">History</button></div></td></tr>`; }).join('')}</tbody></table>` : '<p class="text-slate-500 py-8 text-center">Koi client nahi</p>'}</div>
         </section></div>`;
-      const again = () => PK.show('wallet');
       root.querySelector('#wl-q').oninput = PK.u.debounce((e) => { W.q = e.target.value; again(); }, 400);
       root.querySelectorAll('[data-wadd]').forEach((b) => (b.onclick = () => PK.walletAdjust(find(b.dataset.wadd), again, 'add')));
       root.querySelectorAll('[data-wded]').forEach((b) => (b.onclick = () => PK.walletAdjust(find(b.dataset.wded), again, 'deduct')));
       root.querySelectorAll('[data-wrate]').forEach((b) => (b.onclick = () => aiRateForm(find(b.dataset.wrate), again)));
+      root.querySelectorAll('[data-wspk]').forEach((b) => (b.onclick = () => speakRateForm(find(b.dataset.wspk), again)));
       root.querySelectorAll('[data-whist]').forEach((b) => (b.onclick = () => walletHistory(find(b.dataset.whist))));
-    },
-  });
+    }
+  }
+  function speakRateForm(c, done) {
+    const sp = PK.state.speak || { rate: 0.05, gst: 18 };
+    const m = PK.modal({ title: `Speaking charge – ${c.business_name}`, body: `
+      <form class="space-y-3">
+        <label class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2"><span class="text-sm font-semibold">AI Speaking is client ke liye ON</span><input type="checkbox" name="on" ${c.speak_enabled !== false ? 'checked' : ''} class="w-6 h-6 accent-blue-600"></label>
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">₹ per spoken reply <span class="font-normal text-slate-400">(khali = default ₹${esc(num(sp.rate))})</span></span><input name="rate" type="number" min="0" step="0.01" class="${PK.cls.input}" value="${c.speak_rate === null || c.speak_rate === undefined ? '' : esc(num(c.speak_rate))}"></label>
+        <p class="text-sm" data-prev></p>
+        <p data-err class="text-sm text-red-700 hidden"></p>
+        <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">Save</button>
+      </form>` });
+    const f = m.el.querySelector('form');
+    const prev = () => { const r = f.elements.rate.value === '' ? num(sp.rate) : num(f.elements.rate.value); m.el.querySelector('[data-prev]').innerHTML = `Har bola gaya jawab: <b>₹${Math.round(r * (1 + num(sp.gst) / 100) * 10000) / 10000}</b> (GST ${esc(num(sp.gst))}% ke saath)`; };
+    f.addEventListener('input', prev); prev();
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const v = f.elements.rate.value.trim();
+      try { await updateClient(c.id, { speak_enabled: f.elements.on.checked, speak_rate: v === '' ? null : Math.max(0, num(v)) }, 'Speaking charge save ho gaya'); m.close(); if (done) done(); }
+      catch (x) { const er = m.el.querySelector('[data-err]'); er.textContent = x.message; er.classList.remove('hidden'); }
+    };
+  }
 
   /** Add funds / deduct — Super Admin only (database function checks it too). */
   PK.walletAdjust = (c, done, mode = 'add') => {
@@ -391,7 +547,7 @@
     const m = PK.modal({ title: `Wallet history – ${c.business_name}`, wide: true, body: '<p class="text-slate-500">Loading…</p>' });
     let rows = [];
     try { rows = await PK.db.run(PK.sb.from('wallet_txns').select('*').eq('client_id', String(c.id)).order('created_at', { ascending: false }).limit(300)); } catch (e) { m.el.innerHTML = `<p class="text-red-700">${esc(e.message)}</p>`; return; }
-    const label = { credit: ['green', 'Added'], debit: ['red', 'Deducted'], adjust: ['amber', 'Adjust'], ai: ['blue', 'AI message'] };
+    const label = { credit: ['green', 'Added'], debit: ['red', 'Deducted'], adjust: ['amber', 'Adjust'], ai: ['blue', 'AI message'], speak: ['blue', 'AI speaking'] };
     m.el.innerHTML = rows.length ? `<div class="overflow-x-auto max-h-[60vh]"><table class="w-full text-sm"><thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">Date</th><th class="${PK.cls.th}">Type</th><th class="${PK.cls.th}">Note</th><th class="${PK.cls.th}">By</th><th class="${PK.cls.th} text-right">Amount</th><th class="${PK.cls.th} text-right">Balance</th></tr></thead>
       <tbody>${rows.map((t) => `<tr class="border-b border-slate-100"><td class="${PK.cls.td} whitespace-nowrap text-xs">${esc(PK.u.fmtDate(t.created_at))}</td><td class="${PK.cls.td}">${PK.badge(...(label[t.kind] || ['gray', t.kind]))}</td><td class="${PK.cls.td} text-slate-600">${esc(t.note || '')}</td><td class="${PK.cls.td} text-xs">${esc(t.by_name || '')}</td>
         <td class="${PK.cls.td} text-right font-semibold ${num(t.amount) < 0 ? 'text-red-600' : 'text-emerald-700'}">${num(t.amount) > 0 ? '+' : ''}${rs(t.amount)}</td><td class="${PK.cls.td} text-right">${rs(t.balance_after)}</td></tr>`).join('')}</tbody></table></div>`

@@ -1,8 +1,7 @@
 /* =====================================================================
    Pree Khata — auth.js
-   Login screen:
-     • default  : User / Client / Staff login (User ID + password)
-     • below it : "Login as admin" → Admin ID (email OR admin username) + password
+   Login screen (v8, one screen): "Login as Client" (User ID + password) · "Login as Admin"
+     (email OR admin username) — both open a compact pop-up · Sign Up plans · Customer Support
    Each section only accepts its own roles. Exact Supabase errors are shown.
    Logins are created only by the Super Admin (owners/admins) or the Shop Owner (staff).
    ===================================================================== */
@@ -34,73 +33,74 @@
       <button type="button" data-eye="${id}" class="absolute right-1 top-1 h-9 px-3 text-sm font-semibold text-slate-500 rounded-md hover:bg-slate-100" aria-controls="${id}">Dikhao</button></div>`;
   }
 
+  /* v8 login page (one screen, no scrolling): logo → "Login as Client" / "Login as Admin" (forms open in a
+     pop-up) → "Sign Up" with the 3 plan cards in one row (Super Admin toggle) → "Customer Support". */
+  const devField = (id) => `<details class="text-sm"><summary class="cursor-pointer text-slate-500 font-semibold min-h-[32px]">Is device ka naam (optional)</summary>
+      <input name="devlabel" id="${id}" maxlength="60" class="${PK.cls.input} mt-1" placeholder="e.g. Kunika's Dell Laptop / Nick's Redmi 12 5G" value="${esc(PK.sec ? PK.sec.getLabel() : '')}">
+      <span class="block text-xs text-slate-400 mt-1">Access panel mein isi naam se yeh device dikhega.</span></details>`;
+  const formHTML = (mode) => mode === 'admin'
+    ? `<form id="admin-form" class="space-y-4" autocomplete="on" aria-label="Admin login">
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Admin ID</span>
+          <input name="login" required autocomplete="username" autocapitalize="none" spellcheck="false" class="${PK.cls.input}" placeholder="email ya admin username"></label>
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Password</span>${pwField('password', 'pw-admin')}</label>
+        ${devField('dev-admin')}
+        <div data-err class="text-sm text-red-700 hidden" role="alert"></div>
+        <button type="submit" class="${PK.cls.btn} w-full bg-ink text-white hover:bg-slate-700 text-lg">Admin Login</button>
+      </form>`
+    : `<form id="user-form" class="space-y-4" autocomplete="on" aria-label="Client / Staff login">
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">User ID</span>
+          <input name="login" required autocomplete="username" autocapitalize="none" spellcheck="false" class="${PK.cls.input}" placeholder="e.g. sharma.hardware"></label>
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Password</span>${pwField('password', 'pw-user')}</label>
+        ${devField('dev-user')}
+        <div data-err class="text-sm text-red-700 hidden" role="alert"></div>
+        <button type="submit" class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark text-lg">Login</button>
+        <p class="text-xs text-center text-slate-400">User ID aur password aapke shop owner / Pree Khata team deti hai. Har naye tab par dobara login karna hota hai.</p>
+      </form>`;
+
+  /** Opens the compact Sign-In pop-up (Client / Staff or Admin). */
+  PK.auth.openLogin = (mode = 'user', message = '') => {
+    document.querySelectorAll('#modal-root .modal-wrap').forEach((w) => w.remove());
+    const m = PK.modal({ title: mode === 'admin' ? 'Login as Admin' : 'Login as Client / Staff', body: formHTML(mode) });
+    const f = m.el.querySelector('form');
+    m.el.querySelectorAll('[data-eye]').forEach((btn) => (btn.onclick = () => {
+      const inp = m.el.querySelector('#' + btn.dataset.eye); const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password'; btn.textContent = show ? 'Chhupao' : 'Dikhao';
+    }));
+    if (message) showErr(f.querySelector('[data-err]'), message);
+    f.onsubmit = (e) => { e.preventDefault(); submit(f, mode, m); };
+    return m;
+  };
+
   PK.auth.showLogin = (message = '', mode = 'user') => {
     document.getElementById('app-shell').classList.add('hidden');
     document.getElementById('modal-root').innerHTML = '';
+    if (PK.voice) PK.voice.stop();
     const scr = document.getElementById('auth-screen');
     scr.classList.remove('hidden');
     const b = PK.state.brand || {};
-    const logo = `<div class="flex justify-center">${PK.brandLogoHTML ? PK.brandLogoHTML({ height: 92, maxWidth: 300 }) : ''}</div>`;
-    const devField = (id) => `<details class="text-sm"><summary class="cursor-pointer text-slate-500 font-semibold min-h-[32px]">Is device ka naam (optional)</summary>
-      <input name="devlabel" id="${id}" maxlength="60" class="${PK.cls.input} mt-1" placeholder="e.g. Kunika's Dell Laptop / Nick's Redmi 12 5G" value="${esc(PK.sec ? PK.sec.getLabel() : '')}">
-      <span class="block text-xs text-slate-400 mt-1">Access panel mein isi naam se yeh device dikhega.</span></details>`;
     scr.innerHTML = `
-      <div class="min-h-screen grid place-items-center px-4 py-10 chatbg">
-        <div class="w-full max-w-sm bg-white rounded-3xl shadow-xl border border-slate-200 p-6 sm:p-8">
-          ${logo}
-          <h1 class="sr-only">${esc(b.brand_name || 'Bolta Sunta Khata')}</h1>
-          <p class="text-center text-sm text-slate-500 mt-3 mb-6">Billing · Stock · E-Way Bill</p>
-
-          <form id="user-form" class="space-y-4" autocomplete="on" aria-label="User / Client / Staff login">
-            <div class="text-sm font-bold text-slate-600">User / Client / Staff Login</div>
-            <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">User ID</span>
-              <input name="login" required autocomplete="username" autocapitalize="none" spellcheck="false" class="${PK.cls.input}" placeholder="e.g. sharma.hardware"></label>
-            <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Password</span>${pwField('password', 'pw-user')}</label>
-            ${devField('dev-user')}
-            <div data-err class="text-sm text-red-700 hidden" role="alert"></div>
-            <button type="submit" class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark text-lg">Login</button>
-          </form>
-
-          <div class="text-center mt-4">
-            <button type="button" id="toggle-admin" aria-expanded="false" aria-controls="admin-form" class="text-sm font-semibold text-slate-600 underline underline-offset-4 hover:text-ink min-h-[44px] px-2">Login as admin</button>
-          </div>
-
-          <form id="admin-form" class="space-y-4 hidden mt-2 pt-4 border-t border-slate-200" autocomplete="on" aria-label="Admin login">
-            <div class="text-sm font-bold text-slate-600">Admin Login</div>
-            <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Admin ID</span>
-              <input name="login" required autocomplete="username" autocapitalize="none" spellcheck="false" class="${PK.cls.input}" placeholder="email ya admin username"></label>
-            <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Password</span>${pwField('password', 'pw-admin')}</label>
-            ${devField('dev-admin')}
-            <div data-err class="text-sm text-red-700 hidden" role="alert"></div>
-            <button type="submit" class="${PK.cls.btn} w-full bg-ink text-white hover:bg-slate-700 text-lg">Admin Login</button>
-          </form>
-
-          <p class="text-xs text-center text-slate-400 mt-6">User ID aur password aapke shop owner / Pree Khata team deti hai.<br>Har naye tab / shared link par dobara login karna hota hai.</p>
-        </div>
+      <div class="pk-login-bg min-h-[100dvh] grid place-items-center px-3 py-3 sm:py-6">
+        <main class="w-full max-w-[600px] bg-white rounded-[28px] shadow-2xl border-2 border-blue-200 px-4 py-5 sm:p-8 flex flex-col gap-4 sm:gap-5" aria-label="Sign in">
+          <div class="flex justify-center">${PK.brandLogoHTML ? PK.brandLogoHTML({ height: 68, maxWidth: 260 }) : ''}</div>
+          <h1 class="sr-only">${esc(b.brand_name || 'Pree Bolta Sunta Khata')} — Sign in</h1>
+          <nav class="flex flex-col items-center gap-0.5" aria-label="Login options">
+            <button type="button" id="open-client" class="font-head text-2xl sm:text-[32px] font-extrabold text-ink leading-tight px-5 pb-1.5 min-h-[48px] border-b-4 border-wa hover:text-wa-dark">Login as Client</button>
+            <button type="button" id="toggle-admin" class="font-head text-lg sm:text-2xl font-semibold text-slate-500 hover:text-ink px-5 min-h-[44px]">Login as Admin</button>
+          </nav>
+          <section id="login-signup" aria-label="Sign up"></section>
+          <div id="login-support"></div>
+        </main>
       </div>`;
-
-    if (PK.signup) PK.signup.mount(scr);            // "New here? Sign Up" + plans showcase (if ON)
-    if (PK.support) PK.support.mountLogin(scr);     // v7: Customer Support link (if ON)
-    const uf = scr.querySelector('#user-form'), af = scr.querySelector('#admin-form'), tg = scr.querySelector('#toggle-admin');
-    scr.querySelectorAll('[data-eye]').forEach((btn) => (btn.onclick = () => {
-      const inp = scr.querySelector('#' + btn.dataset.eye); const show = inp.type === 'password';
-      inp.type = show ? 'text' : 'password'; btn.textContent = show ? 'Chhupao' : 'Dikhao';
-    }));
-    const openAdmin = (open) => {
-      af.classList.toggle('hidden', !open); tg.setAttribute('aria-expanded', String(open));
-      if (open) setTimeout(() => af.elements.login.focus(), 30);
-    };
-    tg.onclick = () => openAdmin(af.classList.contains('hidden'));
-
-    if (mode === 'admin') { openAdmin(true); if (message) showErr(af.querySelector('[data-err]'), message); }
-    else { setTimeout(() => uf.elements.login.focus(), 30); if (message) showErr(uf.querySelector('[data-err]'), message); }
-
-    uf.onsubmit = (e) => { e.preventDefault(); submit(uf, 'user'); };
-    af.onsubmit = (e) => { e.preventDefault(); submit(af, 'admin'); };
+    if (PK.signup) PK.signup.mount(scr);            // "Sign Up" + the 3 plan cards (if ON in Super Admin)
+    if (PK.support) PK.support.mountLogin(scr);     // Customer Support link (if ON)
+    scr.querySelector('#open-client').onclick = () => PK.auth.openLogin('user');
+    scr.querySelector('#toggle-admin').onclick = () => PK.auth.openLogin('admin');
+    if (message) PK.auth.openLogin(mode === 'admin' ? 'admin' : 'user', message);
   };
 
-  async function submit(form, mode) {
+  async function submit(form, mode, modal) {
     const err = form.querySelector('[data-err]');
+    if (PK.voice) { PK.voice.unlock(); PK.voice.armGreeting(); }     // v8: this tap allows the Hindi greeting to play
     const id = form.elements.login.value.trim();
     const pw = form.elements.password.value;
     if (!id || !pw) return;
@@ -119,14 +119,15 @@
     }
     if (mode === 'admin' && profile.role !== 'admin') {
       await PK.sb.auth.signOut(); done();
-      return showErr(err, 'Yeh admin ID nahi hai. Client / Staff upar wale login se aayein.');
+      return showErr(err, 'Yeh admin ID nahi hai. Client / Staff "Login as Client" se aayein.');
     }
     if (mode === 'user' && profile.role === 'admin') {
       await PK.sb.auth.signOut(); done();
-      return showErr(err, 'Admin ke liye neeche "Login as admin" use kariye.');
+      return showErr(err, 'Admin ke liye "Login as Admin" use kariye.');
     }
     PK.state.session = data.session;
     done();
+    if (modal) modal.close();
     await PK.startApp();          // device check + Super Admin 2-step happen here (login screen stays behind the pop-up)
     if (PK.state.profile) document.getElementById('auth-screen').innerHTML = '';
   }

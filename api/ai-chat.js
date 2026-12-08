@@ -2,7 +2,9 @@
 // with Gemini Function Calling and returns the actions to run. The browser then shows a card for each
 // action and saves it with the user's own login (Row Level Security), so nothing here writes data.
 //
-// body: { action?: 'status', message, client_id, history?: [{ from: 'me'|'bot', text }] }
+// body: { action?: 'status' | 'speak', message, client_id, history?: [{ from: 'me'|'bot', text }], pending?: 'sale'|'payment'|'paycard'|'action' }
+// v8: action 'speak' charges ONE spoken reply (speaking fee + GST) from the shop's AI wallet — the voice itself
+//     is made by the browser (free hi-IN speech), so no extra paid API key is needed.
 // Scoping: Super Admin must send client_id (the shop being viewed). Shop owners / staff are ALWAYS
 // limited to their own shop — any client_id they send is ignored.
 import { handler, getCaller, serviceClient, HttpError } from './_lib/common.js';
@@ -22,7 +24,14 @@ export const TOOLS = [
         rate: N('Price PER UNIT if spoken ("380 ka", "@50", "rate 65", "per piece")'),
         line_total: N('Whole amount for this line if spoken as a total ("total 2500", "kul", "mein")') }, required: ['item_name'] } },
       payment_mode: S('cash = paid fully in cash/nakad; online = paid fully by UPI/GPay/PhonePe/Paytm/bank; udhaar = credit/baaki/udhaar; partial = some money paid now; unspecified = not said', { enum: ['cash', 'online', 'udhaar', 'partial', 'unspecified'] }),
-      amount_paid: N('Money received now, only for partial payment') }, required: ['items'] } },
+      amount_paid: N('Money received now, only for partial payment'),
+      paid_full: { type: 'BOOLEAN', description: 'true when the WHOLE bill was paid now ("poora payment", "pure paise de diye", "full payment", "cash de diya")' },
+      udhaar_amount: N('Only this much stays as udhaar / baaki on this bill ("300 udhaar", "300 rupaye baaki hai") — the rest was paid') }, required: ['items'] } },
+  { name: 'confirm', description: 'The user answers the PENDING confirmation (see PENDING). yes=true for haan / save karo / kar do / bana do / ok / theek hai / pakka / done; yes=false for nahi / cancel / mat karo / rehne do / galat hai.',
+    parameters: { type: 'OBJECT', properties: { yes: { type: 'BOOLEAN', description: 'true = save / confirm, false = cancel' } }, required: ['yes'] } },
+  { name: 'set_payment', description: 'How much of a bill was paid, said AFTER the bill / about the pending bill or a party ("inhone payment poora kiya", "pure paise de diye", "300 udhaar likh do", "300 rupaye baaki hai").',
+    parameters: { type: 'OBJECT', properties: { paid_full: { type: 'BOOLEAN', description: 'true = whole amount paid, udhaar 0' }, udhaar_amount: N('Amount that stays as udhaar / baaki'),
+      party_name: S('Party, only if named'), invoice_no: S('Bill number, only if said') } } },
   { name: 'record_payment', description: 'Money RECEIVED from a party against their udhaar ("Ramesh ne 2000 jama kiye", "received 5000 from X").',
     parameters: { type: 'OBJECT', properties: { party_name: S('Party who paid'), amount: N('Amount received'), mode: S('Payment mode', { enum: ['cash', 'upi', 'bank', 'other'] }) }, required: ['party_name', 'amount'] } },
   { name: 'add_udhaar', description: 'Add old dues / manual udhaar to a party WITHOUT a bill ("Ramesh ke khate mein 5000 udhaar jodo", "opening balance").',
@@ -76,7 +85,9 @@ Rules:
 - Several requests in one message → call several functions in order.
 - Bill / invoice numbers look like GT-0012, GT0012 or just "bill 12" / "invoice number 12" — copy what was said (keep letters and digits). "bill 12 delete / hatao / cancel / mitao" = delete_invoice; "bill 12 dikhao / details / kholo / kya hai" = show_invoice; "print / chhapo" = show_invoice with print true; "edit / modify / badlo / sudharo / galat hai" an existing bill = edit_invoice. Never delete without a bill number or party.
 - "nayi party X 9876543210 GST ... purana udhaar 5000" → add_party with opening_balance 5000. "naya item X 50 box 450 rate 18% GST Main godown" → add_item.
-- If the request is unclear, call reply with ONE short question.
+- Payment words: "payment poora kiya / pure rupees diye / poore paise de diye / full payment / cash de diya" = paid_full; "300 udhaar hai / 300 rupaye baaki / 300 udhar likh do / inhone 300 udhar kiya" = udhaar_amount 300. Inside a new sale use create_sale.paid_full / create_sale.udhaar_amount; about an earlier or pending bill use set_payment.
+- ${ctx.pending ? `PENDING: a ${ctx.pending === 'sale' ? 'sale bill draft' : ctx.pending === 'paycard' ? '"kitne paise mile" payment question for the bill just saved' : ctx.pending === 'payment' ? 'payment entry' : 'card'} is waiting for the user's confirmation. A plain yes / no style answer → confirm. Payment words → set_payment.` : 'Nothing is waiting for confirmation.'}
+- If the request is unclear, call reply with ONE short, friendly Hinglish question that also gives an example of what to say.
 SHOP ITEMS (name | unit | rate | godown | stock): ${JSON.stringify(ctx.items)}
 KNOWN PARTIES: ${JSON.stringify(ctx.parties)}
 GODOWNS: ${JSON.stringify(ctx.warehouses)}
@@ -97,6 +108,16 @@ export function sanitizeCall(name, a) {
       out.items = (Array.isArray(a.items) ? a.items : []).slice(0, 25).filter((l) => l && l.item_name).map((l) => ({ item_name: s(l.item_name, 100), qty: n(l.qty) || 1, unit: s(l.unit, 20), rate: n(l.rate), line_total: n(l.line_total) }));
       out.payment_mode = ['cash', 'online', 'udhaar', 'partial', 'unspecified'].includes(a.payment_mode) ? a.payment_mode : 'unspecified';
       out.amount_paid = n(a.amount_paid);
+      out.paid_full = b(a.paid_full) || undefined;
+      out.udhaar_amount = a.udhaar_amount === 0 || a.udhaar_amount === '0' ? 0 : n(a.udhaar_amount);
+      break;
+    case 'confirm': out.yes = !(a.yes === false || a.yes === 'false'); break;
+    case 'set_payment':
+      out.paid_full = b(a.paid_full) || undefined;
+      out.udhaar_amount = a.udhaar_amount === 0 || a.udhaar_amount === '0' ? 0 : n(a.udhaar_amount);
+      out.party_name = s(a.party_name, 60);
+      out.invoice_no = s(String(a.invoice_no ?? '').toUpperCase().replace(/[^A-Z0-9\/-]/g, ''), 30);
+      if (!out.paid_full && out.udhaar_amount === undefined) return null;
       break;
     case 'record_payment': out.party_name = s(a.party_name, 60); out.amount = n(a.amount); out.mode = ['cash', 'upi', 'bank', 'other'].includes(a.mode) ? a.mode : 'cash'; break;
     case 'add_udhaar': out.party_name = s(a.party_name, 60); out.amount = n(a.amount); out.note = s(a.note, 120); break;
@@ -164,15 +185,35 @@ export function walletEmptyError(w) {
   return Object.assign(new HttpError(402, `AI wallet mein balance khatam (₹${(w.balance || 0).toFixed(2)}). Pree Khata team se recharge karaiye — tab tak likhkar bhejiye, bina AI ke offline parser chalega.`), { code: 'WALLET_EMPTY', details: { balance: w.balance, fee: w.fee } });
 }
 
+/** v8: AI chat + mic switched OFF for this shop by the Super Admin */
+export const aiOffError = () => Object.assign(new HttpError(403, 'Is shop ke liye AI chat / mic band hai (Super Admin). Likhkar bhejiye — offline parser chalega.'), { code: 'AI_OFF_CLIENT' });
+
+/** v8: charge one spoken reply. Super Admin's own use is free. */
+async function speak(caller, body) {
+  const sb = serviceClient();
+  const client = await resolveShop(sb, caller, body);
+  if (caller.profile.role === 'admin') return { ok: true, fee: 0, free: true };
+  const { data, error } = await sb.rpc('pk_wallet_charge_speak', { p_client: String(client.id), p_user: caller.user.id,
+    p_by: `${(caller.profile.display_name || '').trim() || caller.profile.login_id}`, p_note: `Speak: ${clip(body.text, 80)}` });
+  if (error) {
+    if (/WALLET_EMPTY/.test(error.message)) throw Object.assign(new HttpError(402, `AI wallet mein balance khatam (₹${(Number(client.wallet_balance) || 0).toFixed(2)}) — bolna band. Pree Khata team se recharge karaiye.`), { code: 'WALLET_EMPTY' });
+    if (/SPEAK_OFF/.test(error.message)) throw Object.assign(new HttpError(403, 'AI Speaking band hai (Super Admin).'), { code: 'SPEAK_OFF' });
+    if (/pk_wallet_charge_speak|does not exist|schema cache/i.test(error.message)) throw Object.assign(new HttpError(501, 'AI Speaking ke liye supabase/v8-upgrade.sql chalaiye'), { code: 'NO_SPEAK' });
+    throw new HttpError(500, error.message);
+  }
+  return { ok: true, fee: Number(data && data.fee) || 0, balance: data ? Number(data.balance) : null };
+}
+
 export default handler(async (req, body) => {
   const caller = await getCaller(req);
   if (body.action === 'status') {
-    let wallet = null;
+    let wallet = null, clientAiOff = false;
     if (caller.profile.role !== 'admin' || body.client_id) {
-      try { const c = await resolveShop(serviceClient(), caller, body); const w = walletOf(caller, c); wallet = w.balance === null ? null : { balance: w.balance, fee: w.fee, empty: w.empty }; } catch (e) { wallet = null; }
+      try { const c = await resolveShop(serviceClient(), caller, body); clientAiOff = c.ai_enabled === false; const w = walletOf(caller, c); wallet = w.balance === null ? null : { balance: w.balance, fee: w.fee, empty: w.empty }; } catch (e) { wallet = null; }
     }
-    return { ai: !!geminiKey(), model: geminiKey() ? geminiModels()[0] : null, wallet };
+    return { ai: !!geminiKey() && !clientAiOff, ai_client_off: clientAiOff, model: geminiKey() ? geminiModels()[0] : null, wallet };
   }
+  if (body.action === 'speak') return speak(caller, body);
   if (!geminiKey()) { const e = new HttpError(501, 'Gemini AI is not configured — add GEMINI_API_KEY in Vercel and Redeploy'); e.code = 'NO_AI'; throw e; }
 
   const message = clip(body.message, 800);
@@ -189,6 +230,7 @@ export default handler(async (req, body) => {
     known ? sb.from('parties').select('name').eq('client_id', cid).limit(500) : { data: [] },
     known ? sb.from('bills').select('invoice_no,party_name,total_amount').eq('client_id', cid).not('invoice_no', 'is', null).order('sale_date', { ascending: false }).limit(60) : { data: [] },
   ]);
+  if (client.ai_enabled === false) throw aiOffError();
   const wallet = walletOf(caller, client);
   if (wallet.empty) throw walletEmptyError(wallet);
   for (const r of [wh, it, pa]) if (r.error) throw new HttpError(500, r.error.message);
@@ -199,6 +241,7 @@ export default handler(async (req, body) => {
     .map((h) => `${h && h.from === 'me' ? 'User' : 'Assistant'}: ${clip(h && h.text, 200)}`).filter((l) => l.length > 6).join('\n');
   const ctx = {
     shop: clip(client.business_name, 80), role: caller.profile.role, history,
+    pending: ['sale', 'payment', 'paycard', 'action'].includes(body.pending) ? body.pending : '',
     items: (it.data || []).map((i) => `${clip(i.name, 60)} | ${clip(i.unit, 12)} | ${Number(i.rate) || 0} | ${clip(whName[String(i.warehouse_id)] || '-', 30)} | ${Number(i.stock) || 0}`),
     parties: (pa.data || []).map((p) => clip(p.name, 50)),
     warehouses: (wh.data || []).map((w) => clip(w.name, 40)),
