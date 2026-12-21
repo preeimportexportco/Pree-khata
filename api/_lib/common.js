@@ -147,21 +147,68 @@ export function send(res, status, obj) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.end(JSON.stringify(obj));
 }
 
-/** Wraps a handler: POST only, JSON errors. */
+/* ---------------- v9 security: origin check · request limits · server error log ---------------- */
+const extraOrigins = () => String(process.env.PK_ALLOWED_ORIGINS || '').split(',').map((s) => s.trim().toLowerCase().replace(/\/+$/, '')).filter(Boolean);
+/** Browsers always send Origin on POST. A different site calling our API is refused (CSRF / abuse guard). */
+export function originOk(req) {
+  const h = req.headers || {};
+  const o = String(h.origin || '').trim().toLowerCase().replace(/\/+$/, '');
+  if (!o) return true;                               // server-to-server / curl (still needs a valid login token)
+  if (o === 'null') return false;                     // sandboxed frame / file:// page
+  const host = String(h['x-forwarded-host'] || h.host || '').split(',')[0].trim().toLowerCase();
+  let oh = ''; try { oh = new URL(o).host; } catch { return false; }
+  return (!!host && oh === host) || extraOrigins().includes(o);
+}
+const HITS = new Map();
+/** Fast per-server-instance limiter (no database round trip). → true = allowed */
+export function memLimit(key, limit, windowMs) {
+  const now = Date.now();
+  let b = HITS.get(key);
+  if (!b || now - b.t > windowMs) { b = { t: now, n: 0 }; HITS.set(key, b); }
+  b.n++;
+  if (HITS.size > 5000) for (const [k, v] of HITS) if (now - v.t > windowMs) HITS.delete(k);
+  return b.n <= limit;
+}
+/** Shared limiter in the database (all server instances). Missing v9 SQL → allowed (never blocks the app). */
+export async function rateLimit(key, limit, windowSec, message = 'Bahut zyada requests — thodi der baad try kariye') {
+  try {
+    const { data, error } = await serviceClient().rpc('pk_rate_hit', { p_key: String(key).slice(0, 200), p_limit: limit, p_window: windowSec });
+    if (!error && data === false) throw Object.assign(new HttpError(429, message), { code: 'RATE_LIMIT' });
+  } catch (e) { if (e && e.code === 'RATE_LIMIT') throw e; }
+}
+/** Removes login tokens / keys from any text before it is stored. */
+export const redact = (s, max = 600) => String(s == null ? '' : s)
+  .replace(/eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g, '[token]').replace(/sb_(secret|publishable)_[\w-]+/g, '[key]').replace(/AIza[\w-]{20,}/g, '[key]')
+  .replace(/("?password"?\s*[:=]\s*)"[^"]*"/gi, '$1"[hidden]"').slice(0, max);
+/** Server errors (HTTP 5xx) are written to the Doctor's error log. Never throws, max ~1.5 s. */
+export async function logServerError(req, err, status) {
+  try {
+    const route = String(req.url || '').split('?')[0].slice(0, 80);
+    const p = serviceClient().rpc('pk_error_add', { p_source: 'server', p_message: redact(`${status} ${err && err.message}`, 300), p_detail: redact(err && err.stack, 1200),
+      p_page: route, p_client: null, p_user: null, p_login: null, p_role: null, p_ua: null, p_build: null, p_ip: clientIp(req) });
+    await Promise.race([p, new Promise((r) => setTimeout(r, 1500))]);
+  } catch (e) { /* logging never breaks the reply */ }
+}
+
+/** Wraps a handler: POST only, same-site only, request limit, JSON errors. */
 export function handler(fn) {
   return async (req, res) => {
     if (req.method === 'OPTIONS') return send(res, 204, {});
     if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' });
+    if (!originOk(req)) return send(res, 403, { error: 'Request blocked: dusri website se API call allowed nahi hai', code: 'BAD_ORIGIN' });
+    const route = String(req.url || '').split('?')[0];
+    if (!memLimit(`${clientIp(req) || '-'}|${route}`, 240, 60e3)) return send(res, 429, { error: 'Bahut zyada requests — 1 minute baad try kariye', code: 'RATE_LIMIT' });
     try {
       const out = await fn(req, readBody(req));
       send(res, 200, out ?? { ok: true });
     } catch (e0) {
       const e = (e0 && e0.code !== 'DB_GRANTS' && dbErr(e0)) || e0;
       const status = e instanceof HttpError ? e.status : 500;
-      if (status >= 500 && status !== 501) console.error(e);
+      if (status >= 500 && status !== 501) { console.error(e); if (!['ENV_MISSING', 'ENV_URL', 'ENV_KEY_PUBLIC', 'ENV_KEY_PROJECT'].includes(e.code)) await logServerError(req, e, status); }
       send(res, status, { error: e.message || 'Server error', code: e.code, details: e.details });
     }
   };

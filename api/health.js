@@ -1,11 +1,13 @@
 // GET/POST /api/health — configuration check (no secrets are returned).
 // Open https://<your-site>/api/health in a browser, or use "Server check" in the Super Admin Panel.
-import { envInfo, serviceClient, getCaller, jwtPayload, GRANTS_HINT, send, LOGIN_DOMAIN } from './_lib/common.js';
+import { envInfo, serviceClient, getCaller, jwtPayload, GRANTS_HINT, send, LOGIN_DOMAIN, memLimit, clientIp } from './_lib/common.js';
 import { loadEwbConfig } from './_lib/nic-ewb.js';
 import { geminiVerify } from './_lib/gemini.js';
 import { verifyMailer } from './_lib/mailer.js';
 
 export default async function health(req, res) {
+  if (!memLimit(`${clientIp(req) || '-'}|health`, 30, 60e3)) return send(res, 429, { error: 'Bahut zyada requests — 1 minute baad try kariye' });
+  let isAdmin = false;          // v9: full details only for a logged-in Super Admin (no project / email details for the public)
   const checks = [];
   const add = (name, ok, detail = '') => checks.push({ name, ok: !!ok, detail });
   const e = envInfo();
@@ -34,7 +36,7 @@ export default async function health(req, res) {
     let tokHost = ''; try { tokHost = new URL(c.iss || '').host; } catch { tokHost = ''; }
     add('Your login is for the same project', !tokHost || !e.host || tokHost === e.host, tokHost ? `login: ${tokHost} · server: ${e.host || '—'}` : '');
     if (dbOk) {
-      try { const me = await getCaller(req); add('Your session is accepted', true, `${me.profile.login_id} · ${me.profile.role}`); }
+      try { const me = await getCaller(req); isAdmin = me.profile.role === 'admin'; add('Your session is accepted', true, `${me.profile.login_id} · ${me.profile.role}`); }
       catch (err) { add('Your session is accepted', false, err.message); }
     }
   } else add('Your session is accepted', false, 'No login token sent (open this from the app while logged in)');
@@ -60,5 +62,12 @@ export default async function health(req, res) {
     checks.push({ name: 'Database v6 update (sessions, invoice series, wallet)', ok: !v6, detail: v6 ? `Not installed — run supabase/v6-upgrade.sql in Supabase SQL Editor (${v6.message})` : 'installed' });
   } catch (e) { /* env problems already reported above */ }
 
-  send(res, 200, { ok: checks.every((c) => c.ok || c.optional || /Session|login/.test(c.name)), checks });
+  const ok = checks.every((c) => c.ok || c.optional || /Session|login/.test(c.name));
+  if (!isAdmin) {
+    for (const c of checks) {
+      c.detail = c.ok ? '' : String(c.detail || '').replace(/[a-z0-9]{20}(\.supabase\.co)?/gi, '[project]').replace(/[^\s@]+@[^\s@]+\.[a-z]{2,}/gi, '[email]').replace(/\d+ admin\(s\)/, '');
+    }
+    return send(res, 200, { ok, checks, note: 'Poori details ke liye Super Admin login karke Doctor tab kholiye' });
+  }
+  send(res, 200, { ok, checks });
 }

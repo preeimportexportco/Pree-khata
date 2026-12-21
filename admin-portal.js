@@ -11,7 +11,7 @@
   /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
      loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
      1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
-  const BUILD = '8';
+  const BUILD = '9';
   if (window.PK_BUILD !== BUILD) {
     try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
   }
@@ -46,6 +46,7 @@
     ['clients', 'Client Management', IC('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/>')],
     ['ewb', 'E-Way Bill API Config', IC('<path d="M1 6h13v10H1zM14 9h4l3 3v4h-7"/><circle cx="5.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>')],
     ['admins', 'Admin Accounts', IC('<path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5z"/>')],
+    ['doctor', 'Doctor', IC('<path d="M5 3v6a5 5 0 0 0 10 0V3M5 3H3M15 3h2M10 14v2a5 5 0 0 0 10 0v-3"/><circle cx="20" cy="11" r="2"/>')],
   ];
   const swBtn = (id, on, label, extra = '') => `<button type="button" ${id ? `id="${id}"` : ''} ${extra} role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" class="w-12 h-7 rounded-full relative transition flex-none ${on ? 'bg-wa' : 'bg-slate-300'}"><span class="absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-all ${on ? 'left-6' : 'left-1'}"></span></button>`;
   const sub = (id, title, hint, body) => `<details class="pk-sub rounded-2xl border border-slate-200 bg-white" data-sub="${id}" ${A.closed.has(id) ? '' : 'open'}>
@@ -117,6 +118,7 @@
 
       /* ---------- 1. Main ---------- */
       const pMain = `
+        <div id="ad-doctor-alert"></div>
         ${loginErr ? `<div class="${PK.cls.card} p-4 !border-amber-300 !bg-amber-50 text-sm text-amber-900 flex flex-wrap items-center gap-3"><div class="flex-1"><b>Server se logins load nahi hue:</b> ${esc(loginErr)}</div><button data-check class="${PK.cls.btnSm} bg-white border border-amber-300">Run server check</button></div>` : ''}
         ${sub('m-kpi', 'Summary', 'Clients, aaj ke bills aur sale', `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
             ${kpi('Clients', nf(clients.length), `${nf(active)} Active (paid) · ${nf(trial)} Trial${due ? ` · ${nf(due)} Due` : ''}${susp ? ` · ${nf(susp)} Suspended` : ''}`, 'text-emerald-700')}
@@ -252,6 +254,7 @@
         support: pSupport, leads: pLeads, clients: pClients,
         ewb: '<section id="ad-ewb" class="rounded-2xl border border-slate-200 bg-white p-3 sm:p-5"></section>',
         admins: pAdmins,
+        doctor: PK.doctor ? '<div id="ad-doctor"></div>' : `<div class="${PK.cls.card} p-5 text-sm">doctor.js load nahi hua — index.html aur doctor.js (v9) upload karke page refresh kariye.</div>`,
       };
       root.innerHTML = `
         <div class="space-y-4">
@@ -273,6 +276,7 @@
         if (id === 'fund') { const box = $('#ad-fund'); const again = () => walletInto(box, again, true); again(); }
         if (id === 'ewb') ewbConfigSection($('#ad-ewb'));
         if (id === 'admins' && PK.views.access) { const box = $('#ad-access'); PK.views.access.render(box, { embed: true }); }
+        if (id === 'doctor' && PK.doctor) PK.doctor.mount($('#ad-doctor'));
       };
       const openTab = (id, focus = false) => {
         A.tab = id; try { sessionStorage.setItem('pk-ad-tab', id); } catch (e) { /* ignore */ }
@@ -296,6 +300,7 @@
       });
       root.querySelectorAll('details[data-sub]').forEach((d) => d.addEventListener('toggle', () => { if (d.open) A.closed.delete(d.dataset.sub); else A.closed.add(d.dataset.sub); }));
       loadLazy(A.tab);
+      if (PK.doctor) { PK.doctor.setBadge(); if (A.tab !== 'doctor') PK.doctor.quick(); }     // v9: background health check → red badge + alert
 
       $('#ad-plan').value = A.plan;
       $('#ad-plan').onchange = (e) => { A.plan = e.target.value; PK.show('admin'); };

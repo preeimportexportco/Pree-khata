@@ -203,3 +203,22 @@ Supabase → SQL Editor → run **`supabase/v8-upgrade.sql`** once (safe to run 
 3. **AI Speaking (voice replies)** — Super Admin → **AI** → master ON/OFF, default charge per spoken reply + GST, per-client ON/OFF and own charge, editable Hindi login greeting (`{name}`, `{shop}`). Uses the browser's free Hindi voice (no extra API key). Each spoken reply is charged from the client's AI wallet (ledger type "AI speaking"); muted (🔊 button in the chat bar) = nothing spoken, nothing charged; wallet ₹0 = speaking stops with a recharge notice. The greeting is unlocked on the Login button tap and is free. Not understood → polite spoken Hindi guidance.
 4. **Super Admin Panel in 9 sections** — Main · Subscription Plans · AI · Add Fund · Customer Support Card · Sign Up Leads · Client Management · E-Way Bill API Config · Admin Accounts, each with collapsible sub-sections (remembered while you work). Per-client **AI chat & mic** switch (OFF = offline parser only, no AI charge).
 5. **New login page (one screen)** — logo → **Login as Client** / **Login as Admin** (compact pop-up) → **Sign Up** with the 3 plan cards in one row (Super Admin toggle) → **Customer Support**.
+
+## v9 — Doctor tab, security hardening, smaller login buttons
+
+**Deploy order:** upload the files (drag whole folders so `api/`, `supabase/` and `vendor/` keep their paths; `vercel.json` and `.vercelignore` go in the root folder next to `index.html`) → wait for Vercel **Ready** →
+Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run again, on top of v8) → log out and log in again → Super Admin Panel → **10 Doctor** → **Full Checkup**.
+
+1. **Login page** — "Login as Client", "Login as Admin", "Sign Up", the plan cards, Customer Support and the logo are smaller; the card is narrower. Still one screen, no scrolling.
+2. **Doctor (Super Admin → tab 10)** — health score 0–100 and checks in 6 groups: Security · Database & Updates · Server, API & Keys · Data (wallet = ledger, minus stock, records without a shop) · Logins, Devices & Errors · This device (security headers, secret keys in public files, app version, clock, speed, mic, Hindi voice, storage, cache).
+   - Each problem shows **Kya karein** (what to do) and, where it is safe, a **Repair** button; **Sab safe repair kariye** runs all of them. Repairs only tighten security / clean up (RLS ON, remove open policies, lock money functions, remove TRUNCATE / anonymous write rights, fix function search_path, log out devices idle for 12 h, delete expired codes, database speed-up, schema cache refresh). They **never** change bills, stock, parties, payments or wallet money — money / stock problems are reported only. Every repair is written to the security log.
+   - **Error log**: JavaScript errors, files that did not load, security-policy blocks and red error messages from every client / staff phone and laptop, plus server (5xx) errors — grouped, with shop, login, page, build and browser. "Solved" removes one; "Sab solved" clears all. Passwords, login tokens and keys are removed before saving.
+   - Checkup history (score trend), a text report (Copy / Download) to send to support, and manual **Tools**.
+   - A light background check runs when the Super Admin opens the panel: red badge on the Doctor tab + an alert on Main when something is wrong.
+3. **Security hardening**
+   - `vercel.json`: Content-Security-Policy (scripts only from this site — no inline scripts), HSTS, clickjacking block, nosniff, strict referrer, permissions (mic only for this site).
+   - Supabase JS is served from this site (`vendor/supabase-2.120.0.js`, same file as before) — no third-party script CDN.
+   - `.vercelignore`: `supabase/*.sql`, README and build files are no longer downloadable from the website.
+   - All `/api` calls: other websites are refused (`BAD_ORIGIN`; extra domains via the Vercel variable `PK_ALLOWED_ORIGINS`), burst limit per IP, server errors go to the Doctor's error log. Sign-up: max 40 steps per IP per hour. `/api/health` shows details only to a logged-in Super Admin.
+   - Database (`v9-upgrade.sql`): not-logged-in visitors cannot write anything, no browser role has TRUNCATE, wallet-charge functions are server-only; new Doctor tables / functions are server-only.
+   - **Do these 2 settings yourself (the Doctor reminds you):** Supabase → Authentication → Sign In / Providers → turn **off** "Allow new users to sign up"; and keep Gmail (`GMAIL_USER` + `GMAIL_APP_PASSWORD`) set so Super Admin 2-step stays ON.

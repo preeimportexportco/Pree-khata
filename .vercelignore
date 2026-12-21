@@ -1,0 +1,7 @@
+# v9 security: these files are for setup only — they are NOT published on the website
+supabase/
+README.md
+tailwind.config.cjs
+tailwind.in.css
+.env
+.env.*

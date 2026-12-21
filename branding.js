@@ -15,11 +15,17 @@
   const PNG = 'brand/pree-bolta-sunta-khata.png';
   const okUrl = (u) => !!u && /^(https:\/\/|data:image\/)/.test(u);
 
+  /* v9 security: no inline "onerror" attributes (blocked by the Content-Security-Policy) — one listener instead */
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (img && img.tagName === 'IMG' && img.dataset.pkFallback && !img.dataset.pkFell) { img.dataset.pkFell = '1'; img.src = img.dataset.pkFallback; }
+  }, true);
+
   /** The master logo (uploaded one if set, else the official one). */
   PK.brandLogoSrc = () => { const b = PK.state.brand || {}; return okUrl(b.logo_url) ? b.logo_url : PK.BRAND_LOGO; };
   PK.brandLogoHTML = ({ height = 44, maxWidth = 200, frame = false, cls = '' } = {}) => {
     const src = PK.brandLogoSrc(), mine = src === PK.BRAND_LOGO;
-    return `<span class="inline-flex items-center justify-center ${frame ? 'bg-white rounded-2xl border border-slate-200 p-1.5' : ''} ${cls}" style="max-width:${maxWidth}px"><img src="${esc(src)}" ${mine ? `onerror="this.onerror=null;this.src='${PNG}'"` : ''} alt="${esc((PK.state.brand && PK.state.brand.brand_name) || 'Pree Bolta Sunta Khata')}" style="height:${height}px;max-width:100%;width:auto;object-fit:contain" class="${frame ? 'rounded-xl' : 'rounded-lg'}"></span>`;
+    return `<span class="inline-flex items-center justify-center ${frame ? 'bg-white rounded-2xl border border-slate-200 p-1.5' : ''} ${cls}" style="max-width:${maxWidth}px"><img src="${esc(src)}" ${mine ? `data-pk-fallback="${PNG}"` : ''} alt="${esc((PK.state.brand && PK.state.brand.brand_name) || 'Pree Bolta Sunta Khata')}" style="height:${height}px;max-width:100%;width:auto;object-fit:contain" class="${frame ? 'rounded-xl' : 'rounded-lg'}"></span>`;
   };
 
   /* ---------- Monogram badge (replaces client logos everywhere) ---------- */
@@ -66,15 +72,15 @@
     miniCardHTML(p) {
       const t = TONES[p.tone] || TONES.blue, pale = PALE[p.tone] || PALE.blue;
       const feats = (p.features || []).slice(0, 3);
-      return `<span class="block h-full rounded-2xl overflow-hidden text-left border-2 transition hover:-translate-y-0.5 hover:shadow-lg" style="border-color:${pale.border};background:${pale.bg}">
-        <span class="block px-2 pt-2.5 pb-2 text-center text-white" style="background:${t.bg}">
-          <span class="flex justify-center [&>svg]:w-8 [&>svg]:h-8 sm:[&>svg]:w-10 sm:[&>svg]:h-10" aria-hidden="true">${t.icon}</span>
-          <span class="block font-head font-extrabold text-[15px] sm:text-xl leading-tight mt-1 truncate">${esc(p.name)}</span>
-          <span class="block mx-auto mt-1.5 h-[3px] w-3/5 rounded-full" style="background:${t.ring}"></span></span>
-        <span class="block px-2 py-2 sm:px-3" style="color:${pale.text}">
-          <span class="block font-head font-extrabold text-lg sm:text-2xl leading-none">₹${esc(num(p.price))}<span class="text-[10px] sm:text-xs font-semibold opacity-80">/user/mo</span></span>
-          <span class="block text-[10px] sm:text-[11px] opacity-75 mt-0.5">+${esc(num(p.gst))}% GST</span>
-          <span class="mt-1.5 space-y-1 block">${feats.map((f, i) => `<span class="${i > 1 ? 'hidden sm:flex' : 'flex'} items-start gap-1 text-[10.5px] sm:text-xs leading-tight"><span class="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-full grid place-items-center flex-none mt-px" style="background:${t.tick}"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="4"><path d="m5 12 5 5 9-10"/></svg></span><span class="min-w-0 line-clamp-2">${esc(f)}</span></span>`).join('')}</span>
+      return `<span class="block h-full rounded-xl overflow-hidden text-left border transition hover:-translate-y-0.5 hover:shadow-md" style="border-color:${pale.border};background:${pale.bg}">
+        <span class="block px-1.5 pt-1.5 pb-1.5 text-center text-white" style="background:${t.bg}">
+          <span class="flex justify-center [&>svg]:w-5 [&>svg]:h-5 sm:[&>svg]:w-6 sm:[&>svg]:h-6" aria-hidden="true">${t.icon}</span>
+          <span class="block font-head font-extrabold text-[13px] sm:text-sm leading-tight mt-0.5 truncate">${esc(p.name)}</span>
+          <span class="block mx-auto mt-1 h-[2px] w-1/2 rounded-full" style="background:${t.ring}"></span></span>
+        <span class="block px-1.5 py-1.5 sm:px-2" style="color:${pale.text}">
+          <span class="block font-head font-extrabold text-sm sm:text-base leading-none">₹${esc(num(p.price))}<span class="text-[9px] sm:text-[10px] font-semibold opacity-80">/user/mo</span></span>
+          <span class="block text-[9px] sm:text-[10px] opacity-75 mt-0.5">+${esc(num(p.gst))}% GST</span>
+          <span class="mt-1 space-y-0.5 block">${feats.map((f, i) => `<span class="${i > 1 ? 'hidden sm:flex' : 'flex'} items-start gap-1 text-[9.5px] sm:text-[10.5px] leading-tight"><span class="w-3 h-3 rounded-full grid place-items-center flex-none mt-px" style="background:${t.tick}"><svg width="7" height="7" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="4"><path d="m5 12 5 5 9-10"/></svg></span><span class="min-w-0 line-clamp-2">${esc(f)}</span></span>`).join('')}</span>
         </span></span>`;
     },
     cardHTML(p, compact = false, highlight = false) {

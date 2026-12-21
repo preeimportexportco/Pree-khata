@@ -7,19 +7,19 @@
   <title>Pree Bolta Sunta Khata – Billing, Stock & E-Way Bill</title>
   <link rel="icon" href="brand/pree-bolta-sunta-khata.png">
   <!-- v7 speed: pre-built Tailwind CSS (was the in-browser Tailwind compiler) + early connections -->
-  <link rel="stylesheet" href="app.css?v=8">
+  <link rel="stylesheet" href="app.css?v=9">
   <link rel="preconnect" href="https://qkyznuktlhdsvymxgjua.supabase.co" crossorigin>
-  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
   <!-- theme.js applies the saved theme + font before anything renders -->
   <script src="theme.js"></script>
 
-  <!-- Supabase JS v2 (CDN) -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+  <!-- Supabase JS v2.120.0 — v9 security: served from this site (no third-party script CDN) -->
+  <script src="vendor/supabase-2.120.0.js"></script>
   <!-- v6: per-tab login (always sign in on new tabs / shared links) — must load BEFORE config.js -->
   <script src="session-guard.js"></script>
-  <script>window.PK_BUILD = '8';</script>
+  <!-- v9 security: no inline script blocks (the Content-Security-Policy only allows files from this site) -->
+  <script src="pk-build.js?v=9"></script>
 
   <style>
     /* ---- Theme layer: every colour comes from theme.js variables ---- */
@@ -173,7 +173,8 @@
   <script src="staff.js"></script>
   <script src="invoice-tools.js"></script>
   <script src="access.js"></script>
+  <script src="doctor.js?v=9"></script>
   <!-- admin-portal.js is loaded by config.js ONLY after an admin logs in -->
-  <script>PK.boot();</script>
+  <script src="pk-boot.js?v=9"></script>
 </body>
 </html>
