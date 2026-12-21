@@ -7,7 +7,7 @@
 // The Super Admin reads / approves / deletes requests in the portal (table pk_signup_requests, admin-only RLS).
 // Email OTP uses the same free Gmail SMTP as 2-step (api/_lib/mailer.js). Phone is format-checked (10-digit Indian mobile).
 import crypto from 'node:crypto';
-import { handler, serviceClient, HttpError, clientIp, EMAIL_RE } from './_lib/common.js';
+import { handler, serviceClient, HttpError, clientIp, EMAIL_RE, rateLimit } from './_lib/common.js';
 import { mailerInfo, sendMail, mailHtml } from './_lib/mailer.js';
 import { protectedEmails, sha } from './_lib/guard.js';
 
@@ -39,6 +39,7 @@ export default handler(async (req, body) => {
   const sb = serviceClient();
   const ip = clientIp(req);
   const now = Date.now();
+  await rateLimit(`signup|${ip || '-'}`, 40, 3600, 'Bahut zyada koshish — 1 ghante baad try kariye');   // v9: all sign-up steps, per IP
 
   if (body.action === 'start') {
     if (body.website) return { request_id: crypto.randomUUID(), expires_in: OTP_SECONDS };       // hidden field filled = bot → pretend OK

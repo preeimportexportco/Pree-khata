@@ -80,12 +80,12 @@
     const b = PK.state.brand || {};
     scr.innerHTML = `
       <div class="pk-login-bg min-h-[100dvh] grid place-items-center px-3 py-3 sm:py-6">
-        <main class="w-full max-w-[600px] bg-white rounded-[28px] shadow-2xl border-2 border-blue-200 px-4 py-5 sm:p-8 flex flex-col gap-4 sm:gap-5" aria-label="Sign in">
-          <div class="flex justify-center">${PK.brandLogoHTML ? PK.brandLogoHTML({ height: 68, maxWidth: 260 }) : ''}</div>
+        <main class="w-full max-w-[480px] bg-white rounded-3xl shadow-2xl border-2 border-blue-200 px-4 py-4 sm:px-6 sm:py-6 flex flex-col gap-3 sm:gap-4" aria-label="Sign in">
+          <div class="flex justify-center">${PK.brandLogoHTML ? PK.brandLogoHTML({ height: 52, maxWidth: 210 }) : ''}</div>
           <h1 class="sr-only">${esc(b.brand_name || 'Pree Bolta Sunta Khata')} — Sign in</h1>
           <nav class="flex flex-col items-center gap-0.5" aria-label="Login options">
-            <button type="button" id="open-client" class="font-head text-2xl sm:text-[32px] font-extrabold text-ink leading-tight px-5 pb-1.5 min-h-[48px] border-b-4 border-wa hover:text-wa-dark">Login as Client</button>
-            <button type="button" id="toggle-admin" class="font-head text-lg sm:text-2xl font-semibold text-slate-500 hover:text-ink px-5 min-h-[44px]">Login as Admin</button>
+            <button type="button" id="open-client" class="font-head text-lg sm:text-xl font-extrabold text-ink leading-tight px-4 pb-1 min-h-[40px] border-b-[3px] border-wa hover:text-wa-dark">Login as Client</button>
+            <button type="button" id="toggle-admin" class="font-head text-sm sm:text-base font-semibold text-slate-500 hover:text-ink px-4 min-h-[36px]">Login as Admin</button>
           </nav>
           <section id="login-signup" aria-label="Sign up"></section>
           <div id="login-support"></div>

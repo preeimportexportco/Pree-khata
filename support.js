@@ -99,7 +99,7 @@
     if (!SP.visible('login')) { slot.innerHTML = ''; slot.classList.add('hidden'); return; }
     slot.classList.remove('hidden');
     slot.innerHTML = `<div class="flex items-center gap-3"><span class="h-px flex-1 bg-blue-200"></span>
-      <button type="button" data-support-login class="inline-flex items-center gap-2 font-head text-base sm:text-lg font-bold text-ink hover:text-wa-dark min-h-[44px] px-1">${IC.head.replace('width="26" height="26"', 'width="20" height="20"')}Customer Support</button>
+      <button type="button" data-support-login class="inline-flex items-center gap-1.5 font-head text-sm sm:text-base font-bold text-ink hover:text-wa-dark min-h-[36px] px-1">${IC.head.replace('width="26" height="26"', 'width="17" height="17"')}Customer Support</button>
       <span class="h-px flex-1 bg-blue-200"></span></div>`;
     slot.querySelector('button').onclick = SP.open;
   };
