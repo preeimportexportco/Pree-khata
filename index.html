@@ -5,9 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Pree Bolta Sunta Khata – Billing, Stock & E-Way Bill</title>
-  <link rel="icon" href="brand/pree-bolta-sunta-khata.png">
+  <link rel="icon" href="icons/favicon-64.png" type="image/png">
+  <!-- v10: installable app (Android · iPhone · computer) -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#2563eb">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Pree Khata">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <!-- v7 speed: pre-built Tailwind CSS (was the in-browser Tailwind compiler) + early connections -->
-  <link rel="stylesheet" href="app.css?v=9">
+  <link rel="stylesheet" href="app.css?v=10">
   <link rel="preconnect" href="https://qkyznuktlhdsvymxgjua.supabase.co" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -19,7 +27,7 @@
   <!-- v6: per-tab login (always sign in on new tabs / shared links) — must load BEFORE config.js -->
   <script src="session-guard.js"></script>
   <!-- v9 security: no inline script blocks (the Content-Security-Policy only allows files from this site) -->
-  <script src="pk-build.js?v=9"></script>
+  <script src="pk-build.js?v=10"></script>
 
   <style>
     /* ---- Theme layer: every colour comes from theme.js variables ---- */
@@ -173,8 +181,10 @@
   <script src="staff.js"></script>
   <script src="invoice-tools.js"></script>
   <script src="access.js"></script>
-  <script src="doctor.js?v=9"></script>
+  <script src="doctor.js?v=10"></script>
+  <script src="pwa.js?v=10"></script>
+  <script src="voicenote.js?v=10"></script>
   <!-- admin-portal.js is loaded by config.js ONLY after an admin logs in -->
-  <script src="pk-boot.js?v=9"></script>
+  <script src="pk-boot.js?v=10"></script>
 </body>
 </html>

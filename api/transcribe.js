@@ -1,10 +1,14 @@
 // POST /api/transcribe — turns a short mic recording into text with Gemini (server-side key).
 // body: { audioBase64, mimeType, lang: 'hi-IN' | 'en-IN', client_id }
 // → { transcript }   ('' when nothing clear was spoken)
+// v10 voice notes (WhatsApp-style): body.save = true also keeps the recording privately in Supabase Storage
+//   (bucket "voice-notes", server-only, deleted after 30 days) → { transcript, note: { id, ... } }
+//   body.action = 'voice_list' | 'voice_get' | 'voice_delete' — your own notes (Super Admin: the shop being viewed)
 //
 // The active shop's item / party / godown names are sent with the audio so Gemini spells them
 // exactly as saved. Scoping is the same as /api/ai-chat: Super Admin must send client_id (the shop
 // being viewed); shop owners and staff are always limited to their own shop.
+import crypto from 'node:crypto';
 import { handler, getCaller, serviceClient, HttpError } from './_lib/common.js';
 import { geminiGenerate, geminiKey } from './_lib/gemini.js';
 import { resolveShop, walletOf, walletEmptyError, aiOffError } from './ai-chat.js';
@@ -33,8 +37,79 @@ PARTIES: ${ctx.parties.join(' | ') || '-'}
 GODOWNS: ${ctx.warehouses.join(' | ') || '-'}`;
 }
 
+/* ---------------- v10 voice notes ---------------- */
+export const VN_BUCKET = 'voice-notes', VN_DAYS = 30;
+const EXT = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/flac': 'flac' };
+const vnMissing = (e) => /pk_voice_notes|bucket|not found|schema cache|does not exist/i.test(String((e && e.message) || e));
+const peaksOk = (p) => (Array.isArray(p) ? p.slice(0, 64).map((x) => Math.round(Math.max(0, Math.min(1, Number(x) || 0)) * 100) / 100) : []);
+/** Whose notes this caller may see: own notes; Super Admin = the shop being viewed. */
+async function vnScope(sb, caller, body) {
+  if (caller.profile.role === 'admin') {
+    const cid = String(body.client_id || '');
+    if (!cid) throw new HttpError(400, 'Shop select kariye');
+    return { client: cid, user: null };
+  }
+  return { client: String(caller.profile.client_id), user: caller.user.id };
+}
+async function vnCleanup(sb, scope) {
+  try {
+    let q = sb.from('pk_voice_notes').select('id,path').eq('client_id', scope.client).lt('created_at', new Date(Date.now() - VN_DAYS * 864e5).toISOString()).limit(30);
+    if (scope.user) q = q.eq('user_id', scope.user);
+    const { data } = await q;
+    if (data && data.length) {
+      await sb.storage.from(VN_BUCKET).remove(data.map((r) => r.path));
+      await sb.from('pk_voice_notes').delete().in('id', data.map((r) => r.id));
+    }
+  } catch (e) { /* housekeeping never blocks */ }
+}
+async function vnSave(sb, caller, client, buf, mime, body, transcript) {
+  const scope = { client: String(client.id), user: caller.user.id };
+  const id = crypto.randomUUID();
+  const path = `${scope.client}/${scope.user}/${id}.${EXT[mime] || 'webm'}`;
+  const meta = body.note || {};
+  try {
+    const up = await sb.storage.from(VN_BUCKET).upload(path, buf, { contentType: mime, upsert: false });
+    if (up.error) throw up.error;
+    const row = { id, client_id: scope.client, user_id: scope.user, login_id: String(caller.profile.login_id || '').slice(0, 80), path, mime, bytes: buf.length,
+      duration_ms: Math.max(0, Math.min(600000, Math.round(Number(meta.dur) || 0))), peaks: peaksOk(meta.peaks), transcript: transcript || null };
+    const ins = await sb.from('pk_voice_notes').insert(row);
+    if (ins.error) { await sb.storage.from(VN_BUCKET).remove([path]); throw ins.error; }
+    await vnCleanup(sb, scope);
+    return { id, dur: row.duration_ms, peaks: row.peaks, at: new Date().toISOString(), login: row.login_id };
+  } catch (e) {
+    return { error: vnMissing(e) ? 'Voice notes save karne ke liye Super Admin supabase/v10-upgrade.sql chalaye' : `Voice note save nahi hua: ${String(e.message || e).slice(0, 120)}` };
+  }
+}
+async function vnAction(sb, caller, body) {
+  const scope = await vnScope(sb, caller, body);
+  const own = (q) => { q = q.eq('client_id', scope.client); return scope.user ? q.eq('user_id', scope.user) : q; };
+  if (body.action === 'voice_list') {
+    const since = new Date(Date.now() - VN_DAYS * 864e5).toISOString();
+    const { data, error } = await own(sb.from('pk_voice_notes').select('id,login_id,duration_ms,peaks,transcript,created_at')).gte('created_at', since).order('created_at', { ascending: false }).limit(40);
+    if (error) { if (vnMissing(error)) return { notes: [], setup: false }; throw new HttpError(500, error.message); }
+    return { notes: (data || []).reverse().map((r) => ({ id: r.id, dur: r.duration_ms, peaks: r.peaks || [], transcript: r.transcript || '', at: r.created_at, login: r.login_id })) };
+  }
+  const id = String(body.id || '');
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(400, 'Voice note nahi mila');
+  const { data: row, error } = await own(sb.from('pk_voice_notes').select('id,path')).eq('id', id).maybeSingle();
+  if (error) throw new HttpError(500, error.message);
+  if (!row) throw new HttpError(404, 'Yeh voice note nahi mila (30 din se purana ho kar hat gaya hoga)');
+  if (body.action === 'voice_get') {
+    const { data, error: e2 } = await sb.storage.from(VN_BUCKET).createSignedUrl(row.path, 300);
+    if (e2 || !data) throw new HttpError(500, (e2 && e2.message) || 'Link nahi bana');
+    return { url: data.signedUrl };
+  }
+  if (body.action === 'voice_delete') {
+    await sb.storage.from(VN_BUCKET).remove([row.path]);
+    await sb.from('pk_voice_notes').delete().eq('id', id);
+    return { ok: true };
+  }
+  throw new HttpError(400, 'Unknown action');
+}
+
 export default handler(async (req, body) => {
   const caller = await getCaller(req);
+  if (['voice_list', 'voice_get', 'voice_delete'].includes(body.action)) return vnAction(serviceClient(), caller, body);
   if (!geminiKey()) {
     throw Object.assign(new HttpError(501, 'Voice ke liye Gemini AI chahiye — Super Admin: Vercel → Settings → Environment Variables mein GEMINI_API_KEY daal kar Redeploy kariye. Tab tak likhkar bhejiye.'), { code: 'NO_AI' });
   }
@@ -88,5 +163,9 @@ export default handler(async (req, body) => {
   let text = ((cand && cand.content && cand.content.parts) || []).map((p) => p.text || '').join(' ');
   text = clip(text.replace(/^\s*(transcript|transcription)\s*:\s*/i, '').replace(/^["'“”]+|["'“”]+$/g, ''), 500);
   if (!text || text.includes(EMPTY)) text = '';
+  if (body.save) {                                    // v10: keep the recording as a voice note (best effort)
+    const note = await vnSave(sb, caller, client, Buffer.from(data, 'base64'), mime === 'audio/mp3' ? 'audio/mpeg' : mime, body, text);
+    return { transcript: text, lang, note };
+  }
   return { transcript: text, lang };
 });

@@ -221,7 +221,22 @@
       if (ui.warehouse === null || (ui.warehouse !== 'all' && !S.warehouses.some((w) => String(w.id) === String(ui.warehouse)))) ui.warehouse = S.warehouses.length === 1 ? String(S.warehouses[0].id) : 'all';
       const key = String(c.id);
       // Greeting always uses the ACTIVE SHOP's name (never the logged-in admin's name)
+      const firstOpen = !chats[key];
       chats[key] = chats[key] || [{ from: 'bot', time: now(), text: `Namaste ${c.business_name || 'ji'}! 🙏\nBolkar ya likhkar sab yahin se kariye — bill, payment, udhaar, stock, naya item, rate, godown, party, staff login aur E-Way Bill.\n"help" likhiye poori list ke liye.` }];
+      if (firstOpen && PK.vnote) {                     // v10: earlier voice notes (last 30 days) come back at the top
+        PK.vnote.list(key).then((list) => {
+          if (!list.length || !chats[key]) return;
+          const day = (d) => { const x = new Date(d), t = new Date(); const y = new Date(t); y.setDate(t.getDate() - 1); return x.toDateString() === t.toDateString() ? 'Aaj' : x.toDateString() === y.toDateString() ? 'Kal' : x.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }); };
+          const old = []; let last = '';
+          for (const n of list) {
+            const d = day(n.at); if (d !== last) { old.push({ from: 'sys', kind: 'sep', text: last ? d : `Pichhle voice notes · ${d}` }); last = d; }
+            old.push({ from: 'me', kind: 'voice', note: n, time: new Date(n.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) });
+          }
+          old.push({ from: 'sys', kind: 'sep', text: 'Abhi' });
+          chats[key].unshift(...old);
+          if (document.getElementById('wb-msgs') && String((PK.client() || {}).id) === key) drawMsgs();
+        });
+      }
 
       const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
       root.innerHTML = `
@@ -364,11 +379,12 @@
       const push = (m) => { const x = { time: now(), ...m }; chats[key].push(x); if (turn && x.from === 'bot' && x.kind !== 'typing') turn.push(x); drawMsgs(); };
       const ctx = () => ({ items: scopedItems(), parties: S.parties });
       function drawMsgs() {
-        msgsEl.innerHTML = chats[key].map((m, idx) => `
+        if (PK.vnote) PK.vnote.attach(msgsEl);
+        msgsEl.innerHTML = chats[key].map((m, idx) => m.kind === 'sep' ? `<div class="flex justify-center"><span class="text-[11px] font-semibold text-slate-500 bg-white/90 border border-slate-200 rounded-full px-3 py-0.5 shadow-sm">${esc(m.text)}</span></div>` : `
           <div class="flex ${m.from === 'me' ? 'justify-end' : 'justify-start'}">
             <div class="max-w-[92%] rounded-2xl px-3 py-2 shadow-sm ${m.from === 'me' ? 'bg-wa text-white rounded-tr-md' : 'bg-white rounded-tl-md'}">
-              ${m.kind === 'confirm' ? cardHTML(m, idx) : m.kind === 'paycard' ? payCardHTML(m, idx) : m.kind === 'ba' ? PK.botActions.html(m, idx, env) : m.kind === 'typing' ? '<p class="text-sm text-slate-500 inline-flex items-center gap-1.5" aria-label="Samajh raha hoon"><span class="pk-dots"><i></i><i></i><i></i></span>Samajh raha hoon…</p>' : `<p class="text-[15px] whitespace-pre-wrap">${esc(m.text)}</p>`}
-              <div class="text-[11px] ${m.from === 'me' ? 'text-blue-100' : 'text-slate-400'} text-right mt-0.5">${esc(m.time)}</div>
+              ${m.kind === 'voice' && PK.vnote ? PK.vnote.html(m) : m.kind === 'confirm' ? cardHTML(m, idx) : m.kind === 'paycard' ? payCardHTML(m, idx) : m.kind === 'ba' ? PK.botActions.html(m, idx, env) : m.kind === 'typing' ? '<p class="text-sm text-slate-500 inline-flex items-center gap-1.5" aria-label="Samajh raha hoon"><span class="pk-dots"><i></i><i></i><i></i></span>Samajh raha hoon…</p>' : `<p class="text-[15px] whitespace-pre-wrap">${esc(m.text)}</p>`}
+              <div class="text-[11px] ${m.from === 'me' ? 'text-blue-100' : 'text-slate-400'} text-right mt-0.5">${esc(m.time)}${m.kind === 'voice' && PK.vnote ? PK.vnote.ticks(m.note) : ''}</div>
             </div>
           </div>`).join('');
         msgsEl.scrollTop = msgsEl.scrollHeight;
@@ -782,12 +798,12 @@
         if (text) PK.voice.say(text);
       }
 
-      async function send(text) {
+      async function send(text, opt = {}) {
         text = String(text || '').trim();
         if (!text) return;
         $('#wb-input').value = ''; fitInput();
         if (PK.voice) PK.voice.stop();
-        push({ from: 'me', text });
+        if (!opt.voice) push({ from: 'me', text });           // v10: from a voice note → the bubble already shows the words
         turn = [];
         try { await handle(text); } finally { flushTurn(); }
       }
@@ -858,7 +874,7 @@
       const rAF = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : (f) => setTimeout(() => f(Date.now()), 70);
       const cAF = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : clearTimeout;
       let mode = 'idle', recorder = null, stream = null, chunks = [], recStart = 0, recCancel = false, sendAfter = false, stopT = null, job = 0;
-      let actx = null, analyser = null, raf = 0, levels = [], bars = [];
+      let actx = null, analyser = null, raf = 0, levels = [], bars = [], levHist = [];
       const micBtn = $('#wb-mic'), recEl = $('#wb-listen');
       function setNote(t, tone = 'warn') {
         const n = $('#wb-note'); if (!n) return;
@@ -895,7 +911,7 @@
         else recEl.innerHTML = '';
       }
       function startWave() {
-        levels = new Array(BARS).fill(0.06);
+        levels = new Array(BARS).fill(0.06); levHist = [];
         const AC = window.AudioContext || window.webkitAudioContext;
         if (AC && stream) {
           try {
@@ -913,7 +929,7 @@
           let lv;
           if (analyser) { analyser.getByteTimeDomainData(buf); let sum = 0; for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; } lv = Math.min(1, Math.sqrt(sum / buf.length) * 5); }
           else lv = 0.15 + Math.random() * 0.45;                         // no Web Audio → gentle animation
-          levels.push(Math.max(0.06, lv)); levels.shift();
+          levels.push(Math.max(0.06, lv)); levels.shift(); if (levHist.length < 1200) levHist.push(lv);
           for (let i = 0; i < bars.length; i++) bars[i].style.height = `${Math.round(5 + levels[i] * 28)}px`;
           const tm = recEl.querySelector('[data-rtime]');
           if (tm) { const sec = Math.floor((Date.now() - recStart) / 1000); tm.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; }
@@ -1019,18 +1035,25 @@
         chunks = [];
         if (took < 700 || blob.size < 1000) { setMode('idle'); return setNote('Recording bahut chhoti thi — mic dabaiye, poora boliye, phir ■ Stop dabaiye.'); }
         const my = ++job;
+        const note = { lid: `l${Date.now()}`, blob, dur: took, peaks: PK.vnote ? PK.vnote.peaks(levHist) : [], status: 'sending', client_id: key };
+        if (PK.vnote) push({ from: 'me', kind: 'voice', note });     // v10: WhatsApp-style voice note, can be played again
         setMode('busy');
         try {
-          const text = await transcribe(blob);
+          const r = await transcribe(blob, note);
+          const text = r.text;
+          if (r.note && r.note.id) { note.id = r.note.id; note.at = r.note.at; } else if (r.note && r.note.error) note.err = r.note.error;
+          note.status = note.id ? 'saved' : 'local'; note.transcript = text;
+          if (PK.vnote) drawMsgs();
           if (my !== job) return;                                       // cancelled while waiting
           setMode('idle');
-          if (!text) return setNote('Kuch saaf sunai nahi diya — mic ke paas dobara boliye.');
+          if (!text) { note.err = note.err || 'Kuch saaf sunai nahi diya'; if (PK.vnote) drawMsgs(); return setNote('Kuch saaf sunai nahi diya — mic ke paas dobara boliye.'); }
+          if (sendAfter) { sendAfter = false; setNote(''); const before = inputEl.value.trim(); inputEl.value = ''; return send(before ? `${before} ${text}` : text, { voice: !before }); }
           const before = inputEl.value.trim();
           inputEl.value = before ? `${before} ${text}` : text; fitInput();
-          if (sendAfter) { sendAfter = false; setNote(''); return send(inputEl.value); }
           inputEl.focus(); try { inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length); } catch (e) { /* ignore */ }
           setNote('✍️ Text box mein likh diya — padh lijiye, zaroorat ho to badliye, phir ↑ Send dabaiye.', 'info');
         } catch (e) {
+          note.status = 'local'; note.err = 'Sirf is phone par (save nahi hua)'; if (PK.vnote) drawMsgs();
           if (my !== job) return;
           setMode('idle');
           if (e.code === 'NO_AI') { aiOff = true; setAiBadge('off'); }
@@ -1055,8 +1078,8 @@
         fr.readAsDataURL(blob);
       });
       const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('Server ne time par jawab nahi diya — internet check karke dobara boliye')), ms))]);
-      async function transcribe(blob) {
-        const body = (b64, mimeType) => ({ audioBase64: b64, mimeType, lang: ui.lang, client_id: String(c.id) });
+      async function transcribe(blob, note) {
+        const body = (b64, mimeType) => ({ audioBase64: b64, mimeType, lang: ui.lang, client_id: String(c.id), ...(note ? { save: true, note: { dur: note.dur, peaks: note.peaks } } : {}) });
         const mimeType = String(blob.type || 'audio/webm').split(';')[0];
         let r;
         try { r = await withTimeout(PK.api('transcribe', body(await toB64(blob), mimeType)), 35000); }
@@ -1065,7 +1088,7 @@
           const wav = await toWav(blob);                             // Gemini did not take webm/mp4 → send 16 kHz WAV once
           r = await withTimeout(PK.api('transcribe', body(await toB64(wav), 'audio/wav')), 35000);
         }
-        return String((r && r.transcript) || '').trim();
+        return { text: String((r && r.transcript) || '').trim(), note: r && r.note };
       }
       /** Decodes the clip and re-encodes it as 16 kHz mono 16-bit WAV (officially supported by Gemini). */
       async function toWav(blob) {
@@ -1099,7 +1122,7 @@
           .on('postgres_changes', { event: '*', schema: 'public', table: 'bills', filter: `client_id=eq.${c.id}` }, PK.u.debounce(() => { billsCache.clear(); loadBills().catch(() => {}); }, 400))
           .subscribe((st) => { const l = $('#wb-live'); if (l) l.textContent = st === 'SUBSCRIBED' ? '● live' : ''; });
       } catch (e) { /* optional */ }
-      PK.onLeave(() => { liveUI = null; if (PK.voice) PK.voice.stop(); if (mode === 'rec') stopRec(true); job++; releaseMic(); document.removeEventListener('keydown', onEsc); if (channel) PK.sb.removeChannel(channel); });
+      PK.onLeave(() => { liveUI = null; if (PK.voice) PK.voice.stop(); if (PK.vnote) PK.vnote.stop(); if (mode === 'rec') stopRec(true); job++; releaseMic(); document.removeEventListener('keydown', onEsc); if (channel) PK.sb.removeChannel(channel); });
 
       setAiBadge(aiOff ? 'off' : 'ai');
       // AI / wallet status: re-used for 2 minutes (and re-checked at once when the wallet was empty, so a recharge works straight away)
