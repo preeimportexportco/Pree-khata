@@ -232,8 +232,16 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - iPhone / iPad: Apple allows no install button, so a 4-step guide (Safari → Share → Add to Home Screen → Add).
    - Files: `manifest.webmanifest`, `sw.js` (keeps ONLY an offline page — the app always loads the newest version), `offline.html`, `icons/`, `pwa.js`.
    - The installed app follows the same security rule as the website: log in each time it is opened.
-2. **Voice notes in the chat** — every mic recording shows as a WhatsApp-style bubble: initials + mic badge · ▶ / ❚❚ · waveform (tap to jump) · duration · 1× / 1.5× / 2× · ✓✓ (saved) and the words that were understood.
+2. **Voice notes in the chat** (v10.2 flow, like WhatsApp): **■ Stop** → preview bar with 🗑 delete · ▶ listen · the understood words (read-only) · ↑ send. Nothing is sent or saved until ↑. ↑ sends ONE message = audio + words (the command runs from those words). Wrong words? 🗑 delete and speak again — the words renew automatically. ↑ inside the recording bar = send at once (also one message).
+   Every sent note shows as a WhatsApp-style bubble: initials + mic badge · ▶ / ❚❚ · waveform (tap to jump) · duration · 1× / 1.5× / 2× · ✓✓ (saved) and the words that were understood.
    - Saved privately in Supabase Storage (bucket `voice-notes`, server-only; 5-minute private link to play) and shown again under "Pichhle voice notes" the next time the chat opens (last 30 days, any device). Older notes are deleted automatically.
    - Who can play: the person who recorded it; Super Admin for the shop being viewed. Others get "not found".
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
+
+## v10.3 — real Android app (APK) download
+- **Android app** button on the login page downloads `download/pree-khata.apk` (package `com.preeimport.khata`, made with PWABuilder, signed by Pree Import Export Co) and shows the 4 install steps. Shareable link: `https://pree-khata.vercel.app/download/pree-khata.apk`.
+- The app is a Trusted Web Activity: it is Chrome showing pree-khata.vercel.app full-screen, so mic, Hindi voice and every website update work in the app automatically — a new APK is only needed to change the app's name / icon.
+- `/.well-known/assetlinks.json` proves the app belongs to this website (no address bar inside the app). It must contain the SHA-256 of the signing key.
+- **Keep the PWABuilder zip safe (signing.keystore + signing-key-info.txt).** Every future APK / Play Store upload must be signed with the same key. Never put it in this public repo.
+- iPhone: Apple allows no app files from websites → "Add to Home Screen" guide (App Store needs an Apple Developer account).

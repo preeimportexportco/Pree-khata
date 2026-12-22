@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.preeimport.khata",
+        "sha256_cert_fingerprints": ["E3:DF:5F:84:FA:0A:C0:81:6E:79:71:E1:52:CC:39:43:1A:18:74:5F:3B:FA:DC:8B:17:DA:D3:6A:6C:66:13:6C"]
+      }
+    }]

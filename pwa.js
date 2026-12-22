@@ -1,6 +1,7 @@
 /* =====================================================================
    Pree Khata — pwa.js (v10): install as an app on Android, iPhone and computer.
-   • Android / computer (Chrome, Edge, Samsung): one tap → the browser's own "Install" box.
+   • Android: one tap downloads the real app file (download/pree-khata.apk, signed by Pree Import Export Co)
+     + install steps. (Chrome's own "Install" box stays available as a no-file option.)
    • iPhone / iPad: Apple allows no install button, so a step-by-step guide (Share → Add to Home Screen).
    • Shown on the login page; hidden when it is already open as the installed app.
    The app always loads the newest version from the internet (sw.js keeps only an offline page).
@@ -64,6 +65,39 @@
     return m;
   }
 
+  /* v10.3: real Android app (APK, signed by Pree Import Export Co) — one tap downloads it */
+  P.APK = 'download/pree-khata.apk';
+  function apkGuide() {
+    const link = `${location.origin}/${P.APK}`;
+    const body = `${head}
+      ${P.ios ? `<p class="text-sm bg-amber-50 border border-amber-200 rounded-xl p-3 mb-2">Yeh file <b>Android</b> phone ke liye hai. iPhone par <b>iPhone app</b> button dabaiye.</p>` : ''}
+      ${!P.mobile ? `<p class="text-sm bg-blue-50 border border-blue-200 rounded-xl p-3 mb-2">Computer par download ho gaya. Phone par chahiye to phone mein yeh link kholiye ya WhatsApp par bhejiye:<br><b class="break-all">${esc(link)}</b></p>` : ''}
+      <ol class="text-[15px]">
+        ${step(1, '', '<b>Pree-Khata.apk</b> download ho raha hai — upar / neeche notification dekhiye')}
+        ${step(2, '', 'Download poora hone par file par tap kariye → <b>Install</b>')}
+        ${step(3, '', 'Pehli baar phone poochhega: <b>"Is source se allow kariye"</b> → ON kariye → wapas aakar <b>Install</b>')}
+        ${step(4, '', '<b>Play Protect</b> poochhe to <b>"Install anyway"</b> dabaiye — yeh aapka apna Pree Khata app hai')}
+      </ol>
+      <div class="grid grid-cols-2 gap-2 mt-2">
+        <a href="${esc(P.APK)}" download="Pree-Khata.apk" class="${PK.cls.btn} whitespace-nowrap bg-wa text-white hover:bg-wa-dark grid place-items-center">⬇ Phir se</a>
+        <button type="button" data-pwa-copy class="${PK.cls.btn} whitespace-nowrap bg-white border border-slate-300 hover:bg-slate-50">🔗 Link copy</button>
+      </div>
+      ${P.prompt ? '<button type="button" data-pwa-now class="w-full mt-2 text-sm font-semibold text-wa-dark underline">File ke bina — Chrome se seedha install kariye</button>' : ''}`;
+    const m = PK.modal({ title: 'Android app download', body });
+    const cp = m.el.querySelector('[data-pwa-copy]');
+    if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(link); PK.toast('Link copy ho gaya — WhatsApp par bhej sakte hain'); } catch (e) { PK.toast(link); } };
+    const now = m.el.querySelector('[data-pwa-now]');
+    if (now) now.onclick = async () => { m.close(); const ev = P.prompt; P.prompt = null; try { ev.prompt(); await ev.userChoice; } catch (e) { /* ignore */ } refresh(); };
+    return m;
+  }
+  /** Android button: download the APK at once + show the install steps. */
+  P.downloadApk = () => {
+    if (P.installed()) { PK.toast('App pehle se khula hai'); return 'installed'; }
+    if (!P.ios) { const a = document.createElement('a'); a.href = P.APK; a.download = 'Pree-Khata.apk'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 500); }
+    apkGuide();
+    return 'apk';
+  };
+
   /** Android / computer: the browser's own install box when allowed, else the guide. */
   P.install = async () => {
     if (P.installed()) { PK.toast('App pehle se install hai'); return 'installed'; }
@@ -81,9 +115,9 @@
     slot.classList.remove('hidden');
     const btn = (id, label, on) => `<button type="button" data-pwa="${id}" class="flex-1 inline-flex items-center justify-center gap-1.5 h-10 rounded-xl border text-sm font-bold transition ${on ? 'bg-wa text-white border-wa hover:bg-wa-dark' : 'bg-white text-ink border-slate-300 hover:bg-slate-50'}">${ICON.phone}${label}${ICON.down}</button>`;
     const prefIos = P.ios, prefAnd = !P.ios;
-    slot.innerHTML = `<div class="flex items-center gap-3 mb-1.5"><span class="h-px flex-1 bg-blue-200"></span><span class="font-head text-sm sm:text-base font-bold text-ink">App download</span><span class="h-px flex-1 bg-blue-200"></span></div>
-      <div class="flex gap-2">${btn('android', 'Android', prefAnd)}${btn('ios', 'iPhone', prefIos)}</div>`;
-    slot.querySelector('[data-pwa="android"]').onclick = () => P.install();
+    slot.innerHTML = `<div class="pk-app-head flex items-center gap-3 mb-1.5"><span class="h-px flex-1 bg-blue-200"></span><span class="font-head text-sm sm:text-base font-bold text-ink">App download</span><span class="h-px flex-1 bg-blue-200"></span></div>
+      <div class="flex gap-2">${btn('android', 'Android app', prefAnd)}${btn('ios', 'iPhone app', prefIos)}</div>`;
+    slot.querySelector('[data-pwa="android"]').onclick = () => P.downloadApk();      // v10.3: real APK file
     slot.querySelector('[data-pwa="ios"]').onclick = () => guide('ios');
   }
   function refresh() { render(document.getElementById('login-app')); }

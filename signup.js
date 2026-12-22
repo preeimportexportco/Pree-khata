@@ -34,7 +34,7 @@
     slot.innerHTML = show
       ? `${rule('<button type="button" data-signup class="font-head text-base sm:text-lg font-extrabold text-ink hover:text-wa-dark min-h-[36px] px-1">Sign Up</button>')}
         <div class="grid grid-cols-3 gap-2 mt-1.5" role="list">${plans().map((p) => `<button type="button" role="listitem" data-plan="${esc(p.id)}" class="block text-left rounded-2xl focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-300" aria-label="Buy / Select ${esc(p.name)} plan — ₹${esc(String(p.price))} per user per month">${PK.plans.miniCardHTML(p)}</button>`).join('')}</div>
-        <p class="text-center text-[11px] text-slate-500 mt-1.5">Plan par tap kariye → naam, email, mobile → Pree team User ID degi</p>`
+        <p class="pk-plan-note text-center text-[11px] text-slate-500 mt-1.5">Plan par tap kariye → naam, email, mobile → Pree team User ID degi</p>`
       : `${rule('<span class="font-head text-base sm:text-lg font-extrabold text-ink">Sign Up</span>')}
         <p class="text-center text-sm text-slate-600 mt-2">New here? Don't have a User ID?</p>
         <button type="button" data-signup class="${PK.cls.btnSm} w-full mt-2 bg-white border-2 border-wa text-wa-dark hover:bg-blue-50">Sign Up</button>`;
