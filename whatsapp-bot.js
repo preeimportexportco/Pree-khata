@@ -873,7 +873,7 @@
       const BARS = 36;
       const rAF = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : (f) => setTimeout(() => f(Date.now()), 70);
       const cAF = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : clearTimeout;
-      let mode = 'idle', recorder = null, stream = null, chunks = [], recStart = 0, recCancel = false, sendAfter = false, stopT = null, job = 0;
+      let draft = null, mode = 'idle', recorder = null, stream = null, chunks = [], recStart = 0, recCancel = false, sendAfter = false, stopT = null, job = 0;
       let actx = null, analyser = null, raf = 0, levels = [], bars = [], levHist = [];
       const micBtn = $('#wb-mic'), recEl = $('#wb-listen');
       function setNote(t, tone = 'warn') {
@@ -891,10 +891,10 @@
             <button type="button" data-rc="cancel" class="w-10 h-10 rounded-full grid place-items-center flex-none text-slate-600 hover:bg-white" aria-label="Cancel recording" title="Cancel (Esc)">${ICON_X}</button>
             <div data-wave class="flex-1 h-9 flex items-center justify-center gap-[3px] overflow-hidden" aria-hidden="true">${'<span class="pk-bar"></span>'.repeat(BARS)}</div>
             <span data-rtime class="text-sm font-semibold tabular-nums text-slate-600 w-11 text-right flex-none">0:00</span>
-            <button type="button" data-rc="stop" class="w-10 h-10 rounded-full grid place-items-center flex-none bg-white border border-slate-300 text-ink hover:bg-slate-50" aria-label="Stop — text typing box mein aayega" title="Stop: text typing box mein aayega — check karke bhejiye">${ICON_STOP}</button>
+            <button type="button" data-rc="stop" class="w-10 h-10 rounded-full grid place-items-center flex-none bg-white border border-slate-300 text-ink hover:bg-slate-50" aria-label="Stop — pehle suniye, phir bhejiye" title="Stop: pehle suniye / delete kariye, phir bhejiye">${ICON_STOP}</button>
             <button type="button" data-rc="send" class="w-10 h-10 rounded-full grid place-items-center flex-none bg-wa text-white hover:bg-wa-dark" aria-label="Stop and send now" title="Seedha bhejo">${ICON_UP}</button>
           </div>
-          <p class="text-[11px] text-slate-500 text-center mt-1"><span class="inline-block w-2 h-2 rounded-full bg-red-500 listening align-middle mr-1"></span>Sun raha hoon… <b>■ Stop</b> = text box mein aayega · <b>↑</b> = seedha bhejo · <b>✕</b> = cancel</p></div>`;
+          <p class="text-[11px] text-slate-500 text-center mt-1"><span class="inline-block w-2 h-2 rounded-full bg-red-500 listening align-middle mr-1"></span>Sun raha hoon… <b>■ Stop</b> = pehle suniye · <b>↑</b> = seedha bhejo · <b>✕</b> = cancel</p></div>`;
         bars = [...recEl.querySelectorAll('.pk-bar')];
       }
       function setMode(m) {
@@ -903,12 +903,43 @@
         recEl.classList.toggle('hidden', m === 'idle');
         micBtn.setAttribute('aria-pressed', String(m === 'rec'));
         if (m === 'rec') drawRecBar();
+        else if (m === 'draft') drawDraft();
         else if (m === 'busy') recEl.innerHTML = `<div class="p-3"><div class="flex items-center gap-2 h-12 rounded-full bg-slate-100 border border-slate-200 pl-4 pr-1">
             <span class="w-4 h-4 rounded-full border-2 border-wa border-t-transparent animate-spin flex-none"></span>
-            <span class="flex-1 text-sm font-semibold text-slate-700 truncate">${sendAfter ? 'Text bana raha hoon… phir bhej dunga' : 'Text bana raha hoon… (typing box mein aayega)'}</span>
+            <span class="flex-1 text-sm font-semibold text-slate-700 truncate">Text bana raha hoon… phir bhej dunga</span>
             <button type="button" data-rc="abort" class="h-10 px-3 rounded-full text-sm font-semibold text-slate-600 hover:bg-white">Cancel</button></div></div>`;
         else if (m === 'starting') recEl.innerHTML = '<div class="p-3"><div class="h-12 rounded-full bg-slate-100 border border-slate-200 grid place-items-center text-sm text-slate-600">Mic khul raha hai… (permission maange to Allow dabaiye)</div></div>';
         else recEl.innerHTML = '';
+      }
+      /* v10.2 WhatsApp-style preview: ▶ suniye · 🗑 delete · ↑ bhejiye — audio + text go as ONE message, text cannot be edited */
+      const ICON_BIN = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
+      function drawDraft() {
+        const n = draft; if (!n) { recEl.innerHTML = ''; return; }
+        const ready = !!n.transcript && n.status !== 'sending';
+        recEl.innerHTML = `<div class="p-3"><div class="flex items-end gap-2">
+            <button type="button" data-rc="trash" class="w-11 h-11 rounded-full grid place-items-center flex-none text-red-600 bg-white border border-red-200 hover:bg-red-50" aria-label="Voice delete kariye" title="Delete — dobara boliye">${ICON_BIN}</button>
+            <div class="flex-1 min-w-0 rounded-2xl rounded-br-md bg-wa text-white px-3 py-2 shadow-sm">${PK.vnote.html({ note: n })}</div>
+            <button type="button" data-rc="dsend" ${ready ? '' : 'disabled'} class="w-12 h-12 rounded-full grid place-items-center flex-none bg-wa text-white hover:bg-wa-dark disabled:opacity-40 disabled:cursor-not-allowed" aria-label="Voice aur text bhejiye" title="Bhejiye">${ICON_UP}</button>
+          </div>
+          <p class="text-[11px] text-slate-500 text-center mt-1">${n.status === 'sending' ? 'Text ban raha hai…' : ready ? '▶ suniye · text galat ho to 🗑 delete karke dobara boliye · ↑ bhejiye' : '🗑 delete karke dobara boliye'}</p></div>`;
+        PK.vnote.attach(recEl);
+      }
+      function discardDraft(msg) {
+        if (draft && PK.vnote) { if (PK.vnote.isPlaying && PK.vnote.isPlaying(draft)) PK.vnote.stop(); PK.vnote.forget(draft); }
+        draft = null; job++; setMode('idle'); setNote(msg || '', 'info');
+      }
+      /** One message: the voice note with its words. Saved on the server in the background. */
+      function sendVoice(n) {
+        draft = null; setMode('idle'); setNote('');
+        n.status = 'saving';
+        push({ from: 'me', kind: 'voice', note: n });
+        saveVoice(n).then((r) => { n.id = r.id; n.at = r.at; n.status = 'saved'; }, (e) => { n.status = 'local'; n.err = e.code === 'VN_SAVE' ? e.message : 'Sirf is phone par (save nahi hua)'; })
+          .finally(() => { if (document.getElementById('wb-msgs')) drawMsgs(); });
+        return send(n.transcript, { voice: true });
+      }
+      async function saveVoice(n) {
+        const r = await PK.api('transcribe', { action: 'voice_save', audioBase64: await toB64(n.blob), mimeType: String(n.blob.type || 'audio/webm').split(';')[0], client_id: String(c.id), transcript: n.transcript, note: { dur: n.dur, peaks: n.peaks } });
+        return r.note;
       }
       function startWave() {
         levels = new Array(BARS).fill(0.06); levHist = [];
@@ -1036,29 +1067,28 @@
         if (took < 700 || blob.size < 1000) { setMode('idle'); return setNote('Recording bahut chhoti thi — mic dabaiye, poora boliye, phir ■ Stop dabaiye.'); }
         const my = ++job;
         const note = { lid: `l${Date.now()}`, blob, dur: took, peaks: PK.vnote ? PK.vnote.peaks(levHist) : [], status: 'sending', client_id: key };
-        if (PK.vnote) push({ from: 'me', kind: 'voice', note });     // v10: WhatsApp-style voice note, can be played again
-        setMode('busy');
+        const now2 = sendAfter && PK.vnote; sendAfter = false;
+        if (PK.vnote && !now2) { draft = note; setMode('draft'); }        // ■ Stop → preview first
+        else setMode('busy');
         try {
-          const r = await transcribe(blob, note);
-          const text = r.text;
-          if (r.note && r.note.id) { note.id = r.note.id; note.at = r.note.at; } else if (r.note && r.note.error) note.err = r.note.error;
-          note.status = note.id ? 'saved' : 'local'; note.transcript = text;
-          if (PK.vnote) drawMsgs();
-          if (my !== job) return;                                       // cancelled while waiting
-          setMode('idle');
-          if (!text) { note.err = note.err || 'Kuch saaf sunai nahi diya'; if (PK.vnote) drawMsgs(); return setNote('Kuch saaf sunai nahi diya — mic ke paas dobara boliye.'); }
-          if (sendAfter) { sendAfter = false; setNote(''); const before = inputEl.value.trim(); inputEl.value = ''; return send(before ? `${before} ${text}` : text, { voice: !before }); }
-          const before = inputEl.value.trim();
-          inputEl.value = before ? `${before} ${text}` : text; fitInput();
-          inputEl.focus(); try { inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length); } catch (e) { /* ignore */ }
-          setNote('✍️ Text box mein likh diya — padh lijiye, zaroorat ho to badliye, phir ↑ Send dabaiye.', 'info');
+          const r = await transcribe(blob);
+          if (my !== job) return;                                       // deleted / cancelled while waiting
+          note.transcript = r.text; note.status = r.text ? 'ready' : 'empty';
+          if (!r.text) note.err = 'Kuch saaf sunai nahi diya — 🗑 delete karke dobara boliye';
+          if (!PK.vnote) {                                              // (voicenote.js missing) old behaviour: text → send
+            setMode('idle'); if (r.text) return send(r.text); return setNote('Kuch saaf sunai nahi diya — mic ke paas dobara boliye.');
+          }
+          if (now2) {
+            if (!r.text) { draft = note; setMode('draft'); return; }   // nothing understood → show preview to delete
+            return sendVoice(note);
+          }
+          if (draft === note && mode === 'draft') drawDraft();
         } catch (e) {
-          note.status = 'local'; note.err = 'Sirf is phone par (save nahi hua)'; if (PK.vnote) drawMsgs();
           if (my !== job) return;
-          setMode('idle');
           if (e.code === 'NO_AI') { aiOff = true; setAiBadge('off'); }
           if (e.code === 'WALLET_EMPTY') { walletEmpty = true; walletMsg = e.message; setAiBadge('wallet'); }
-          voiceError(e.message || String(e));
+          if (PK.vnote) { note.status = 'empty'; note.err = e.message || String(e); draft = note; setMode('draft'); return; }
+          setMode('idle'); voiceError(e.message || String(e));
         }
       }
       recEl.addEventListener('click', (e) => {
@@ -1068,6 +1098,8 @@
         else if (a === 'stop') stopRec(false, false);
         else if (a === 'send') stopRec(false, true);
         else if (a === 'abort') { job++; sendAfter = false; setMode('idle'); setNote('Voice cancel kar di.', 'info'); }
+        else if (a === 'trash') discardDraft('🗑 Voice delete kar di — mic dabakar dobara boliye.');
+        else if (a === 'dsend' && draft && draft.transcript) sendVoice(draft);
       });
       const onEsc = (e) => { if (e.key === 'Escape' && (mode === 'rec' || mode === 'starting')) { e.preventDefault(); stopRec(true); } };
       document.addEventListener('keydown', onEsc);
@@ -1078,8 +1110,8 @@
         fr.readAsDataURL(blob);
       });
       const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('Server ne time par jawab nahi diya — internet check karke dobara boliye')), ms))]);
-      async function transcribe(blob, note) {
-        const body = (b64, mimeType) => ({ audioBase64: b64, mimeType, lang: ui.lang, client_id: String(c.id), ...(note ? { save: true, note: { dur: note.dur, peaks: note.peaks } } : {}) });
+      async function transcribe(blob) {
+        const body = (b64, mimeType) => ({ audioBase64: b64, mimeType, lang: ui.lang, client_id: String(c.id) });
         const mimeType = String(blob.type || 'audio/webm').split(';')[0];
         let r;
         try { r = await withTimeout(PK.api('transcribe', body(await toB64(blob), mimeType)), 35000); }
@@ -1122,7 +1154,7 @@
           .on('postgres_changes', { event: '*', schema: 'public', table: 'bills', filter: `client_id=eq.${c.id}` }, PK.u.debounce(() => { billsCache.clear(); loadBills().catch(() => {}); }, 400))
           .subscribe((st) => { const l = $('#wb-live'); if (l) l.textContent = st === 'SUBSCRIBED' ? '● live' : ''; });
       } catch (e) { /* optional */ }
-      PK.onLeave(() => { liveUI = null; if (PK.voice) PK.voice.stop(); if (PK.vnote) PK.vnote.stop(); if (mode === 'rec') stopRec(true); job++; releaseMic(); document.removeEventListener('keydown', onEsc); if (channel) PK.sb.removeChannel(channel); });
+      PK.onLeave(() => { liveUI = null; if (PK.voice) PK.voice.stop(); if (PK.vnote) PK.vnote.stop(); draft = null; if (mode === 'rec') stopRec(true); job++; releaseMic(); document.removeEventListener('keydown', onEsc); if (channel) PK.sb.removeChannel(channel); });
 
       setAiBadge(aiOff ? 'off' : 'ai');
       // AI / wallet status: re-used for 2 minutes (and re-checked at once when the wallet was empty, so a recharge works straight away)

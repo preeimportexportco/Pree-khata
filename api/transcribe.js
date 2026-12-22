@@ -3,7 +3,7 @@
 // → { transcript }   ('' when nothing clear was spoken)
 // v10 voice notes (WhatsApp-style): body.save = true also keeps the recording privately in Supabase Storage
 //   (bucket "voice-notes", server-only, deleted after 30 days) → { transcript, note: { id, ... } }
-//   body.action = 'voice_list' | 'voice_get' | 'voice_delete' — your own notes (Super Admin: the shop being viewed)
+//   body.action = 'voice_save' (when the note is SENT) | 'voice_list' | 'voice_get' | 'voice_delete' — your own notes (Super Admin: the shop being viewed)
 //
 // The active shop's item / party / godown names are sent with the audio so Gemini spells them
 // exactly as saved. Scoping is the same as /api/ai-chat: Super Admin must send client_id (the shop
@@ -107,9 +107,24 @@ async function vnAction(sb, caller, body) {
   throw new HttpError(400, 'Unknown action');
 }
 
+/** v10.2: save a voice note only when it is SENT (with the words already understood) — no AI call, no charge. */
+async function vnSaveSent(caller, body) {
+  const data = String(body.audioBase64 || '').replace(/^data:[^,]*,/, '').replace(/\s/g, '');
+  if (!data || data.length > MAX_B64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new HttpError(400, 'Audio data kharab hai — dobara record kariye');
+  const base = String(body.mimeType || '').toLowerCase().split(';')[0].trim();
+  const mime = MIME_OK[base];
+  if (!mime) throw Object.assign(new HttpError(415, `Audio format ${base || '(unknown)'} support nahi hai`), { code: 'AUDIO_FORMAT' });
+  const sb = serviceClient();
+  const client = await resolveShop(sb, caller, body);
+  const note = await vnSave(sb, caller, client, Buffer.from(data, 'base64'), mime === 'audio/mp3' ? 'audio/mpeg' : mime, body, clip(body.transcript, 500));
+  if (note.error) throw Object.assign(new HttpError(503, note.error), { code: 'VN_SAVE' });
+  return { note };
+}
+
 export default handler(async (req, body) => {
   const caller = await getCaller(req);
   if (['voice_list', 'voice_get', 'voice_delete'].includes(body.action)) return vnAction(serviceClient(), caller, body);
+  if (body.action === 'voice_save') return vnSaveSent(caller, body);
   if (!geminiKey()) {
     throw Object.assign(new HttpError(501, 'Voice ke liye Gemini AI chahiye — Super Admin: Vercel → Settings → Environment Variables mein GEMINI_API_KEY daal kar Redeploy kariye. Tab tak likhkar bhejiye.'), { code: 'NO_AI' });
   }

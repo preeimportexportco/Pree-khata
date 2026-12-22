@@ -66,7 +66,7 @@
         : n.err ? `<p class="text-[12px] text-amber-100 mt-1">${esc(n.err)}</p>` : ''}`;
   };
   /** ✓ = only on this phone · ✓✓ = saved (can be heard later) */
-  V.ticks = (n) => (n.id ? '<span class="ml-1 text-sky-200" aria-label="Saved">✓✓</span>' : n.status === 'sending' ? '<span class="ml-1 opacity-70">🕓</span>' : '<span class="ml-1 opacity-80" aria-label="Sirf is phone par">✓</span>');
+  V.ticks = (n) => (n.id ? '<span class="ml-1 text-sky-200" aria-label="Saved">✓✓</span>' : n.status === 'sending' || n.status === 'saving' ? '<span class="ml-1 opacity-70" aria-label="Save ho raha hai">🕓</span>' : '<span class="ml-1 opacity-80" aria-label="Sirf is phone par">✓</span>');
 
   async function src(n) {
     const k = V.key(n);
@@ -128,6 +128,9 @@
       PK.toast(/NotSupported|no supported source|DEMUXER/i.test(String(e && (e.name + e.message))) ? 'Is phone par yeh audio format nahi chal saka' : (e.message || 'Voice note nahi chala'), 'error');
     }
   };
+  V.isPlaying = (n) => cur === V.key(n) && audio && !audio.paused;
+  /** Deleted before sending → free the memory copy. */
+  V.forget = (n) => { const k = V.key(n); if (urls[k]) { try { URL.revokeObjectURL(urls[k]); } catch (e) { /* ignore */ } delete urls[k]; } delete notes[k]; };
   V.toggleSpeed = () => { speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]; if (audio) audio.playbackRate = speed; if (cur) redraw(cur); };
 
   /** One click handler on the chat list (works after every re-draw). */
