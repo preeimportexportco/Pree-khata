@@ -206,9 +206,18 @@
   /* ---------- 5. Parse ---------- */
   const title = (s) => s.split(' ').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 
+  /** v10.5: a 10-digit Indian mobile in the sentence ("number 98765 43210 par bhejo") → { phone, rest } · else null */
+  const PHONE_RE = /(?:\b(?:unka|inka|uska|iska|party\s+ka|ka|ke|ki)\s+)?(?:\b(?:mobile|mob|phone|fone|whatsapp|watsapp|contact|number|nambar|nmbr|no)\b[\s.:-]*){0,3}(?:\+?\b91[\s-]?)?\b([6-9](?:[\s-]?\d){9})\b(?:\s*(?:hai|h|par|pe|per)\b)?(?:\s*(?:bhej(?:o|do|dena|dijiye|de)?|send)\b)?/i;
+  P.findPhone = (text) => {
+    const t = P.toRoman(text), m = t.match(PHONE_RE);
+    if (!m) return null;
+    return { phone: m[1].replace(/\D/g, ''), rest: (t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length)).replace(/\s+/g, ' ').trim() };
+  };
+
   P.parse = (raw, ctx = {}) => {
     const items = ctx.items || [], parties = ctx.parties || [];
-    let toks = lex(raw);
+    const ph = P.findPhone(raw);                               // the mobile number is not a quantity or a price
+    let toks = lex(ph ? ph.rest : raw);
     const words = toks.map((t) => t.w);
     const has = (S) => words.some((w) => S.has(w));
     const res = { intent: 'unknown', raw, roman: P.toRoman(raw), cash: has(CASH_WORDS), credit: has(CREDIT_WORDS), party: { spoken: null, match: null, score: 0, candidates: [] }, lines: [], amount: null };
@@ -254,8 +263,27 @@
     const segs = [[]];
     for (const t of toks) { if (SPLIT.has(t.w)) { if (segs[segs.length - 1].length) segs.push([]); } else segs[segs.length - 1].push(t); }
     const isItemWord = (t) => t.num === undefined && !FILLER.has(t.w) && !unitOf(t.w) && !SPLIT.has(t.w) && !PAY_WORDS.has(t.w) && !SALE_WORDS.has(t.w) && !CASH_WORDS.has(t.w) && !CREDIT_WORDS.has(t.w);
+    // v10.5: several goods without "aur" — "10 bori cement 380 ka 5 box tiles 450 ka" · "cement 10 bori tiles 5 box"
+    const priceNext = (t) => t && (PRICE_AFTER.has(t.w) || TOTAL_WORDS.has(t.w) || RATE_WORDS.has(t.w));
+    const priceBefore = (t) => t && (PRICE_BEFORE.has(t.w) || RATE_WORDS.has(t.w));
+    const splitMore = (seg) => {
+      const out = [[]];
+      seg.forEach((t, k) => {
+        const cur = out[out.length - 1], nx = seg[k + 1], pv = seg[k - 1];
+        const fi = cur.findIndex(isItemWord), hasNum = cur.some((x) => x.num !== undefined);
+        let cut = false;
+        // a new "qty unit" (or "qty item") after a line that already has its goods and a number
+        if (fi >= 0 && hasNum && t.num !== undefined && !priceBefore(pv) && nx && !SIZE.has(nx.w)
+          && (unitOf(nx.w) || (isItemWord(nx) && !priceNext(nx)))) cut = true;
+        // item first: "cement 10 bori | tiles 5 box"
+        if (!cut && fi >= 0 && isItemWord(t) && !SIZE.has(t.w) && pv && pv.num === undefined && !isItemWord(pv)
+          && cur.slice(fi + 1).some((x) => x.num !== undefined)) cut = true;
+        if (cut && cur.length) out.push([t]); else cur.push(t);
+      });
+      return out;
+    };
     const merged = [];
-    for (const s of segs) { if (!s.length) continue; if (merged.length && !s.some(isItemWord)) merged[merged.length - 1].push(...s); else merged.push(s); }
+    for (const s of segs.flatMap(splitMore)) { if (!s.length) continue; if (merged.length && !s.some(isItemWord)) merged[merged.length - 1].push(...s); else merged.push(s); }
 
     const payIntent = has(PAY_WORDS);
     for (const seg of merged) {
@@ -287,6 +315,7 @@
       });
     }
 
+    if (ph) res.phone = ph.phone;
     if (payIntent && (!res.lines.length || res.lines.every((l) => !l.item && l.score < P.SUGGEST))) {
       const n = toks.find((t) => t.num !== undefined);
       res.intent = n ? 'payment' : 'unknown';

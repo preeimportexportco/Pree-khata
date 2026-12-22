@@ -383,7 +383,7 @@
         msgsEl.innerHTML = chats[key].map((m, idx) => m.kind === 'sep' ? `<div class="flex justify-center"><span class="text-[11px] font-semibold text-slate-500 bg-white/90 border border-slate-200 rounded-full px-3 py-0.5 shadow-sm">${esc(m.text)}</span></div>` : `
           <div class="flex ${m.from === 'me' ? 'justify-end' : 'justify-start'}">
             <div class="max-w-[92%] rounded-2xl px-3 py-2 shadow-sm ${m.from === 'me' ? 'bg-wa text-white rounded-tr-md' : 'bg-white rounded-tl-md'}">
-              ${m.kind === 'voice' && PK.vnote ? PK.vnote.html(m) : m.kind === 'confirm' ? cardHTML(m, idx) : m.kind === 'paycard' ? payCardHTML(m, idx) : m.kind === 'ba' ? PK.botActions.html(m, idx, env) : m.kind === 'typing' ? '<p class="text-sm text-slate-500 inline-flex items-center gap-1.5" aria-label="Samajh raha hoon"><span class="pk-dots"><i></i><i></i><i></i></span>Samajh raha hoon…</p>' : `<p class="text-[15px] whitespace-pre-wrap">${esc(m.text)}</p>`}
+              ${m.kind === 'voice' && PK.vnote ? PK.vnote.html(m) : m.kind === 'confirm' ? cardHTML(m, idx) : m.kind === 'paycard' ? payCardHTML(m, idx) : m.kind === 'sharecard' ? shareCardHTML(m, idx) : m.kind === 'ba' ? PK.botActions.html(m, idx, env) : m.kind === 'typing' ? '<p class="text-sm text-slate-500 inline-flex items-center gap-1.5" aria-label="Samajh raha hoon"><span class="pk-dots"><i></i><i></i><i></i></span>Samajh raha hoon…</p>' : `<p class="text-[15px] whitespace-pre-wrap">${esc(m.text)}</p>`}
               <div class="text-[11px] ${m.from === 'me' ? 'text-blue-100' : 'text-slate-400'} text-right mt-0.5">${esc(m.time)}${m.kind === 'voice' && PK.vnote ? PK.vnote.ticks(m.note) : ''}</div>
             </div>
           </div>`).join('');
@@ -407,7 +407,8 @@
         if (l.adding) {
           const unit = l.unit || 'Piece';
           return `<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-2 text-sm space-y-2" data-newitem="${idx}-${li}">
-            <div class="font-semibold">Naya item add kariye</div>
+            <div class="font-semibold">“${esc(l.spoken)}” stock mein nahi hai — naya item add karein?</div>
+            <div class="text-[11px] text-slate-600">Rate aur godown check karke <b>Save & use</b> dabaiye (ya "haan" boliye) · galat naam ho to Cancel.</div>
             <input data-f="name" class="w-full h-9 px-2 rounded-lg border border-slate-300" value="${esc(l.spoken)}" placeholder="Item name">
             <div class="grid grid-cols-2 gap-1.5">
               <select data-f="unit" class="h-9 px-2 rounded-lg border border-slate-300">${[...new Set([unit, ...PK.C.UNITS])].map((u) => `<option>${esc(u)}</option>`).join('')}</select>
@@ -457,7 +458,7 @@
         const calc = linesOk ? computeLines(d, gstOn) : [];
         const total = r2(calc.reduce((s, l) => s + l.amountTotal, 0));
         const stockOk = calc.every((l) => num(l.item.stock) >= l.qty);
-        return `<div class="text-[15px] space-y-2 min-w-[240px]">${head}${partyBlock(d, idx)}
+        return `<div class="text-[15px] space-y-2 min-w-[240px]">${head}${partyBlock(d, idx)}${d.phone ? `<div class="text-xs text-slate-500">📱 Save ke baad bill <b>${esc(d.phone)}</b> par bhejne ke liye poochhenge</div>` : ''}
           <div>${d.lines.map((l, li) => lineBlock(d, l, li, idx, gstOn)).join('')}</div>
           ${linesOk ? `<div class="flex justify-between font-bold border-t border-slate-200 pt-1"><span>Kul / Total</span><span>${rs(total)}</span></div>` : ''}
           <div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Payment:</span>
@@ -513,22 +514,11 @@
           case 'item-change': l.changing = true; if (!l.candidates || !l.candidates.length) l.candidates = P().matchItem(l.phrase || l.spoken, ctx().items).candidates; break;
           case 'item-pick': l.item = S.items.find((i) => String(i.id) === a.dataset.iid) || null; l.changing = false; l.score = 1; break;
           case 'item-new': l.adding = true; break;
+          case 'share-send': return shareSend(Number(a.dataset.i));
+          case 'share-skip': m.status = 'skipped'; break;
           case 'item-cancel': l.adding = false; break;
           case 'item-drop': d.lines.splice(Number(a.dataset.l), 1); if (!d.lines.length) { m.status = 'cancelled'; push({ from: 'bot', text: 'Koi item nahi bacha — entry cancel.' }); return; } break;
-          case 'item-save': {
-            const box = msgsEl.querySelector(`[data-newitem="${a.dataset.i}-${a.dataset.l}"]`);
-            const g = (f) => box.querySelector(`[data-f="${f}"]`).value;
-            const row = { client_id: c.id, warehouse_id: g('wh'), name: g('name').trim(), unit: g('unit'), rate: num(g('rate')), gst_percent: num(g('gst')), stock: num(g('stock')) };
-            if (!row.name || row.rate <= 0) return PK.toast('Item ka naam aur rate daaliye', 'warn');
-            try {
-              const [created] = await PK.db.run(PK.sb.from('items').insert(row).select());
-              await PK.loadClientData();
-              l.item = PK.state.items.find((i) => String(i.id) === String(created.id)) || created; l.adding = false; l.changing = false; l.score = 1;
-              if (l.amountKind !== 'total') l.amount = l.amount ?? row.rate;
-              PK.toast(`${row.name} stock mein add ho gaya`); drawKpis();
-            } catch (x) { return; }
-            break;
-          }
+          case 'item-save': if (!(await saveNewItem(Number(a.dataset.i), Number(a.dataset.l)))) return; break;
           case 'kind': l.kindOverride = a.dataset.k; break;
           case 'mode': d.payMode = ['udhaar', 'full', 'due'].includes(a.dataset.m) ? a.dataset.m : 'ask'; break;
           default: return;
@@ -536,7 +526,82 @@
         drawMsgs();
       });
 
-      async function confirmPayCard(idx, amtOverride = null) {
+      /** v10.5: "Save & use" on a new-item form (also when the user says "haan") · true = saved */
+      async function saveNewItem(idx, li) {
+        const m = chats[key][idx], l = m && m.data.lines[li];
+        const box = msgsEl.querySelector(`[data-newitem="${idx}-${li}"]`);
+        if (!l || !box) return false;
+        const g = (f) => box.querySelector(`[data-f="${f}"]`).value;
+        const row = { client_id: c.id, warehouse_id: g('wh'), name: g('name').trim(), unit: g('unit'), rate: num(g('rate')), gst_percent: num(g('gst')), stock: num(g('stock')) };
+        if (!row.name || row.rate <= 0) { PK.toast('Item ka naam aur rate daaliye', 'warn'); const r = box.querySelector('[data-f="rate"]'); if (r) r.focus(); return false; }
+        try {
+          const [created] = await PK.db.run(PK.sb.from('items').insert(row).select());
+          await PK.loadClientData();
+          l.item = PK.state.items.find((i) => String(i.id) === String(created.id)) || created; l.adding = false; l.changing = false; l.score = 1;
+          if (l.amountKind !== 'total') l.amount = l.amount ?? row.rate;
+          PK.toast(`${row.name} stock mein add ho gaya`); drawKpis();
+          return true;
+        } catch (x) { return false; }
+      }
+      /** v10.5: goods not in stock and with no close match → open the "add new item" form straight away */
+      function prepNew(d) {
+        for (const x of chats[key]) if (x.kind === 'sharecard' && x.status === 'pending') x.status = 'skipped';     // a new bill → the old "bhejun?" is closed
+        if (!d || d.intent !== 'sale' || !S.warehouses.length) return d;
+        for (const l of d.lines) if (!l.item && !(l.candidates || []).length) l.adding = true;
+        return d;
+      }
+      const lineKey = (l) => (l.item ? `id:${l.item.id}` : `n:${String(l.spoken || '').toLowerCase().replace(/[^a-z0-9]/g, '')}`);
+
+      /* ---- v10.5: after a bill — "WhatsApp par bhejun?" (written + spoken) ---- */
+      const SHARE_OK = new Set('haan han haa ha ji yes ok okay theek thik is isi iss yeh ye wo number nambar no mobile phone whatsapp par pe per pr bhejo bhej bhejdo bhejna bhejiye dijiye do de dena karo kar kardo send bill hai h ka ke ki unka inka mera'.split(' '));
+      const digits10 = (v) => { const d = String(v || '').replace(/\D/g, '').replace(/^(?:91|0)(?=\d{10}$)/, ''); return /^[6-9]\d{9}$/.test(d) ? d : ''; };
+      const sayDigits = (d) => String(d).split('').join(' ');
+      function askShare(bill, phone) {
+        if (!bill || !bill.invoice_no) return;
+        const party = S.parties.find((p) => p.name === bill.party_name) || null;
+        const own = digits10(party && party.phone), ph = digits10(phone) || own;
+        push({ from: 'bot', kind: 'sharecard', status: 'pending', data: { bill, phone: ph, partyId: party ? party.id : null, own, keep: !!ph && ph !== own } });
+      }
+      function shareCardHTML(m, idx) {
+        const d = m.data, b = d.bill;
+        if (m.status === 'done') return `<p class="text-[15px]">✅ Bill <b class="font-mono">${esc(b.invoice_no)}</b> WhatsApp par bheja — ${esc(d.phone)}</p>`;
+        if (m.status !== 'pending') return `<p class="text-[15px] text-slate-600">Bill ${esc(b.invoice_no)} share nahi kiya. Baad mein bill card ka <b>Share</b> dabaiye.</p>`;
+        return `<div class="text-[15px] space-y-2 min-w-[240px]">
+          <div class="font-semibold">📤 Bill ${esc(b.invoice_no)} WhatsApp par bhejun?</div>
+          <div class="text-sm">${esc(b.party_name)} · ${rs(b.total)}</div>
+          <label class="block text-sm">Mobile number
+            <input data-sharephone="${idx}" type="tel" inputmode="numeric" maxlength="14" autocomplete="tel" aria-label="Mobile number" class="mt-1 w-full h-10 px-2 rounded-xl border-2 border-dashed border-wa font-bold tracking-wide bg-white" placeholder="10 digit mobile" value="${esc(d.phone || '')}"></label>
+          ${d.partyId && (!d.own || d.phone !== d.own) ? `<label class="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" data-sharekeep="${idx}" ${d.keep ? 'checked' : ''}> Yeh number party (${esc(b.party_name)}) mein save karein</label>` : ''}
+          <div class="flex gap-2"><button type="button" data-act="share-send" data-i="${idx}" class="${PK.cls.btn} min-h-[40px] bg-emerald-600 text-white hover:bg-emerald-700">WhatsApp par bhejo</button>
+            <button type="button" data-act="share-skip" data-i="${idx}" class="${PK.cls.btn} min-h-[40px] bg-white border border-slate-300">Nahi</button></div>
+          <div class="text-[11px] text-slate-500">Bol sakte hain: "haan" · "nahi" · ya number boliye</div></div>`;
+      }
+      /** opens WhatsApp with the bill text for that number · fromVoice: no tap → the browser may block the new window */
+      async function shareSend(idx, fromVoice = false) {
+        const m = chats[key][idx]; if (!m || m.kind !== 'sharecard' || m.status !== 'pending') return;
+        const d = m.data, inp = msgsEl.querySelector(`[data-sharephone="${idx}"]`), kp = msgsEl.querySelector(`[data-sharekeep="${idx}"]`);
+        if (inp) d.phone = digits10(inp.value) || d.phone;
+        if (kp) d.keep = kp.checked;
+        if (!digits10(d.phone)) {
+          if (inp) inp.focus();
+          push({ from: 'bot', text: 'Bill kis mobile number par bhejun? 10 digit number boliye ya likhiye.', speak: 'Bill kis mobile number par bhejun? Das ank ka number boliye ya likhiye.' });
+          return;
+        }
+        const url = `https://wa.me/91${d.phone}?text=${encodeURIComponent(PK.botActions.shareText(d.bill, c))}`;
+        let w = null;
+        try { w = window.open(url, '_blank'); if (w) w.opener = null; } catch (e) { w = null; }
+        if (!w) {
+          if (fromVoice) push({ from: 'bot', text: `Number ${d.phone} tayaar hai — upar hara “WhatsApp par bhejo” button dabaiye.`, speak: 'Number tayaar hai. Hara button, WhatsApp par bhejo, dabaiye.' });
+          else PK.toast('WhatsApp nahi khula — dobara dabaiye', 'warn');
+          drawMsgs(); return;
+        }
+        m.status = 'done'; drawMsgs();
+        if (d.keep && d.partyId && d.phone !== d.own) {
+          try { await PK.db.run(PK.sb.from('parties').update({ phone: d.phone }).eq('id', d.partyId)); await PK.loadClientData(); PK.toast(`${d.bill.party_name} ka number save ho gaya`); } catch (e) { /* staff without rights — bill is still sent */ }
+        }
+      }
+
+      async function confirmPayCard(idx, amtOverride = null, echo = false) {
         const m = chats[key][idx]; if (!m || m.status !== 'pending') return;
         const inp = msgsEl.querySelector(`[data-payamt="${idx}"]`), raw = amtOverride !== null ? String(amtOverride) : inp ? inp.value.trim() : '';
         if (raw === '') { if (inp) inp.focus(); return PK.toast('Kitne paise mile — amount likhiye (0 = sab udhaar)', 'warn'); }
@@ -545,6 +610,8 @@
         try {
           const r = await recordInvoicePayment({ invoice_no: m.data.invoice_no, party_name: m.data.party }, amt, mode);
           m.status = 'done'; m.data.result = payResultText(m.data.party, r); drawMsgs(); await loadBills();
+          if (echo) push({ from: 'bot', text: m.data.result });
+          if (m.data.bill) { const due = Math.max(0, r2(num(m.data.total) - amt)); askShare({ ...m.data.bill, status: due <= 0 ? 'paid' : amt > 0 ? 'partial' : 'udhaar', due }, m.data.phone); }
         } catch (x) { m.status = 'pending'; drawMsgs(); PK.toast(x.message, 'error'); }
       }
       async function decide(idx, yes) {
@@ -553,7 +620,23 @@
         if (m.kind === 'ba') return yes ? PK.botActions.save(m, env) : PK.botActions.cancel(m, env);
         if (m.kind === 'paycard') {
           if (yes) return confirmPayCard(idx);
-          m.status = 'skipped'; m.data.result = `Payment baad mein — Live Bills mein “Collect” dabaiye (bill ${m.data.invoice_no}).`; drawMsgs(); return;
+          m.status = 'skipped'; m.data.result = `Payment baad mein — Live Bills mein “Collect” dabaiye (bill ${m.data.invoice_no}).`; drawMsgs();
+          if (m.data.bill) askShare(m.data.bill, m.data.phone);
+          return;
+        }
+        if (m.kind === 'sharecard') {
+          if (yes) return shareSend(idx, true);
+          m.status = 'skipped'; drawMsgs(); return;
+        }
+        // v10.5: "haan" on a bill that still has a new item → add the item first, then show the bill again
+        if (yes && m.kind === 'confirm' && m.data.intent === 'sale') {
+          const adds = m.data.lines.map((l, li) => (l.adding ? li : -1)).filter((li) => li >= 0);
+          if (adds.length) {
+            for (const li of adds) if (!(await saveNewItem(idx, li))) { push({ from: 'bot', text: `“${m.data.lines[li].spoken}” ka rate likhiye, phir “Save & use” dabaiye.` }); drawMsgs(); return; }
+            drawMsgs(); push({ from: 'bot', text: 'Naya item add ho gaya ✅ Bill check kariye — save karne ke liye "haan" boliye.' }); return;
+          }
+          if (m.data.lines.some((l) => !l.item || l.changing)) { push({ from: 'bot', text: 'Pehle card par item chuniye (ya “+ Naya item add karo” dabaiye).' }); return; }
+          if (!(m.data.party.match || m.data.party.newName)) { push({ from: 'bot', text: 'Pehle card par party chuniye.' }); return; }
         }
         if (!yes) { m.status = 'cancelled'; push({ from: 'bot', text: 'Theek hai, entry cancel kar di.' }); return; }
         if (m.data.intent === 'payment' && !(num(m.data.amount) > 0)) { PK.toast('Amount likhiye', 'warn'); return; }
@@ -567,14 +650,16 @@
             const gstOn = !!c.gst_enabled, calc = computeLines(m.data, gstOn);
             const r = await commitSale(m.data);
             m.status = 'done';
-            PK.botActions.billCard({ invoice_no: r.invoice_no, party_name: r.party_name, total: Number(r.total), status: r.status, due: r.due, date: new Date().toISOString(),
-              lines: calc.map((l) => ({ name: l.item.name, qty: l.qty, unit: l.item.unit, rate: l.rate, amount: l.amountTotal, gstPct: gstOn ? l.gstPct : 0 })) }, env);
+            const bill = { invoice_no: r.invoice_no, party_name: r.party_name, total: Number(r.total), status: r.status, due: r.due, date: new Date().toISOString(),
+              lines: calc.map((l) => ({ name: l.item.name, qty: l.qty, unit: l.item.unit, rate: l.rate, amount: l.amountTotal, gstPct: gstOn ? l.gstPct : 0 })) };
+            PK.botActions.billCard(bill, env);
             if (r.handled) {
               push({ from: 'bot', text: r.status === 'paid' ? `✅ Poora payment mila — ${rs(r.total)} paid, udhaar 0.` : r.due !== undefined ? `✅ ${rs(r.paid_now || 0)} mila · ${rs(r.due)} udhaar mein likha (${r.party_name}).` : `✅ Poora ${rs(r.total)} udhaar mein likha (${r.party_name}).` });
+              askShare(bill, m.data.phone);
             } else if (r.status !== 'udhaar') {
               push({ from: 'bot', text: 'Ab batayiye kitne paise mile: (jaise "poora payment" ya "300 udhaar")' });
-              push({ from: 'bot', kind: 'paycard', status: 'pending', data: { invoice_no: r.invoice_no, party: r.party_name, total: Number(r.total), prefill: !!m.data.cash, prefillAmt: m.data.paidNow ?? null, mode: m.data.payHint || 'cash' } });
-            }
+              push({ from: 'bot', kind: 'paycard', status: 'pending', data: { invoice_no: r.invoice_no, party: r.party_name, total: Number(r.total), prefill: !!m.data.cash, prefillAmt: m.data.paidNow ?? null, mode: m.data.payHint || 'cash', bill, phone: m.data.phone } });
+            } else askShare(bill, m.data.phone);
             drawKpis(); renderSamples();
           }
           await loadBills();
@@ -627,6 +712,16 @@
               lines: (a.items || []).map((l) => ({ item: l.item_name, qty: l.qty, unit: l.unit, amount: l.rate ?? l.line_total ?? null, amount_kind: l.rate ? 'rate' : l.line_total ? 'total' : null })) }, text || '', ctx());
             res.ai = !!ai;
             if (res.intent === 'unknown') { push({ from: 'bot', text: 'Kaunsa maal aur kitna? Jaise "Ramesh ko 10 bori cement 380 ka diya".' }); return; }
+            // v10.5: a product the AI left out but the sentence clearly has → keep it
+            try {
+              const off = P().parse(text || '', ctx());
+              if (off.intent === 'sale' && off.lines.length > res.lines.length) {
+                const have = new Set(res.lines.map(lineKey));
+                for (const l of off.lines) if (!have.has(lineKey(l)) && (l.item || l.qty > 1 || l.amount)) { res.lines.push(l); have.add(lineKey(l)); }
+              }
+              res.phone = a.phone || off.phone || null;
+            } catch (e) { res.phone = a.phone || null; }
+            prepNew(res);
             res.party.newName = null;
             res.payMode = mode === 'udhaar' ? 'udhaar' : 'ask';
             res.cash = mode === 'cash' || mode === 'online';
@@ -664,6 +759,7 @@
             res.party.newName = null;
             res.payMode = res.credit ? 'udhaar' : 'ask';   // Case A: "udhaar" spoken → credit · Case B: ask how much was paid
             if (res.intent === 'sale' && call.pay) applyPay(res, call.pay);                       // v8: "…, 300 udhaar" / "poora payment"
+            prepNew(res);
             push({ from: 'bot', kind: 'confirm', status: 'pending', data: res });
             return;
           }
@@ -688,7 +784,7 @@
       function pendingKind() {
         const i = pendingIdx(); if (i < 0) return '';
         const m = chats[key][i];
-        return m.kind === 'confirm' ? (m.data.intent === 'payment' ? 'payment' : 'sale') : m.kind === 'paycard' ? 'paycard' : 'action';
+        return m.kind === 'confirm' ? (m.data.intent === 'payment' ? 'payment' : 'sale') : m.kind === 'paycard' ? 'paycard' : m.kind === 'sharecard' ? 'share' : 'action';
       }
       /** "poora payment" / "300 udhaar" on a bill draft */
       function applyPay(d, pp) {
@@ -745,8 +841,7 @@
         }
         if (m && m.kind === 'paycard') {
           const tot = num(m.data.total);
-          await confirmPayCard(pi, pp.full ? tot : Math.max(0, r2(tot - num(pp.due))));
-          if (m.status === 'done' && m.data.result) push({ from: 'bot', text: m.data.result });     // shown (and spoken) at the bottom too
+          await confirmPayCard(pi, pp.full ? tot : Math.max(0, r2(tot - num(pp.due))), true);     // result shown (and spoken) at the bottom too
           return true;
         }
         let inv = null;
@@ -783,12 +878,22 @@
           if (d.intent === 'payment') return `${d.party.match ? d.party.match.name : 'Party'} se ${nf(num(d.amount))} rupaye ka payment. Save karne ke liye haan boliye.`;
           const linesOk = d.lines.length && d.lines.every((l) => l.item && !l.changing && !l.adding);
           const pn = d.party.match ? d.party.match.name : d.party.newName || '';
-          if (!linesOk || !pn) return 'Bill ke liye kuch cheezein chunni hain. Card dekhiye.';
+          const fresh = d.lines.filter((l) => l.adding).map((l) => l.spoken);
+          if (fresh.length) return `${fresh.join(' aur ')} stock mein nahi hai. Naya item add karna hai? Card par rate check kariye aur Save dabaiye, ya haan boliye.`;
+          const pick = d.lines.filter((l) => !l.item || l.changing).map((l) => l.spoken);
+          if (pick.length) return `${pick.join(' aur ')} ke liye card par item chuniye, ya naya item add kariye.`;
+          if (!linesOk || !pn) return 'Bill ke liye party chunni hai. Card dekhiye.';
           const tot = r2(computeLines(d, !!c.gst_enabled).reduce((x, l) => x + l.amountTotal, 0));
           const pay = d.payMode === 'full' ? ' Poora payment mila.' : d.payMode === 'due' ? ` ${nf(num(d.dueAmt))} rupaye udhaar.` : d.payMode === 'udhaar' ? ' Sab udhaar.' : '';
           return `Bill tayaar hai: ${pn}, kul ${nf(tot)} rupaye.${pay} Save karne ke liye haan boliye.`;
         }
         if (m.kind === 'paycard') return '';
+        if (m.kind === 'sharecard') {
+          if (m.status !== 'pending') return '';
+          const d = m.data;
+          return d.phone ? `Kya yeh bill ${d.bill.party_name} ko mobile number ${sayDigits(d.phone)} par WhatsApp se bhejun? Haan ya nahi boliye.`
+            : `Kya yeh bill ${d.bill.party_name} ko WhatsApp par bhejun? Mobile number boliye ya likhiye, ya nahi boliye.`;
+        }
         return typeof m.text === 'string' ? m.text : '';
       }
       function flushTurn() {
@@ -809,6 +914,14 @@
       }
       async function handle(text) {
         const A = PK.botActions, yn = A.yesNo(text), pp = A.payPhrase(text);
+        // v10.5: "bill WhatsApp par bhejun?" waiting and a mobile number said → send to that number
+        { const pi = pendingIdx(), pm = pi >= 0 ? chats[key][pi] : null;
+          if (pm && pm.kind === 'sharecard') {
+            const ph = P().findPhone(text);
+            const only = ph && ph.rest.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean).every((w) => SHARE_OK.has(w));
+            if (only) { pm.data.phone = ph.phone; pm.data.keep = !!pm.data.partyId && ph.phone !== pm.data.own; drawMsgs(); await shareSend(pi, true); return; }
+            if (!yn) { pm.status = 'skipped'; drawMsgs(); }          // user moved on to something else → don't ask again
+          } }
         // "inhone payment poora kiya" / "300 udhaar hai" (no goods in the sentence)
         if (pp && !saleLines(text) && await payStatement(pp, text)) return;
         // "haan" / "haan save karo" / "kar do" / "theek hai" … · "nahi" / "mat karo" / "rehne do" …
@@ -856,6 +969,8 @@
       const onEdit = (e) => {
         const t = e.target;
         if (t.dataset.baF !== undefined) return PK.botActions.input(t, env);
+        if (t.dataset.sharephone !== undefined) { const m = chats[key][Number(t.dataset.sharephone)]; if (m && m.data) m.data.phone = String(t.value).replace(/[^\d+]/g, ''); }
+        if (t.dataset.sharekeep !== undefined) { const m = chats[key][Number(t.dataset.sharekeep)]; if (m && m.data) m.data.keep = t.checked; }
         if (t.dataset.pamt !== undefined) { const m = chats[key][Number(t.dataset.pamt)]; if (m && m.data) m.data.amount = num(t.value); }
         if (t.dataset.pmode !== undefined) { const m = chats[key][Number(t.dataset.pmode)]; if (m && m.data) m.data.mode = t.value; }
       };

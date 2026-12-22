@@ -563,7 +563,7 @@
       const b = d.bill, c = env.c;
       const party = env.S.parties.find((p) => p.name === b.party_name) || {};
       const ph = String(party.phone || '').replace(/\D/g, '').slice(-10);
-      const share = `*${c.business_name || ''}*\nBill: ${b.invoice_no}\nDate: ${PK.u.fmtDate(b.date)}\nParty: ${b.party_name}\n\n${b.lines.map((l) => `• ${nf(l.qty)} ${l.unit || ''} ${l.name} @ ${rs(l.rate)} = ${rs(l.amount)}`).join('\n')}\n\n*Total: ${rs(b.total)}*\n\nDhanyavaad!`;
+      const share = A.shareText(b, c);
       const big = b.total > PK.C.EWAY_LIMIT;
       return `<div class="space-y-1.5 min-w-[240px]">
         <div class="flex items-center justify-between gap-2"><div class="font-semibold">🧾 Bill <span class="font-mono text-sm">${esc(b.invoice_no)}</span></div>${PK.badge(b.status === 'udhaar' ? 'red' : b.status === 'paid' ? 'green' : b.status === 'partial' ? 'blue' : 'amber', b.status === 'udhaar' ? 'Udhaar' : b.status === 'paid' ? 'Paid' : b.status === 'partial' ? `Partial · ${rs(b.due)} baaki` : 'Payment pending')}</div>
@@ -704,6 +704,8 @@
     if (m.data.autorun && m.data.g) { const run = m.data.autorun; delete m.data.autorun; setTimeout(() => invAction(run, m.data.g.invoice_no, m, env).then(() => env.draw()), 60); }
     return m;
   };
+  /** WhatsApp text of a bill (bill card "Share" + the v10.5 "WhatsApp par bhejun?" card) */
+  A.shareText = (b, c) => `*${c.business_name || ''}*\nBill: ${b.invoice_no}\nDate: ${PK.u.fmtDate(b.date)}\nParty: ${b.party_name}\n\n${(b.lines || []).map((l) => `• ${nf(l.qty)} ${l.unit || ''} ${l.name} @ ${rs(l.rate)} = ${rs(l.amount)}`).join('\n')}\n\n*Total: ${rs(b.total)}*${b.status === 'paid' ? '\nPayment: Paid ✓' : num(b.due) > 0 ? `\nBaaki: ${rs(b.due)}` : ''}\n\nDhanyavaad!`;
   A.billCard = (bill, env) => env.push({ from: 'bot', kind: 'ba', status: 'done', data: { name: 'bill_card', args: {}, bill } });
 
   A.html = (m, idx, env) => {

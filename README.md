@@ -239,6 +239,17 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v10.5 — bills: several items, new items, WhatsApp share
+
+- **Several goods in one sentence**, with or without "aur": "Ramesh ko 2 bori cement 380 ka 5 box tiles 450 ka diya" → 2 lines (offline parser and Gemini; if Gemini leaves a product out, the app keeps it from the sentence).
+- **New item asked at once**: a product not in stock opens the "“Tiles” stock mein nahi hai — naya item add karein?" form (name, unit, rate, GST, opening stock, godown prefilled) and the voice asks too. "haan" adds the item, a second "haan" saves the bill.
+- **"Bill WhatsApp par bhejun?"** after every bill (written + spoken): number from the sentence ("number 98111 22233 par bhejo") or the party; say the number, "haan" or "nahi"; a new number can be saved on the party. A mobile number in a bill sentence is never read as a quantity or price.
+- No SQL needed.
+
+## v10.4 — iPhone guide for iOS 26 Safari
+
+- iOS 26: ••• → Share → Add to Home Screen → Open as Web App ON → Add · iOS 18 and older: Share button · in-app browser warning + Link copy.
+
 ## v10.3 — real Android app (APK) download
 - **Android app** button on the login page downloads `download/pree-khata.apk` (package `com.preeimport.khata`, made with PWABuilder, signed by Pree Import Export Co) and shows the 4 install steps. Shareable link: `https://pree-khata.vercel.app/download/pree-khata.apk`.
 - The app is a Trusted Web Activity: it is Chrome showing pree-khata.vercel.app full-screen, so mic, Hindi voice and every website update work in the app automatically — a new APK is only needed to change the app's name / icon.
