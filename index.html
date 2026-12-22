@@ -65,6 +65,8 @@
     @keyframes pk-pulse { 0% { box-shadow: 0 0 0 0 rgba(239,68,68,.55); } 100% { box-shadow: 0 0 0 14px rgba(239,68,68,0); } }
 .listening { animation: pk-pulse 1s infinite; }
     /* v8 login page background (soft theme-colour waves) */
+    /* v10: very short screens (small laptops, split windows) → login still fits on one screen */
+    @media (max-height: 700px) { #auth-screen main { gap: .5rem; padding-top: .75rem; padding-bottom: .75rem; } #auth-screen .pk-feats, #auth-screen .pk-plan-note, #auth-screen .pk-app-head { display: none; } }
     .pk-login-bg { background:
       radial-gradient(48% 42% at 100% 0%, rgb(var(--pk-primary) / .55), transparent 72%),
       radial-gradient(52% 40% at 0% 100%, rgb(var(--pk-primary) / .45), transparent 72%),

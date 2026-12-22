@@ -80,7 +80,7 @@
         <span class="block px-1.5 py-1.5 sm:px-2" style="color:${pale.text}">
           <span class="block font-head font-extrabold text-sm sm:text-base leading-none">₹${esc(num(p.price))}<span class="text-[9px] sm:text-[10px] font-semibold opacity-80">/user/mo</span></span>
           <span class="block text-[9px] sm:text-[10px] opacity-75 mt-0.5">+${esc(num(p.gst))}% GST</span>
-          <span class="mt-1 space-y-0.5 block">${feats.map((f, i) => `<span class="${i > 1 ? 'hidden sm:flex' : 'flex'} items-start gap-1 text-[9.5px] sm:text-[10.5px] leading-tight"><span class="w-3 h-3 rounded-full grid place-items-center flex-none mt-px" style="background:${t.tick}"><svg width="7" height="7" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="4"><path d="m5 12 5 5 9-10"/></svg></span><span class="min-w-0 line-clamp-2">${esc(f)}</span></span>`).join('')}</span>
+          <span class="pk-feats mt-1 space-y-0.5 block">${feats.map((f, i) => `<span class="${i > 1 ? 'hidden sm:flex' : 'flex'} items-start gap-1 text-[9.5px] sm:text-[10.5px] leading-tight"><span class="w-3 h-3 rounded-full grid place-items-center flex-none mt-px" style="background:${t.tick}"><svg width="7" height="7" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="4"><path d="m5 12 5 5 9-10"/></svg></span><span class="min-w-0 line-clamp-2">${esc(f)}</span></span>`).join('')}</span>
         </span></span>`;
     },
     cardHTML(p, compact = false, highlight = false) {
