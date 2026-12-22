@@ -222,3 +222,18 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - All `/api` calls: other websites are refused (`BAD_ORIGIN`; extra domains via the Vercel variable `PK_ALLOWED_ORIGINS`), burst limit per IP, server errors go to the Doctor's error log. Sign-up: max 40 steps per IP per hour. `/api/health` shows details only to a logged-in Super Admin.
    - Database (`v9-upgrade.sql`): not-logged-in visitors cannot write anything, no browser role has TRUNCATE, wallet-charge functions are server-only; new Doctor tables / functions are server-only.
    - **Do these 2 settings yourself (the Doctor reminds you):** Supabase → Authentication → Sign In / Providers → turn **off** "Allow new users to sign up"; and keep Gmail (`GMAIL_USER` + `GMAIL_APP_PASSWORD`) set so Super Admin 2-step stays ON.
+
+## v10 — App install (Android · iPhone) + WhatsApp-style voice notes
+
+**Deploy order:** upload / push the files → Vercel **Ready** → Supabase → SQL Editor → run **`supabase/v10-upgrade.sql`** once (safe to run again, on top of v9).
+
+1. **App download on the login page** — "Android" and "iPhone" buttons (hidden when already opened as the app).
+   - Android / computer (Chrome, Edge, Samsung Internet): one tap → the browser's own **Install** box. If the browser doesn't offer it, a 4-step guide (⋮ → Install app).
+   - iPhone / iPad: Apple allows no install button, so a 4-step guide (Safari → Share → Add to Home Screen → Add).
+   - Files: `manifest.webmanifest`, `sw.js` (keeps ONLY an offline page — the app always loads the newest version), `offline.html`, `icons/`, `pwa.js`.
+   - The installed app follows the same security rule as the website: log in each time it is opened.
+2. **Voice notes in the chat** — every mic recording shows as a WhatsApp-style bubble: initials + mic badge · ▶ / ❚❚ · waveform (tap to jump) · duration · 1× / 1.5× / 2× · ✓✓ (saved) and the words that were understood.
+   - Saved privately in Supabase Storage (bucket `voice-notes`, server-only; 5-minute private link to play) and shown again under "Pichhle voice notes" the next time the chat opens (last 30 days, any device). Older notes are deleted automatically.
+   - Who can play: the person who recorded it; Super Admin for the shop being viewed. Others get "not found".
+   - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
+3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").

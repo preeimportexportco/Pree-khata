@@ -111,7 +111,7 @@
     } },
     unregister_sw: { label: 'Purana offline worker hatao', run: async () => {
       let n = 0;
-      try { for (const r of await navigator.serviceWorker.getRegistrations()) { await r.unregister(); n++; } } catch (e) { /* ignore */ }
+      try { for (const r of await navigator.serviceWorker.getRegistrations()) { if (/\/sw\.js(\?|$)/.test(((r.active || r.waiting || r.installing) || {}).scriptURL || '')) continue; await r.unregister(); n++; } } catch (e) { /* ignore */ }
       return `${n} worker hataye — page refresh kariye`;
     } },
   };
@@ -207,7 +207,10 @@
     add('cache', 'App data cache', 'info', ci ? `${ci.fresh ? 'Taaza' : 'Refresh hoga'} · ${nf(ci.hits)} baar cache se tez load` : 'Login ke baad banega', { fix: 'clear_device', safe: false });
     try {
       const regs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : [];
-      if (regs.length) add('sw', 'Purana offline worker', 'warn', `${regs.length} service worker laga hai — purana page dikha sakta hai`, { fix: 'unregister_sw', safe: true });
+      const own = (r) => /\/sw\.js(\?|$)/.test(((r.active || r.waiting || r.installing) || {}).scriptURL || '');
+      const other = regs.filter((r) => !own(r));
+      if (other.length) add('sw', 'Purana offline worker', 'warn', `${other.length} anjaan service worker laga hai — purana page dikha sakta hai`, { fix: 'unregister_sw', safe: true });
+      add('app', 'App (install)', 'info', `${PK.pwa && PK.pwa.installed() ? 'Installed app mein khula hai' : 'Browser mein khula hai'} · app worker ${regs.some(own) ? 'ON' : 'abhi nahi'}`);
     } catch (e) { /* not allowed */ }
     const le = CAP.local.length;
     add('errors_here', 'Is device par errors (abhi tak)', le ? 'warn' : 'ok', le ? `${le} error — sabse naya: ${CAP.local[le - 1].message.slice(0, 90)}` : 'Koi nahi');

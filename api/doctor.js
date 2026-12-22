@@ -8,7 +8,7 @@ import { verifyMailer } from './_lib/mailer.js';
 import { loadEwbConfig } from './_lib/nic-ewb.js';
 import { twoStepActive, logEvent } from './_lib/guard.js';
 
-export const API_BUILD = '9';
+export const API_BUILD = '10';
 const DB_FIXES = ['reload_schema', 'enable_rls', 'drop_open_policies', 'revoke_anon_writes', 'fix_search_path', 'lock_money_functions',
   'expire_idle_sessions', 'purge_expired', 'analyze', 'clear_errors'];
 const FIX_LABEL = {
@@ -89,6 +89,16 @@ async function scan(sb, caller, quick) {
     add('security', 'attacks', 'Galat code koshish (24 ghante)', wrong >= 10 ? 'warn' : 'ok', `${nf(wrong)} galat code · ${nf(Object.values(s.security_24h || {}).reduce((a, b) => a + Number(b), 0))} security events`,
       wrong >= 10 ? { howto: 'Admin Accounts → Security log dekhiye; anjaan device ho to block kariye aur password badaliye' } : {});
   }
+
+  /* v10: voice-note audio must stay private */
+  try {
+    const { data: bk, error: be } = await sb.storage.getBucket('voice-notes');
+    if (be || !bk) add('database', 'v10', 'Database v10 update (voice notes)', 'warn', 'supabase/v10-upgrade.sql abhi nahi chala — voice notes sirf usi phone par rahenge', { howto: 'Supabase → SQL Editor mein v10-upgrade.sql chalaiye' });
+    else {
+      add('database', 'v10', 'Database v10 update (voice notes)', 'ok', 'installed');
+      add('security', 'vn_private', 'Voice notes private', bk.public ? 'fail' : 'ok', bk.public ? 'voice-notes bucket PUBLIC hai — koi bhi link se sun sakta hai' : 'Sirf usi user / Super Admin ko 5 minute ka private link', bk.public ? { sev: 3, howto: 'Supabase → Storage → voice-notes → Edit bucket → Public OFF (ya v10-upgrade.sql dobara chalaiye)' } : {});
+    }
+  } catch (e) { /* storage not reachable — skip */ }
 
   /* ---------- Database ---------- */
   if (s) {

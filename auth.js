@@ -88,10 +88,12 @@
             <button type="button" id="toggle-admin" class="font-head text-sm sm:text-base font-semibold text-slate-500 hover:text-ink px-4 min-h-[36px]">Login as Admin</button>
           </nav>
           <section id="login-signup" aria-label="Sign up"></section>
+          <section id="login-app" aria-label="App download"></section>
           <div id="login-support"></div>
         </main>
       </div>`;
     if (PK.signup) PK.signup.mount(scr);            // "Sign Up" + the 3 plan cards (if ON in Super Admin)
+    if (PK.pwa) PK.pwa.mountLogin(scr);             // v10: Android / iPhone app install
     if (PK.support) PK.support.mountLogin(scr);     // Customer Support link (if ON)
     scr.querySelector('#open-client').onclick = () => PK.auth.openLogin('user');
     scr.querySelector('#toggle-admin').onclick = () => PK.auth.openLogin('admin');
