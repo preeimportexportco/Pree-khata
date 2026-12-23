@@ -139,7 +139,7 @@
     });
   }
 
-  function deleteItem(it) {
+  function deleteItem(it, after) {
     if (!it || !canDelete()) return;
     confirmBox({
       title: `Delete item – ${it.name}`,
@@ -147,12 +147,12 @@
       onOk: async () => {
         const del = await PK.db.run(PK.sb.from('items').delete().eq('id', it.id).select('id'));
         if (!del.length) throw new Error('Delete blocked — sirf shop owner ya admin delete kar sakta hai');
-        PK.toast(`${it.name} delete ho gaya`); refresh();
+        PK.toast(`${it.name} delete ho gaya`); if (after) { await PK.loadClientData(); after(); } else refresh();
       },
     });
   }
 
-  function itemForm(item) {
+  function itemForm(item, after) {
     const S = PK.state;
     const edit = !!item;
     const m = PK.modal({ title: edit ? `Edit – ${item.name}` : 'Naya Item / Add New Item', body: `
@@ -186,10 +186,13 @@
           await PK.db.run(PK.sb.from('items').update({ ...row, stock: newStock }).eq('id', item.id).select('id'));
         }
         else await PK.db.run(PK.sb.from('items').insert({ ...row, client_id: PK.state.clientId, stock: num(f.elements.stock.value) }));
-        m.close(); PK.toast(edit ? 'Item update ho gaya' : `${row.name} add ho gaya`); refresh();
+        m.close(); PK.toast(edit ? 'Item update ho gaya' : `${row.name} add ho gaya`); if (after) { await PK.loadClientData(); after(); } else refresh();
       } catch (err) { f.querySelector('button').disabled = false; }
     };
   }
+
+  /* v13: the History page edits / deletes items with the same forms */
+  PK.itemTools = { edit: (it, after) => itemForm(it, after), remove: (it, after) => deleteItem(it, after), canDelete };
 
   function restock(item) {
     const m = PK.modal({ title: `Maal aaya – ${item.name}`, body: `
