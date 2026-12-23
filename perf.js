@@ -16,7 +16,7 @@
   const C = { cid: null, ver: 0, loadedVer: -1, at: 0, data: null, inflight: null, inflightVer: -1, hits: 0, loads: 0 };
   const DATA_TABLES = new Set(['items', 'parties', 'warehouses', 'bills', 'payments']);
   // business functions that only READ (everything else counts as a write)
-  const READ_RPC = new Set(['pk_next_invoice', 'pk_session_ping', 'pk_session_register', 'pk_session_end', 'pk_bill_perm', 'is_admin', 'my_client_id', 'my_role']);
+  const READ_RPC = new Set(['pk_next_invoice', 'pk_session_ping', 'pk_session_register', 'pk_session_end', 'pk_bill_perm', 'is_admin', 'my_client_id', 'my_role', 'pk_my_plan']);
   // API routes that never change shop data
   const READ_API = new Set(['ai-chat', 'transcribe', 'security', 'health', 'signup', 'bill-pdf']);
 

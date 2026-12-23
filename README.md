@@ -239,6 +239,14 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v17 (v15 SQL) — plan validity by days (auto pause) + AI Fee page fix
+- **Run `supabase/v15-upgrade.sql` once** (after v14).
+- Super Admin → clients table → **📅 Days**: give the days the client asked for (7 / 15 / 30 / 60 / 90 / 180 / 365 or any number), or an exact last date. A running plan adds the days after its current end date (or count from today); a paused shop counts from today. Preview shows the exact last day. Also "⏸ Abhi pause karo" and "∞ End date hatao".
+- The shop (owner + staff) works till the last day 23:59 India time, then **pauses by itself**: the database closes the shop's data and the AI / E-Way / staff APIs answer PLAN_EXPIRED. Owner and staff see "⏸ Service abhi ruki hui hai" (data safe); when days are given again it works at once.
+- Owner / staff get a banner when 5 days or fewer are left; the bell shows ending / paused shops to the Super Admin; the clients table shows "… tak · N din baaki" or "⏸ Paused".
+- Shops without an end date keep working as before.
+- Sidebar **AI Fee** with no shop selected now shows the full AI usage report (was a blank page).
+
 ## v16 (v14 SQL) — AI Fee by tokens (official Gemini rates) + new address khata.preetech.in
 - **Run `supabase/v14-upgrade.sql` once** (after v13).
 - Every Gemini call is priced from the exact tokens Google reports (input text, audio, cached, output incl. thinking) × the official price of that model **on that day** (`pk_ai_prices`, editable by Super Admin; gemini-3.6/3.7/3.8-flash: $0.75 / $3.75 per 1M till 31 Dec 2026, $1.50 / $7.50 from 1 Jan 2027).

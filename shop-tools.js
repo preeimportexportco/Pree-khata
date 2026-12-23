@@ -62,6 +62,7 @@
   async function heal() {
     const p = PK.state.profile;
     if (!p || PK.isAdmin() || !p.client_id || ownLoaded(p)) return;
+    if (PK.planDays && await PK.planDays.pausedScreen(true)) return;      // v17: plan days over → say so (no retries)
     for (let i = 1; i <= 3 && PK.state.profile === p; i++) {
       await new Promise((res) => setTimeout(res, 700 * i));
       try { if (PK.sec && PK.sec.ensure) await PK.sec.ensure(); await PK.loadClients(); } catch (e) { /* try again */ }

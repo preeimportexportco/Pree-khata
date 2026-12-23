@@ -2,7 +2,7 @@
 // Callable by the Super Admin, or by a shop owner / staff login for its OWN shop's bills only.
 // body: { action: 'check'|'generate'|'update_vehicle'|'update_transporter'|'cancel', bill_ids: [...], vehicle_no, transporter_name,
 //         transporter_id, distance_km, reason_code, reason_remark }
-import { handler, getCaller, serviceClient, HttpError, displayOf } from './_lib/common.js';
+import { handler, getCaller, serviceClient, HttpError, displayOf, planPaused, planPausedError } from './_lib/common.js';
 import { loadEwbConfig, nicCall, simulate } from './_lib/nic-ewb.js';
 
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
@@ -27,6 +27,7 @@ async function load(sb, caller, billIds) {
   }
   const { data: client } = await sb.from('clients').select('*').eq('id', bills[0].client_id).single();
   if (caller.profile.role !== 'admin' && client.plan_status === 'Suspended') throw new HttpError(403, 'Account suspended — contact Pree Khata');
+  if (caller.profile.role !== 'admin' && planPaused(client)) throw planPausedError();
   const { data: parties } = await sb.from('parties').select('*').eq('client_id', client.id);
   const party = (parties || []).find((p) => String(p.name).trim().toLowerCase() === String(bills[0].party_name).trim().toLowerCase()) || null;
   const names = [...new Set(bills.map((b) => b.item_name))];

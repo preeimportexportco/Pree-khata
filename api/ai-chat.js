@@ -7,7 +7,7 @@
 //     is made by the browser (free hi-IN speech), so no extra paid API key is needed.
 // Scoping: Super Admin must send client_id (the shop being viewed). Shop owners / staff are ALWAYS
 // limited to their own shop — any client_id they send is ignored.
-import { handler, getCaller, serviceClient, HttpError } from './_lib/common.js';
+import { handler, getCaller, serviceClient, HttpError, planPaused, planPausedError } from './_lib/common.js';
 import { geminiGenerate, geminiKey, geminiModels, logUsage, chargeTokens } from './_lib/gemini.js';
 
 const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
@@ -177,6 +177,7 @@ export async function resolveShop(sb, caller, body) {
   if (!client) throw new HttpError(404, 'Shop not found');
   client._gemini_default = gm;
   if (role !== 'admin' && client.plan_status === 'Suspended') throw new HttpError(403, 'Account suspended — contact Pree Khata');
+  if (role !== 'admin' && planPaused(client)) throw planPausedError();
   return client;
 }
 

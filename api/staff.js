@@ -4,7 +4,7 @@
 // body: { action: 'list'|'create'|'update'|'password'|'rename'|'disable'|'enable'|'delete', client_id?, user_id?, login_id?, password?, display_name? }
 // v11: staff made by a shop owner start BLOCKED with approval 'pending' — only the Super Admin can approve / reject
 //      ('approvals' | 'approve' | 'reject', Super Admin only). Staff made by the Super Admin are approved at once.
-import { handler, getCaller, serviceClient, HttpError, checkLoginId, checkPassword, cleanName, bannedMap, createLogin, renameLogin } from './_lib/common.js';
+import { handler, getCaller, serviceClient, HttpError, planPaused, planPausedError, checkLoginId, checkPassword, cleanName, bannedMap, createLogin, renameLogin } from './_lib/common.js';
 
 async function scope(req, body) {
   const caller = await getCaller(req);
@@ -18,9 +18,10 @@ async function scope(req, body) {
   } else if (role === 'client') {
     clientId = caller.profile.client_id; // owners can only ever touch their own shop
   } else throw new HttpError(403, 'Not allowed');
-  const { data: client } = await sb.from('clients').select('id,business_name,plan_status').eq('id', clientId).maybeSingle();
+  const { data: client } = await sb.from('clients').select('id,business_name,plan_status,plan_until').eq('id', clientId).maybeSingle();
   if (!client) throw new HttpError(404, 'Shop not found');
   if (role === 'client' && client.plan_status === 'Suspended') throw new HttpError(403, 'Account suspended — contact Pree Khata');
+  if (role === 'client' && planPaused(client)) throw planPausedError();
   return { caller, sb, client };
 }
 

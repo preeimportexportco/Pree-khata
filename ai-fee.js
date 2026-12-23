@@ -263,7 +263,10 @@
     managersOnly: true,
     async render(root) {
       const c = PK.client();
-      if (!c || !PK.canManageStaff()) { root.innerHTML = ''; return; }
+      // v17: Super Admin with no shop selected → the full AI usage report here (was a blank page)
+      if (!c && PK.isAdmin()) { root.innerHTML = `<div class="space-y-3"><div><h1 class="font-head text-3xl font-extrabold leading-none">AI Fee</h1><p class="text-sm text-slate-500 mt-1">Sab clients · har AI call ka token kharcha aur charge (shop chunkar uska page bhi dekh sakte hain)</p></div><div data-af-admin></div></div>`; return admin(root.querySelector('[data-af-admin]')); }
+      if (!c || !PK.canManageStaff()) { root.innerHTML = `<div class="${PK.cls.card} p-6 text-slate-500">Koi shop select nahi.</div>`; return; }
+      root.innerHTML = '<div class="text-slate-400 py-8 text-center">Loading…</div>';
       if (PK.loadBrand) await PK.loadBrand();
       const s = sw(c), bal = num(c.wallet_balance), isAdm = PK.isAdmin();
       let tx = [], txErr = '';
