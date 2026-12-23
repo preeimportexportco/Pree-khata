@@ -406,16 +406,19 @@
       function lineBlock(d, l, li, idx, gstOn) {
         if (l.adding) {
           const unit = l.unit || 'Piece';
+          const F = l.form || {};      // v11.3: what was typed survives a redraw
           return `<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-2 text-sm space-y-2" data-newitem="${idx}-${li}">
-            <div class="font-semibold">“${esc(l.spoken)}” stock mein nahi hai — kya aap ye item add karna chahenge?</div>
+            <div class="font-semibold">${l.extra ? '➕ Aur item — stock mein add karke bill mein jodiye' : `“${esc(l.spoken)}” stock mein nahi hai — kya aap ye item add karna chahenge?`}</div>
             <div class="text-[11px] text-slate-600"><b>"Haan"</b> / "add kar do" boliye ya <b>Save & use</b> dabaiye · <b>"Na"</b> = bill se hata do · rate aur godown pehle check kar lijiye.</div>
-            <input data-f="name" class="w-full h-9 px-2 rounded-lg border border-slate-300" value="${esc(l.spoken)}" placeholder="Item name">
+            <div class="relative"><input data-f="name" data-nl="${idx}-${li}" autocomplete="off" class="w-full h-9 px-2 rounded-lg border border-slate-300" value="${esc(l.newName ?? l.spoken)}" placeholder="Item ka naam likhiye">
+              <div data-sugg="${idx}-${li}">${suggHTML(idx, li, l.newName ?? l.spoken)}</div></div>
             <div class="grid grid-cols-2 gap-1.5">
-              <select data-f="unit" class="h-9 px-2 rounded-lg border border-slate-300">${[...new Set([unit, ...PK.C.UNITS])].map((u) => `<option>${esc(u)}</option>`).join('')}</select>
-              <input data-f="rate" type="number" min="0" step="any" class="h-9 px-2 rounded-lg border border-slate-300" placeholder="Rate ₹" value="${l.amount && (l.qty <= 1 || l.amountKind !== 'total') ? esc(l.amount) : l.amount ? esc(r2(l.amount / l.qty)) : ''}">
-              <select data-f="gst" class="h-9 px-2 rounded-lg border border-slate-300">${PK.C.GSTS.map((g) => `<option value="${g}" ${g === 18 ? 'selected' : ''}>GST ${g}%</option>`).join('')}</select>
-              <input data-f="stock" type="number" min="0" step="any" class="h-9 px-2 rounded-lg border border-slate-300" placeholder="Opening stock" value="${esc(l.qty)}">
-              <select data-f="wh" class="h-9 px-2 rounded-lg border border-slate-300 col-span-2">${S.warehouses.map((w) => `<option value="${esc(w.id)}" ${String(w.id) === String(ui.warehouse) ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>
+              <label class="col-span-2 flex items-center gap-2 text-xs text-slate-600">Bill mein qty <input data-f="qty" data-nq="${idx}-${li}" type="number" min="0" step="any" class="h-8 w-24 px-2 rounded-lg border border-slate-300" value="${esc(l.qty)}"></label>
+              <select data-f="unit" class="h-9 px-2 rounded-lg border border-slate-300">${[...new Set([F.unit || unit, ...PK.C.UNITS])].map((u) => `<option ${u === (F.unit || unit) ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>
+              <input data-f="rate" type="number" min="0" step="any" class="h-9 px-2 rounded-lg border border-slate-300" placeholder="Rate ₹" value="${F.rate !== undefined ? esc(F.rate) : l.amount && (l.qty <= 1 || l.amountKind !== 'total') ? esc(l.amount) : l.amount ? esc(r2(l.amount / l.qty)) : ''}">
+              <select data-f="gst" class="h-9 px-2 rounded-lg border border-slate-300">${PK.C.GSTS.map((g) => `<option value="${g}" ${String(g) === String(F.gst ?? 18) ? 'selected' : ''}>GST ${g}%</option>`).join('')}</select>
+              <input data-f="stock" type="number" min="0" step="any" class="h-9 px-2 rounded-lg border border-slate-300" placeholder="Opening stock" value="${esc(F.stock ?? l.qty)}">
+              <select data-f="wh" class="h-9 px-2 rounded-lg border border-slate-300 col-span-2">${S.warehouses.map((w) => `<option value="${esc(w.id)}" ${String(w.id) === String(F.wh ?? ui.warehouse) ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>
             </div>
             <div class="flex gap-1.5">${chip(`data-act="item-save" data-i="${idx}" data-l="${li}"`, 'Save & use', 'green')}${chip(`data-act="item-cancel" data-i="${idx}" data-l="${li}"`, 'Cancel', 'gray')}</div>
           </div>`;
@@ -459,7 +462,9 @@
         const total = r2(calc.reduce((s, l) => s + l.amountTotal, 0));
         const stockOk = calc.every((l) => num(l.item.stock) >= l.qty);
         return `<div class="text-[15px] space-y-2 min-w-[240px]">${head}${partyBlock(d, idx)}${d.phone ? `<div class="text-xs text-slate-500">📱 Save ke baad bill <b>${esc(d.phone)}</b> par bhejne ke liye poochhenge</div>` : ''}
+          ${m.status === 'pending' && d.lines.filter((l) => l.adding && !l.extra).length > 1 ? `<div class="rounded-xl bg-emerald-100 border border-emerald-300 px-2 py-1.5 text-sm font-semibold">🆕 ${nf(d.lines.filter((l) => l.adding && !l.extra).length)} items stock mein nahi hain — sab add karein? "Haan" boliye ya har item par Save & use.</div>` : ''}
           <div>${d.lines.map((l, li) => lineBlock(d, l, li, idx, gstOn)).join('')}</div>
+          ${m.status === 'pending' && S.warehouses.length ? `<div>${chip(`data-act="item-more" data-i="${idx}"`, '+ Aur item add karo', 'green')}</div>` : ''}
           ${linesOk ? `<div class="flex justify-between font-bold border-t border-slate-200 pt-1"><span>Kul / Total</span><span>${rs(total)}</span></div>` : ''}
           <div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Payment:</span>
             ${chip(`data-act="mode" data-m="full" data-i="${idx}"`, `${d.payMode === 'full' ? '● ' : ''}Poora mila`, d.payMode === 'full' ? 'green' : 'gray')}
@@ -512,11 +517,12 @@
             break;
           }
           case 'item-change': l.changing = true; if (!l.candidates || !l.candidates.length) l.candidates = P().matchItem(l.phrase || l.spoken, ctx().items).candidates; break;
-          case 'item-pick': l.item = S.items.find((i) => String(i.id) === a.dataset.iid) || null; l.changing = false; l.score = 1; break;
+          case 'item-pick': l.item = S.items.find((i) => String(i.id) === a.dataset.iid) || null; l.changing = false; l.adding = !l.item && l.adding; l.score = 1; if (l.item && l.extra && !l.amount) l.amount = num(l.item.rate); break;
+          case 'item-more': (d.lines = d.lines || []).push({ spoken: '', newName: '', qty: 1, unit: '', item: null, adding: true, extra: true, score: 0, candidates: [] }); break;
           case 'item-new': l.adding = true; break;
           case 'share-send': return shareSend(Number(a.dataset.i));
           case 'share-skip': m.status = 'skipped'; break;
-          case 'item-cancel': l.adding = false; break;
+          case 'item-cancel': l.adding = false; if (l.extra) d.lines.splice(Number(a.dataset.l), 1); break;
           case 'item-drop': d.lines.splice(Number(a.dataset.l), 1); if (!d.lines.length) { m.status = 'cancelled'; push({ from: 'bot', text: 'Koi item nahi bacha — entry cancel.' }); return; } break;
           case 'item-save': if (!(await saveNewItem(Number(a.dataset.i), Number(a.dataset.l)))) return; break;
           case 'kind': l.kindOverride = a.dataset.k; break;
@@ -533,6 +539,9 @@
         if (!l || !box) return false;
         const g = (f) => box.querySelector(`[data-f="${f}"]`).value;
         const row = { client_id: c.id, warehouse_id: g('wh'), name: g('name').trim(), unit: g('unit'), rate: num(g('rate')), gst_percent: num(g('gst')), stock: num(g('stock')) };
+        const q = box.querySelector('[data-f="qty"]'); if (q && num(q.value) > 0) l.qty = num(q.value);
+        const same = S.items.find((i) => String(i.name).trim().toLowerCase() === row.name.toLowerCase());
+        if (same) { l.item = same; l.adding = false; l.score = 1; if (l.amountKind !== 'total') l.amount = l.amount ?? num(same.rate); PK.toast(`${same.name} pehle se stock mein hai — wahi use kiya`); return true; }   // v11.3: no duplicate items
         if (!row.name || row.rate <= 0) { PK.toast('Item ka naam aur rate daaliye', 'warn'); const r = box.querySelector('[data-f="rate"]'); if (r) r.focus(); return false; }
         try {
           const [created] = await PK.db.run(PK.sb.from('items').insert(row).select());
@@ -542,6 +551,23 @@
           PK.toast(`${row.name} stock mein add ho gaya`); drawKpis();
           return true;
         } catch (x) { return false; }
+      }
+      /** v11.3: stock items that look like the typed name (to avoid a duplicate) */
+      function similarItems(name, max = 6) {
+        const q = String(name || '').trim(), ql = q.toLowerCase();
+        if (q.length < 2) return [];
+        return S.items.map((it) => {
+          const nl = String(it.name).toLowerCase();
+          return { it, s: Math.max(P().itemScore(q, it.name) || 0, nl === ql ? 1 : nl.startsWith(ql) ? 0.95 : nl.includes(ql) || ql.includes(nl) ? 0.85 : 0) };
+        }).filter((x) => x.s >= 0.3).sort((a, b) => b.s - a.s).slice(0, max);
+      }
+      function suggHTML(idx, li, name) {
+        const m = similarItems(name);
+        if (!m.length) return '';
+        return `<div class="mt-1 rounded-lg border border-emerald-300 bg-white shadow-sm overflow-hidden" role="listbox" aria-label="Milte-julte items">
+          <div class="px-2 py-1 text-[11px] font-semibold text-slate-600 bg-emerald-50">Milte-julte items (pehle se stock mein) — sahi ho to chuniye</div>
+          ${m.map((x) => `<button type="button" role="option" data-act="item-pick" data-i="${idx}" data-l="${li}" data-iid="${esc(x.it.id)}" class="w-full text-left px-2 py-1.5 border-t border-slate-100 hover:bg-emerald-50 flex justify-between gap-2">
+            <span class="font-semibold min-w-0 break-words">${esc(x.it.name)}</span><span class="text-[11px] text-slate-500 text-right flex-none max-w-[55%]">${rs(x.it.rate)} / ${esc(x.it.unit || '')} · stock ${nf(x.it.stock)} · ${Math.round(x.s * 100)}%</span></button>`).join('')}</div>`;
       }
       const ADD_RE = /(^|[^a-z])(add|ad|jod|jodo|jodd|daal|daalo|dalo|save)([^a-z]|$)|ऐड|एड|जोड़|जोड|सेव/i;
       /** v11.1: "nahi" to a new item → take it off the bill (the rest of the bill stays) */
@@ -639,6 +665,11 @@
         }
         // v10.5: "haan" on a bill that still has a new item → add the item first, then show the bill again
         if (yes && m.kind === 'confirm' && m.data.intent === 'sale') {
+          // an empty "+ Aur item" row the user didn't fill → just drop it
+          const before = m.data.lines.length;
+          m.data.lines = m.data.lines.filter((l) => !(l.extra && l.adding && !String(l.newName || '').trim()));
+          if (!m.data.lines.length) { push({ from: 'bot', text: 'Bill mein koi item nahi hai.' }); drawMsgs(); return; }
+          if (m.data.lines.length !== before) drawMsgs();          // rows renumbered → redraw (typed values are kept in l.form)
           const adds = m.data.lines.map((l, li) => (l.adding ? li : -1)).filter((li) => li >= 0);
           if (adds.length) {
             for (const li of adds) if (!(await saveNewItem(idx, li))) { push({ from: 'bot', text: `“${m.data.lines[li].spoken}” ka rate likhiye, phir “Save & use” dabaiye.` }); drawMsgs(); return; }
@@ -887,7 +918,7 @@
           if (d.intent === 'payment') return `${d.party.match ? d.party.match.name : 'Party'} se ${nf(num(d.amount))} rupaye ka payment. Save karne ke liye haan boliye.`;
           const linesOk = d.lines.length && d.lines.every((l) => l.item && !l.changing && !l.adding);
           const pn = d.party.match ? d.party.match.name : d.party.newName || '';
-          const fresh = d.lines.filter((l) => l.adding).map((l) => l.spoken);
+          const fresh = d.lines.filter((l) => l.adding && !l.extra).map((l) => l.spoken);
           if (fresh.length) return `${fresh.join(' aur ')} stock mein nahi hai. Kya aap ye item add karna chahenge? Haan ya na boliye.`;
           const pick = d.lines.filter((l) => !l.item || l.changing).map((l) => l.spoken);
           if (pick.length) return `${pick.join(' aur ')} ke liye card par item chuniye, ya naya item add kariye.`;
@@ -984,6 +1015,14 @@
       const onEdit = (e) => {
         const t = e.target;
         if (t.dataset.baF !== undefined) return PK.botActions.input(t, env);
+        if (t.dataset.nl !== undefined) {   // v11.3: new-item name → matching stock items drop down
+          const [mi, li] = t.dataset.nl.split('-').map(Number), l = chats[key][mi] && chats[key][mi].data.lines[li];
+          if (l) l.newName = t.value;
+          const box = msgsEl.querySelector(`[data-sugg="${t.dataset.nl}"]`); if (box) box.innerHTML = suggHTML(mi, li, t.value);
+        }
+        { const box = t.dataset.f && t.closest('[data-newitem]');
+          if (box) { const [mi, li] = box.dataset.newitem.split('-').map(Number), l = chats[key][mi] && chats[key][mi].data.lines[li]; if (l) (l.form = l.form || {})[t.dataset.f] = t.value; } }
+        if (t.dataset.nq !== undefined) { const [mi, li] = t.dataset.nq.split('-').map(Number), l = chats[key][mi] && chats[key][mi].data.lines[li]; if (l && num(t.value) > 0) l.qty = num(t.value); }
         if (t.dataset.sharephone !== undefined) { const m = chats[key][Number(t.dataset.sharephone)]; if (m && m.data) m.data.phone = String(t.value).replace(/[^\d+]/g, ''); }
         if (t.dataset.sharekeep !== undefined) { const m = chats[key][Number(t.dataset.sharekeep)]; if (m && m.data) m.data.keep = t.checked; }
         if (t.dataset.pamt !== undefined) { const m = chats[key][Number(t.dataset.pamt)]; if (m && m.data) m.data.amount = num(t.value); }
