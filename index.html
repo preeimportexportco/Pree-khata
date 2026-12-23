@@ -36,6 +36,7 @@
     body { margin: 0; font-family: var(--pk-font); background: var(--pk-bg); color: rgb(var(--pk-text)); overflow-x: clip; }
     * { min-width: 0; }
     #sidebar { background: var(--pk-sidebar) !important; border-color: var(--pk-border) !important; }
+    @media (max-width: 1023px) { #brand-logo { flex: 1 1 auto; min-width: 0; } #brand-logo > span { max-width: 100% !important; } }   /* v11.1: room for the ‹ close arrow */
     #app-shell > header { background: color-mix(in srgb, var(--pk-card) 92%, transparent) !important; border-color: var(--pk-border) !important; }
     .bg-white { background-color: var(--pk-card) !important; }
     .bg-slate-50, .bg-slate-100 { background-color: var(--pk-surface) !important; }
@@ -107,6 +108,9 @@
           <div id="brand-name" class="font-head font-extrabold text-lg">Pree Khata</div>
           <div class="text-[11px] text-slate-500">Billing · Stock · E-Way Bill</div>
         </div>
+        <button id="side-close" type="button" class="lg:hidden ml-auto flex-none w-10 h-10 grid place-items-center rounded-xl text-slate-600 hover:bg-slate-100 border border-slate-200" aria-label="Close menu" aria-controls="sidebar">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
       </div>
       <nav class="flex-1 overflow-y-auto p-3 space-y-1">
         <button data-view="bot" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>Dashboard</button>
@@ -143,7 +147,7 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
             <span id="bell-count" class="hidden absolute top-1.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[11px] font-bold grid place-items-center"></span>
           </button>
-          <div id="bell-panel" class="hidden absolute right-0 top-12 w-80 max-w-[92vw] bg-white border border-slate-200 rounded-2xl shadow-xl z-50"></div>
+          <div id="bell-panel" class="hidden fixed left-3 right-3 top-[4.25rem] sm:absolute sm:left-auto sm:right-0 sm:top-12 sm:w-80 max-h-[70vh] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-xl z-50"></div>
         </div>
         <div id="user-pill" class="flex items-center gap-2 pl-1 pr-1 sm:pr-2 h-11 rounded-full bg-slate-100">
           <span id="user-avatar" class="w-9 h-9 rounded-full bg-wa text-white grid place-items-center text-sm font-bold">?</span>
