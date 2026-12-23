@@ -239,6 +239,16 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v11.2 — speed, accessibility, SEO (PageSpeed)
+
+- All app scripts load with `defer` (same order) — the page paints before the JS runs. `theme.js` stays first so there is no colour flash.
+- Hindi font (Mukta) is added by `theme.js` instead of a blocking `<link>`; preconnect to fonts.gstatic.com.
+- Logo: 450 px WebP (13 KB, was 30 KB), preloaded with high priority, fixed width/height (no layout shift).
+- Grey hint text is darkened automatically when a theme makes it unreadable (contrast ≥ 4.6:1).
+- `<meta name="description">` for Google.
+- Long browser cache only for files that never change: `vendor/` (1 year), `brand/` and `icons/` (1 day + 7 days stale-while-revalidate). App JS/CSS still revalidate on every visit, so updates reach phones at once.
+- Local Lighthouse 13.9 (mobile): Performance 57 → 90, Accessibility 95 → 100, SEO 91 → 100; FCP 6.5 s → 1.2 s, LCP 7.2 s → 1.5 s.
+
 ## v11.1 — phone fixes + new item by voice
 
 - Notification popup fits phone screens (no longer cut off on the left).
