@@ -239,6 +239,13 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v11.1 — phone fixes + new item by voice
+
+- Notification popup fits phone screens (no longer cut off on the left).
+- Side menu on phones has a **‹** button next to the logo to close it.
+- New item on a bill: the card and the voice ask "**Kya aap ye item add karna chahenge? Haan ya na boliye.**" — "haan" / "add kar diya" / "item add karo" / "जोड़ दो" adds it, "na" takes it off the bill. The question also opens when the only guess is a weak (< 60%) match.
+- No SQL needed.
+
 ## v11 — staff approval + AI Fee
 
 Run **`supabase/v11-upgrade.sql`** once (Supabase → SQL Editor). It changes no existing rates, balances or staff.

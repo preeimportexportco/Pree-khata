@@ -407,8 +407,8 @@
         if (l.adding) {
           const unit = l.unit || 'Piece';
           return `<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-2 text-sm space-y-2" data-newitem="${idx}-${li}">
-            <div class="font-semibold">“${esc(l.spoken)}” stock mein nahi hai — naya item add karein?</div>
-            <div class="text-[11px] text-slate-600">Rate aur godown check karke <b>Save & use</b> dabaiye (ya "haan" boliye) · galat naam ho to Cancel.</div>
+            <div class="font-semibold">“${esc(l.spoken)}” stock mein nahi hai — kya aap ye item add karna chahenge?</div>
+            <div class="text-[11px] text-slate-600"><b>"Haan"</b> / "add kar do" boliye ya <b>Save & use</b> dabaiye · <b>"Na"</b> = bill se hata do · rate aur godown pehle check kar lijiye.</div>
             <input data-f="name" class="w-full h-9 px-2 rounded-lg border border-slate-300" value="${esc(l.spoken)}" placeholder="Item name">
             <div class="grid grid-cols-2 gap-1.5">
               <select data-f="unit" class="h-9 px-2 rounded-lg border border-slate-300">${[...new Set([unit, ...PK.C.UNITS])].map((u) => `<option>${esc(u)}</option>`).join('')}</select>
@@ -543,11 +543,20 @@
           return true;
         } catch (x) { return false; }
       }
+      const ADD_RE = /(^|[^a-z])(add|ad|jod|jodo|jodd|daal|daalo|dalo|save)([^a-z]|$)|ऐड|एड|जोड़|जोड|सेव/i;
+      /** v11.1: "nahi" to a new item → take it off the bill (the rest of the bill stays) */
+      function dropNew(idx) {
+        const m = chats[key][idx], gone = m.data.lines.filter((l) => l.adding).map((l) => l.spoken);
+        m.data.lines = m.data.lines.filter((l) => !l.adding);
+        if (!m.data.lines.length) { m.status = 'cancelled'; drawMsgs(); push({ from: 'bot', text: `Theek hai — ${gone.join(', ')} add nahi kiya. Bill cancel.` }); return; }
+        drawMsgs();
+        push({ from: 'bot', text: `Theek hai — “${gone.join('”, “')}” add nahi kiya, bill se hata diya. Baaki bill check karke "haan" boliye.` });
+      }
       /** v10.5: goods not in stock and with no close match → open the "add new item" form straight away */
       function prepNew(d) {
         for (const x of chats[key]) if (x.kind === 'sharecard' && x.status === 'pending') x.status = 'skipped';     // a new bill → the old "bhejun?" is closed
         if (!d || d.intent !== 'sale' || !S.warehouses.length) return d;
-        for (const l of d.lines) if (!l.item && !(l.candidates || []).length) l.adding = true;
+        for (const l of d.lines) if (!l.item && !(l.candidates || []).some((x) => num(x.score) >= 0.6)) l.adding = true;   // v11.1: a weak guess (< 60%) doesn't stop the "add karna chahenge?" question
         return d;
       }
       const lineKey = (l) => (l.item ? `id:${l.item.id}` : `n:${String(l.spoken || '').toLowerCase().replace(/[^a-z0-9]/g, '')}`);
@@ -879,7 +888,7 @@
           const linesOk = d.lines.length && d.lines.every((l) => l.item && !l.changing && !l.adding);
           const pn = d.party.match ? d.party.match.name : d.party.newName || '';
           const fresh = d.lines.filter((l) => l.adding).map((l) => l.spoken);
-          if (fresh.length) return `${fresh.join(' aur ')} stock mein nahi hai. Naya item add karna hai? Card par rate check kariye aur Save dabaiye, ya haan boliye.`;
+          if (fresh.length) return `${fresh.join(' aur ')} stock mein nahi hai. Kya aap ye item add karna chahenge? Haan ya na boliye.`;
           const pick = d.lines.filter((l) => !l.item || l.changing).map((l) => l.spoken);
           if (pick.length) return `${pick.join(' aur ')} ke liye card par item chuniye, ya naya item add kariye.`;
           if (!linesOk || !pn) return 'Bill ke liye party chunni hai. Card dekhiye.';
@@ -924,6 +933,12 @@
           } }
         // "inhone payment poora kiya" / "300 udhaar hai" (no goods in the sentence)
         if (pp && !saleLines(text) && await payStatement(pp, text)) return;
+        // v11.1: a new item waits on the bill → "add kar diya" / "item add karo" / "haan" adds it · "nahi" takes it off the bill
+        { const pi = pendingIdx(), pm = pi >= 0 ? chats[key][pi] : null;
+          if (pm && pm.kind === 'confirm' && pm.data.intent === 'sale' && pm.data.lines.some((l) => l.adding)) {
+            if (yn === 'yes' || (ADD_RE.test(text) && !saleLines(text))) { await decide(pi, true); return; }
+            if (yn === 'no') { dropNew(pi); return; }
+          } }
         // "haan" / "haan save karo" / "kar do" / "theek hai" … · "nahi" / "mat karo" / "rehne do" …
         if (yn) {
           const p = pendingIdx();

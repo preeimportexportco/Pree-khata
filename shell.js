@@ -18,7 +18,7 @@
   }
   document.addEventListener('click', (e) => {
     if (e.target.closest('#menu-btn')) setDrawer(true);
-    else if (e.target.closest('#side-overlay')) setDrawer(false);
+    else if (e.target.closest('#side-overlay') || e.target.closest('#side-close')) setDrawer(false);
   });
   PK.on('nav:click', () => setDrawer(false));
 
