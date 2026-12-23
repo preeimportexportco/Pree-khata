@@ -97,6 +97,9 @@
     if (c) {
       const low = S.items.filter((i) => num(i.stock) < PK.C.LOW_STOCK);
       if (low.length) out.push({ tone: 'amber', title: `${low.length} item ka stock kam hai`, sub: low.slice(0, 3).map((i) => i.name).join(', '), go: 'stock' });
+      { const pi = PK.planDays ? PK.planDays.info(c) : { state: 'none' };
+        if (pi.state === 'paused') out.push({ tone: 'red', title: 'Plan ke din khatam — service ruki hui', sub: PK.isAdmin() ? `${c.business_name} · 📅 Days dijiye` : 'Pree Khata team se renew karaiye', go: PK.isAdmin() ? 'admin' : null });
+        else if (pi.state === 'soon') out.push({ tone: 'amber', title: `Plan ${pi.daysLeft} din mein khatam`, sub: PK.isAdmin() ? c.business_name : 'Pree Khata team se renew karaiye', go: PK.isAdmin() ? 'admin' : null }); }
       if (c.plan_status && c.plan_status !== 'Active') out.push({ tone: c.plan_status === 'Suspended' ? 'red' : 'amber', title: `Plan: ${c.plan_status}`, sub: PK.isAdmin() ? c.business_name : 'Pree Khata team se sampark kariye', go: PK.isAdmin() ? 'admin' : null });
       try {
         const [gte, lt] = PK.dateBounds(PK.u.addDays(PK.u.today(), -29), PK.u.today());
@@ -108,6 +111,11 @@
       } catch (e) { /* ignore */ }
     } else if (PK.isAdmin()) {
       const due = S.clients.filter((x) => x.plan_status === 'Payment Due');
+      if (PK.planDays) {
+        const ps = S.clients.filter((x) => PK.planDays.info(x).state === 'paused'), sn = S.clients.filter((x) => PK.planDays.info(x).state === 'soon');
+        if (ps.length) out.push({ tone: 'red', title: `${ps.length} client ka plan khatam — service ruki`, sub: ps.slice(0, 3).map((x) => x.business_name).join(', '), go: 'admin' });
+        if (sn.length) out.push({ tone: 'amber', title: `${sn.length} client ka plan 5 din mein khatam`, sub: sn.slice(0, 3).map((x) => `${x.business_name} (${PK.planDays.info(x).daysLeft} din)`).join(', '), go: 'admin' });
+      }
       if (due.length) out.push({ tone: 'amber', title: `${due.length} client ka payment due`, sub: due.slice(0, 3).map((x) => x.business_name).join(', '), go: 'admin' });
       if (!S.clients.length) out.push({ tone: 'blue', title: 'Pehla client add kariye', sub: 'Super Admin Panel → + Add Client', go: 'admin' });
     }

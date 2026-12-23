@@ -12,7 +12,7 @@
   /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
      loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
      1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
-  const BUILD = '16';
+  const BUILD = '17';
   if (window.PK_BUILD !== BUILD) {
     try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
   }
@@ -108,6 +108,7 @@
       const due = clients.filter((c) => c.plan_status === 'Payment Due').length;
       const trial = clients.filter((c) => c.plan_status === 'Trial').length;
       const susp = clients.filter((c) => c.plan_status === 'Suspended').length;
+      const paused = PK.planDays ? clients.filter((c) => PK.planDays.info(c).state === 'paused').length : 0, soon = PK.planDays ? clients.filter((c) => PK.planDays.info(c).state === 'soon').length : 0;
       const sc = PK.state.supportCard || {};
       const sp = PK.state.speak || { enabled: false, rate: 0.05, gst: 18, greeting: '' };
       const v8 = clients.length === 0 || clients[0].speak_enabled !== undefined;      // v8-upgrade.sql installed?
@@ -125,7 +126,7 @@
         <div id="ad-approvals"></div>
         ${loginErr ? `<div class="${PK.cls.card} p-4 !border-amber-300 !bg-amber-50 text-sm text-amber-900 flex flex-wrap items-center gap-3"><div class="flex-1"><b>Server se logins load nahi hue:</b> ${esc(loginErr)}</div><button data-check class="${PK.cls.btnSm} bg-white border border-amber-300">Run server check</button></div>` : ''}
         ${sub('m-kpi', 'Summary', 'Clients, aaj ke bills aur sale', `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            ${kpi('Clients', nf(clients.length), `${nf(active)} Active (paid) · ${nf(trial)} Trial${due ? ` · ${nf(due)} Due` : ''}${susp ? ` · ${nf(susp)} Suspended` : ''}`, 'text-emerald-700')}
+            ${kpi('Clients', nf(clients.length), `${nf(active)} Active (paid) · ${nf(trial)} Trial${due ? ` · ${nf(due)} Due` : ''}${susp ? ` · ${nf(susp)} Suspended` : ''}${paused ? ` · ${nf(paused)} paused (din khatam)` : ''}${soon ? ` · ${nf(soon)} jaldi khatam` : ''}`, 'text-emerald-700')}
             ${kpi('Bills Today', nf(tot.bToday), 'Sab clients milake')}
             ${kpi('Sale Today', rs(tot.sToday), 'Sab clients milake')}
             ${kpi('AI Usage (wallet)', rs(ai.spent + ai.spkSpent), `${nf(ai.msgs)} AI msg · ${nf(ai.spk)} spoken · 30 din`, 'text-amber-700')}</div>`)}
@@ -221,7 +222,7 @@
           <tbody>${list.map((c) => { const s = stats[c.id] || { b30: 0, bToday: 0, sToday: 0 }; const qt = PK.plans.quote(c, usersOf(c)); const aiC = ai.by[String(c.id)] || { msgs: 0 }; return `
             <tr class="border-b border-slate-100">
               <td class="${PK.cls.td} min-w-[190px]"><div class="flex items-center gap-3">${PK.logoHTML(c, 40)}<div><div class="font-semibold">${esc(c.business_name)}</div><div class="text-xs text-slate-500">${esc(c.owner_name || '—')}</div></div></div></td>
-              <td class="${PK.cls.td}"><select data-plan="${esc(c.id)}" class="h-9 border border-slate-300 rounded-lg px-2 bg-white text-sm">${PK.C.PLANS.concat(PK.C.PLANS.includes(c.plan_status) || !c.plan_status ? [] : [c.plan_status]).map((p) => `<option ${p === c.plan_status ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select><div class="mt-1">${PK.planBadge(c.plan_status)}</div></td>
+              <td class="${PK.cls.td}"><select data-plan="${esc(c.id)}" class="h-9 border border-slate-300 rounded-lg px-2 bg-white text-sm">${PK.C.PLANS.concat(PK.C.PLANS.includes(c.plan_status) || !c.plan_status ? [] : [c.plan_status]).map((p) => `<option ${p === c.plan_status ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select><div class="mt-1">${PK.planBadge(c.plan_status)}</div>${PK.planDays ? PK.planDays.cellHTML(c) : ''}</td>
               <td class="${PK.cls.td}"><button data-gst="${esc(c.id)}" role="switch" aria-checked="${!!c.gst_enabled}" class="w-14 h-8 rounded-full relative ${c.gst_enabled ? 'bg-wa' : 'bg-slate-300'}" aria-label="GST for ${esc(c.business_name)}"><span class="absolute top-1 w-6 h-6 rounded-full bg-white shadow transition-all ${c.gst_enabled ? 'left-7' : 'left-1'}"></span></button><div class="text-xs text-slate-500 mt-1">${c.gst_enabled ? 'ON' : 'OFF'}</div></td>
               <td class="${PK.cls.td}"><div class="flex flex-col gap-1.5 text-[11px] text-slate-500"><span class="flex items-center gap-1.5">${swBtn('', c.ai_enabled !== false, `AI chat ${c.business_name}`, `data-cai="${esc(c.id)}" ${v8 ? '' : 'disabled'}`)}AI</span><span class="flex items-center gap-1.5">${swBtn('', c.speak_enabled !== false, `AI Speaking ${c.business_name}`, `data-cspk="${esc(c.id)}" ${v8 ? '' : 'disabled'}`)}Speak</span></div></td>
               <td class="${PK.cls.td}">${(() => { const l = logins[String(c.id)]; return l
@@ -318,6 +319,7 @@
       $('#ad-q').oninput = PK.u.debounce((e) => { A.q = e.target.value; PK.show('admin'); }, 400);
       $('#ad-add').onclick = () => clientForm(null);
       root.querySelectorAll('[data-plan]').forEach((s) => (s.onchange = () => setPlan(s.dataset.plan, s.value)));
+      root.querySelectorAll('[data-pdays]').forEach((b) => (b.onclick = () => PK.planDays.form(find(b.dataset.pdays), () => PK.show('admin'))));
       root.querySelectorAll('[data-gst]').forEach((b) => (b.onclick = () => PK.toggleGst(b.dataset.gst)));
       root.querySelectorAll('[data-wallet]').forEach((b) => (b.onclick = () => PK.walletAdjust(find(b.dataset.wallet), () => PK.show('admin'))));
       $('#ad-plans').onclick = () => plansEditor();

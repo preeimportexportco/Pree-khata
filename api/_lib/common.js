@@ -151,6 +151,10 @@ export function send(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 
+/* v15: plan days over → the shop is paused until the Super Admin gives more days */
+export const planPaused = (c) => !!(c && c.plan_until && new Date(c.plan_until).getTime() <= Date.now());
+export const planPausedError = () => Object.assign(new HttpError(403, 'Plan ke din khatam — service ruki hui hai. Pree Khata team se renew karaiye.'), { code: 'PLAN_EXPIRED' });
+
 /* ---------------- v9 security: origin check · request limits · server error log ---------------- */
 const extraOrigins = () => String(process.env.PK_ALLOWED_ORIGINS || '').split(',').map((s) => s.trim().toLowerCase().replace(/\/+$/, '')).filter(Boolean);
 /** Browsers always send Origin on POST. A different site calling our API is refused (CSRF / abuse guard). */
