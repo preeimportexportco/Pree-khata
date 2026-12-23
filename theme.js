@@ -45,6 +45,8 @@ window.PK = window.PK || {};
     p.primaryLight = okHex(p.primaryLight) ? p.primaryLight : mix(p.primary, '#ffffff', 0.4);
     p.dark = lum(p.bg) < 0.18;
     p.muted = mix(p.text, p.bg, p.dark ? 0.42 : 0.45);
+    // v11.2: grey hint text must stay readable (WCAG 4.5:1 on cards and page) — darken only if a theme makes it too light
+    for (let t = p.dark ? 0.42 : 0.45; t > 0 && (contrast(p.muted, p.card) < 4.6 || contrast(p.muted, p.bg) < 4.6);) { t = Math.max(0, t - 0.03); p.muted = mix(p.text, p.bg, t); }
     p.border = mix(p.text, p.card, p.dark ? 0.84 : 0.88);
     p.surface = mix(p.text, p.card, p.dark ? 0.93 : 0.955);
     p.bubble = mix(p.primary, p.card, 0.82);
@@ -52,6 +54,13 @@ window.PK = window.PK || {};
     return p;
   }
 
+  /* v11.2: Hindi font (Mukta) — added from here so it never blocks the first paint */
+  function mukta() {
+    if (document.getElementById('pk-mukta')) return;
+    const l = document.createElement('link'); l.id = 'pk-mukta'; l.rel = 'stylesheet';
+    l.href = 'https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&display=swap';
+    document.head.appendChild(l);
+  }
   function setLink(id, href) {
     let el = document.getElementById(id);
     if (!href) { if (el) el.remove(); return; }
@@ -122,4 +131,5 @@ window.PK = window.PK || {};
   PK.theme = { THEMES, FONTS, DEFAULT, apply, normalize, palette, okHex, current: DEFAULT };
   // instant apply from cache (no colour flash on reload); the real settings load right after
   try { const c = JSON.parse(localStorage.getItem('pk.appearance') || 'null'); apply(c || DEFAULT, { cache: false }); } catch (e) { apply(DEFAULT, { cache: false }); }
+  mukta();
 })(window.PK);
