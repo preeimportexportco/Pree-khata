@@ -293,7 +293,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h2 class="font-head text-lg font-bold">Live Bills <span class="text-xs font-body text-emerald-600 align-middle" id="wb-live"></span></h2>
               <div class="flex gap-2 flex-wrap">
-                <input id="wb-bsearch" class="${PK.cls.input} !h-10 max-w-[200px]" placeholder="Party / item / staff" value="${esc(ui.billsSearch)}">
+                <input id="wb-bsearch" data-ta="bill" autocomplete="off" class="${PK.cls.input} !h-10 max-w-[200px]" placeholder="Party / item / staff" value="${esc(ui.billsSearch)}">
                 <select id="wb-bfilter" class="h-10 border border-slate-300 rounded-xl px-2 bg-white"><option value="today">Aaj / Today</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
               </div>
             </div>
@@ -400,7 +400,7 @@
           <div>${p.spoken ? `Party <b>“${esc(p.spoken)}”</b> pakki nahi — chuniye:` : 'Party ka naam nahi mila — chuniye ya likhiye:'}</div>
           <div class="flex flex-wrap gap-1.5">${cands.map((cnd) => chip(`data-act="party-pick" data-i="${idx}" data-pid="${esc(cnd.party.id)}"`, `${esc(cnd.party.name)} · ${Math.round(cnd.score * 100)}%`)).join('')}
             ${p.spoken ? chip(`data-act="party-new" data-i="${idx}"`, `+ Nayi party “${esc(p.spoken)}”`, 'green') : ''}</div>
-          <div class="flex gap-1.5"><input data-party-input="${idx}" class="flex-1 h-9 px-2 rounded-lg border border-slate-300 text-sm" placeholder="Party ka naam"><button type="button" data-act="party-typed" data-i="${idx}" class="${PK.cls.btnSm} bg-white border border-slate-300">OK</button></div>
+          <div class="flex gap-1.5"><div class="relative flex-1" data-ta-host><input data-party-input="${idx}" data-ta="party" autocomplete="off" class="w-full h-9 px-2 rounded-lg border border-slate-300 text-sm" placeholder="Party ka naam — likhte hi list aayegi"></div><button type="button" data-act="party-typed" data-i="${idx}" class="${PK.cls.btnSm} bg-white border border-slate-300">OK</button></div>
         </div>`;
       }
       function lineBlock(d, l, li, idx, gstOn) {
@@ -410,7 +410,7 @@
           return `<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-2 text-sm space-y-2" data-newitem="${idx}-${li}">
             <div class="font-semibold">${l.extra ? '➕ Aur item — stock mein add karke bill mein jodiye' : `“${esc(l.spoken)}” stock mein nahi hai — kya aap ye item add karna chahenge?`}</div>
             <div class="text-[11px] text-slate-600"><b>"Haan"</b> / "add kar do" boliye ya <b>Save & use</b> dabaiye · <b>"Na"</b> = bill se hata do · rate aur godown pehle check kar lijiye.</div>
-            <div class="relative"><input data-f="name" data-nl="${idx}-${li}" autocomplete="off" class="w-full h-9 px-2 rounded-lg border border-slate-300" value="${esc(l.newName ?? l.spoken)}" placeholder="Item ka naam likhiye">
+            <div class="relative" data-ta-host><input data-f="name" data-nl="${idx}-${li}" data-ta="item" autocomplete="off" class="w-full h-9 px-2 rounded-lg border border-slate-300" value="${esc(l.newName ?? l.spoken)}" placeholder="Item ka naam likhiye">
               <div data-sugg="${idx}-${li}">${suggHTML(idx, li, l.newName ?? l.spoken)}</div></div>
             <div class="grid grid-cols-2 gap-1.5">
               <label class="col-span-2 flex items-center gap-2 text-xs text-slate-600">Bill mein qty <input data-f="qty" data-nq="${idx}-${li}" type="number" min="0" step="any" class="h-8 w-24 px-2 rounded-lg border border-slate-300" value="${esc(l.qty)}"></label>
@@ -418,7 +418,8 @@
               <input data-f="rate" type="number" min="0" step="any" class="h-9 px-2 rounded-lg border border-slate-300" placeholder="Rate ₹" value="${F.rate !== undefined ? esc(F.rate) : l.amount && (l.qty <= 1 || l.amountKind !== 'total') ? esc(l.amount) : l.amount ? esc(r2(l.amount / l.qty)) : ''}">
               <select data-f="gst" class="h-9 px-2 rounded-lg border border-slate-300">${PK.C.GSTS.map((g) => `<option value="${g}" ${String(g) === String(F.gst ?? 18) ? 'selected' : ''}>GST ${g}%</option>`).join('')}</select>
               <input data-f="stock" type="number" min="0" step="any" class="h-9 px-2 rounded-lg border border-slate-300" placeholder="Opening stock" value="${esc(F.stock ?? l.qty)}">
-              <select data-f="wh" class="h-9 px-2 rounded-lg border border-slate-300 col-span-2">${S.warehouses.map((w) => `<option value="${esc(w.id)}" ${String(w.id) === String(F.wh ?? ui.warehouse) ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>
+              ${(() => { const wid = String(F.wh ?? (ui.warehouse && ui.warehouse !== 'all' ? ui.warehouse : (S.warehouses[0] || {}).id) ?? ''), wn = (S.warehouses.find((w) => String(w.id) === wid) || {}).name || '';
+                return `<div class="relative col-span-2" data-ta-host><input data-f="whname" data-nw="${idx}-${li}" data-ta="wh" autocomplete="off" class="w-full h-9 px-2 rounded-lg border border-slate-300" placeholder="Godown — likhiye ya chuniye" value="${esc(F.whname ?? wn)}"><input type="hidden" data-f="wh" value="${esc(wid)}"></div>`; })()}
             </div>
             <div class="flex gap-1.5">${chip(`data-act="item-save" data-i="${idx}" data-l="${li}"`, 'Save & use', 'green')}${chip(`data-act="item-cancel" data-i="${idx}" data-l="${li}"`, 'Cancel', 'gray')}</div>
           </div>`;
@@ -496,6 +497,8 @@
       }
 
       msgsEl.addEventListener('click', async (e) => {
+        const bs = e.target.closest('[data-bill-share]');
+        if (bs) { const bm = chats[key][Number(bs.dataset.billShare)]; if (bm && bm.data && bm.data.bill) askShare(bm.data.bill, null); return; }
         const ba = e.target.closest('[data-ba]'); if (ba) return PK.botActions.click(ba, env);
         const pf = e.target.closest('[data-pfill]'); if (pf) { const inp = msgsEl.querySelector(`[data-payamt="${pf.dataset.pfill}"]`); if (inp) { inp.value = pf.dataset.v; inp.focus(); } return; }
         const pc = e.target.closest('[data-paycon]'); if (pc) return confirmPayCard(Number(pc.dataset.paycon));
@@ -522,6 +525,9 @@
           case 'item-more': (d.lines = d.lines || []).push({ spoken: '', newName: '', qty: 1, unit: '', item: null, adding: true, extra: true, score: 0, candidates: [] }); break;
           case 'item-new': l.adding = true; break;
           case 'share-send': return shareSend(Number(a.dataset.i));
+          case 'share-last': { d.phone = d.last; const inp = msgsEl.querySelector(`[data-sharephone="${a.dataset.i}"]`); if (inp) inp.value = d.last; d.keep = !!d.partyId && d.last !== d.own; break; }
+          case 'share-open': { const w = window.open('', '_blank'); const u = await pdfLink(d); if (u && w) w.location.href = u; else if (w) { w.close(); PK.toast(d.pdfErr || 'PDF link nahi bana', 'error'); } return; }
+          case 'share-file': return shareFile(Number(a.dataset.i));
           case 'share-skip': m.status = 'skipped'; break;
           case 'item-cancel': l.adding = false; if (l.extra) d.lines.splice(Number(a.dataset.l), 1); break;
           case 'item-drop': d.lines.splice(Number(a.dataset.l), 1); if (!d.lines.length) { m.status = 'cancelled'; push({ from: 'bot', text: 'Koi item nahi bacha — entry cancel.' }); return; } break;
@@ -539,6 +545,10 @@
         const box = msgsEl.querySelector(`[data-newitem="${idx}-${li}"]`);
         if (!l || !box) return false;
         const g = (f) => box.querySelector(`[data-f="${f}"]`).value;
+        { const wn = String((box.querySelector('[data-f="whname"]') || {}).value || '').trim().toLowerCase(), h = box.querySelector('[data-f="wh"]');   // v12.1: godown typed by name
+          const w = S.warehouses.find((x) => String(x.name).toLowerCase() === wn) || (wn ? S.warehouses.find((x) => String(x.name).toLowerCase().startsWith(wn)) : null);
+          if (w && h) h.value = String(w.id);
+          if (!S.warehouses.some((x) => String(x.id) === String(h && h.value))) { PK.toast('Godown chuniye (list mein se)', 'warn'); const wi = box.querySelector('[data-f="whname"]'); if (wi) wi.focus(); return false; } }
         const row = { client_id: c.id, warehouse_id: g('wh'), name: g('name').trim(), unit: g('unit'), rate: num(g('rate')), gst_percent: num(g('gst')), stock: num(g('stock')) };
         const q = box.querySelector('[data-f="qty"]'); if (q && num(q.value) > 0) l.qty = num(q.value);
         const same = S.items.find((i) => String(i.name).trim().toLowerCase() === row.name.toLowerCase());
@@ -592,24 +602,39 @@
       const SHARE_OK = new Set('haan han haa ha ji yes ok okay theek thik is isi iss yeh ye wo number nambar no mobile phone whatsapp par pe per pr bhejo bhej bhejdo bhejna bhejiye dijiye do de dena karo kar kardo send bill hai h ka ke ki unka inka mera'.split(' '));
       const digits10 = (v) => { const d = String(v || '').replace(/\D/g, '').replace(/^(?:91|0)(?=\d{10}$)/, ''); return /^[6-9]\d{9}$/.test(d) ? d : ''; };
       const sayDigits = (d) => String(d).split('').join(' ');
+      const LAST = () => `pk.lastwa.${c.id}`;
+      const lastNo = () => { try { return digits10(localStorage.getItem(LAST())); } catch (e) { return ''; } };
+      const rememberNo = (ph) => { try { localStorage.setItem(LAST(), ph); } catch (e) { /* private mode */ } };
+      /** v12.1: signed PDF link for a bill (made once, kept on the card) */
+      async function pdfLink(d) {
+        if (d.pdfUrl) return d.pdfUrl;
+        if (!d.pdfJob) d.pdfJob = PK.api('bill-pdf', { action: 'link', invoice_no: d.bill.invoice_no, client_id: String(c.id) }).then((r) => (d.pdfUrl = r.url)).catch((e) => { d.pdfErr = e.message; d.pdfJob = null; return ''; });
+        return d.pdfJob;
+      }
       function askShare(bill, phone) {
         if (!bill || !bill.invoice_no) return;
         const party = S.parties.find((p) => p.name === bill.party_name) || null;
         const own = digits10(party && party.phone), ph = digits10(phone) || own;
-        push({ from: 'bot', kind: 'sharecard', status: 'pending', data: { bill, phone: ph, partyId: party ? party.id : null, own, keep: !!ph && ph !== own } });
+        const m = { from: 'bot', kind: 'sharecard', status: 'pending', data: { bill, phone: ph, partyId: party ? party.id : null, own, keep: !!ph && ph !== own, last: lastNo() } };
+        push(m);
+        pdfLink(m.data);                           // ready before the tap → WhatsApp opens at once
       }
       function shareCardHTML(m, idx) {
         const d = m.data, b = d.bill;
-        if (m.status === 'done') return `<p class="text-[15px]">✅ Bill <b class="font-mono">${esc(b.invoice_no)}</b> WhatsApp par bheja — ${esc(d.phone)}</p>`;
+        if (m.status === 'done') return `<p class="text-[15px]">✅ Bill <b class="font-mono">${esc(b.invoice_no)}</b> ${d.how === 'file' ? 'PDF file share kiya' : `PDF WhatsApp par bheja — ${esc(d.phone)}`}</p>`;
         if (m.status !== 'pending') return `<p class="text-[15px] text-slate-600">Bill ${esc(b.invoice_no)} share nahi kiya. Baad mein bill card ka <b>Share</b> dabaiye.</p>`;
         return `<div class="text-[15px] space-y-2 min-w-[240px]">
           <div class="font-semibold">📤 Bill ${esc(b.invoice_no)} WhatsApp par bhejun?</div>
           <div class="text-sm">${esc(b.party_name)} · ${rs(b.total)}</div>
           <label class="block text-sm">Mobile number
             <input data-sharephone="${idx}" type="tel" inputmode="numeric" maxlength="14" autocomplete="tel" aria-label="Mobile number" class="mt-1 w-full h-10 px-2 rounded-xl border-2 border-dashed border-wa font-bold tracking-wide bg-white" placeholder="10 digit mobile" value="${esc(d.phone || '')}"></label>
+          ${d.last && d.last !== d.phone ? `<button type="button" data-act="share-last" data-i="${idx}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 text-sm">↺ Pichhla number: <b class="font-mono">${esc(d.last)}</b></button>` : ''}
           ${d.partyId && (!d.own || d.phone !== d.own) ? `<label class="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" data-sharekeep="${idx}" ${d.keep ? 'checked' : ''}> Yeh number party (${esc(b.party_name)}) mein save karein</label>` : ''}
-          <div class="flex gap-2"><button type="button" data-act="share-send" data-i="${idx}" class="${PK.cls.btn} min-h-[40px] bg-emerald-600 text-white hover:bg-emerald-700">WhatsApp par bhejo</button>
-            <button type="button" data-act="share-skip" data-i="${idx}" class="${PK.cls.btn} min-h-[40px] bg-white border border-slate-300">Nahi</button></div>
+          <button type="button" data-act="share-send" data-i="${idx}" class="${PK.cls.btn} w-full min-h-[44px] bg-emerald-600 text-white hover:bg-emerald-700">📄 WhatsApp par PDF bhejo</button>
+          <div class="flex flex-wrap gap-1.5 text-sm">
+            ${navigator.canShare ? `<button type="button" data-act="share-file" data-i="${idx}" class="${PK.cls.btnSm} bg-white border border-slate-300">📎 PDF file share</button>` : ''}
+            <button type="button" data-act="share-open" data-i="${idx}" class="${PK.cls.btnSm} bg-white border border-slate-300">⬇ PDF dekho</button>
+            <button type="button" data-act="share-skip" data-i="${idx}" class="${PK.cls.btnSm} bg-white border border-slate-300">Nahi</button></div>
           <div class="text-[11px] text-slate-500">Bol sakte hain: "haan" · "nahi" · ya number boliye</div></div>`;
       }
       /** opens WhatsApp with the bill text for that number · fromVoice: no tap → the browser may block the new window */
@@ -623,9 +648,13 @@
           push({ from: 'bot', text: 'Bill kis mobile number par bhejun? 10 digit number boliye ya likhiye.', speak: 'Bill kis mobile number par bhejun? Das ank ka number boliye ya likhiye.' });
           return;
         }
-        const url = `https://wa.me/91${d.phone}?text=${encodeURIComponent(PK.botActions.shareText(d.bill, c))}`;
         let w = null;
-        try { w = window.open(url, '_blank'); if (w) w.opener = null; } catch (e) { w = null; }
+        if (!d.pdfUrl && !fromVoice) { try { w = window.open('', '_blank'); } catch (e) { w = null; } }   // open now (tap), fill after the link is ready
+        const pdf = await pdfLink(d);
+        const text = pdf ? PK.botActions.sharePdfText(d.bill, c, pdf) : PK.botActions.shareText(d.bill, c);   // no link (offline) → old text bill
+        const url = `https://wa.me/91${d.phone}?text=${encodeURIComponent(text)}`;
+        try { if (w) w.location.href = url; else w = window.open(url, '_blank'); if (w) w.opener = null; } catch (e) { w = null; }
+        rememberNo(d.phone); d.how = 'wa';
         if (!w) {
           if (fromVoice) push({ from: 'bot', text: `Number ${d.phone} tayaar hai — upar hara “WhatsApp par bhejo” button dabaiye.`, speak: 'Number tayaar hai. Hara button, WhatsApp par bhejo, dabaiye.' });
           else PK.toast('WhatsApp nahi khula — dobara dabaiye', 'warn');
@@ -635,6 +664,19 @@
         if (d.keep && d.partyId && d.phone !== d.own) {
           try { await PK.db.run(PK.sb.from('parties').update({ phone: d.phone }).eq('id', d.partyId)); await PK.loadClientData(); PK.toast(`${d.bill.party_name} ka number save ho gaya`); } catch (e) { /* staff without rights — bill is still sent */ }
         }
+      }
+
+      /** v12.1: the PDF FILE itself through the phone's share sheet (WhatsApp → pick the chat) */
+      async function shareFile(idx) {
+        const m = chats[key][idx], d = m && m.data; if (!d) return;
+        try {
+          const u = await pdfLink(d); if (!u) throw new Error(d.pdfErr || 'PDF link nahi bana');
+          const blob = await (await fetch(u)).blob();
+          const file = new File([blob], `${d.bill.invoice_no}.pdf`, { type: 'application/pdf' });
+          if (!navigator.canShare || !navigator.canShare({ files: [file] })) { window.open(u, '_blank'); return; }
+          await navigator.share({ files: [file], title: `Bill ${d.bill.invoice_no}`, text: `${c.business_name} · Bill ${d.bill.invoice_no} · ${rs(d.bill.total)}` });
+          m.status = 'done'; d.how = 'file'; drawMsgs();
+        } catch (e) { if (e && e.name !== 'AbortError') PK.toast(e.message || 'Share nahi hua', 'error'); }
       }
 
       async function confirmPayCard(idx, amtOverride = null, echo = false) {
@@ -1019,7 +1061,7 @@
         if (t.dataset.nl !== undefined) {   // v11.3: new-item name → matching stock items drop down
           const [mi, li] = t.dataset.nl.split('-').map(Number), l = chats[key][mi] && chats[key][mi].data.lines[li];
           if (l) l.newName = t.value;
-          const box = msgsEl.querySelector(`[data-sugg="${t.dataset.nl}"]`); if (box) box.innerHTML = suggHTML(mi, li, t.value);
+          const box = msgsEl.querySelector(`[data-sugg="${t.dataset.nl}"]`); if (box) box.innerHTML = '';   // v12.1: the type-ahead list takes over
         }
         { const box = t.dataset.f && t.closest('[data-newitem]');
           if (box) { const [mi, li] = box.dataset.newitem.split('-').map(Number), l = chats[key][mi] && chats[key][mi].data.lines[li]; if (l) (l.form = l.form || {})[t.dataset.f] = t.value; } }
@@ -1030,6 +1072,21 @@
         if (t.dataset.pmode !== undefined) { const m = chats[key][Number(t.dataset.pmode)]; if (m && m.data) m.data.mode = t.value; }
       };
       msgsEl.addEventListener('input', onEdit);
+      // v12.1: Marg-style list picks
+      msgsEl.addEventListener('pk-pick', (e) => {
+        const t = e.target, d0 = e.detail || {};
+        if (t.dataset.partyInput !== undefined) {
+          const m = chats[key][Number(t.dataset.partyInput)], p = S.parties.find((x) => String(x.id) === String(d0.id));
+          if (m && p) { m.data.party.match = p; m.data.party.newName = null; m.data.party.changing = false; drawMsgs(); }
+        } else if (t.dataset.nl !== undefined) {
+          const [mi, li] = t.dataset.nl.split('-').map(Number), m = chats[key][mi], l = m && m.data.lines[li], it = S.items.find((x) => String(x.id) === String(d0.id));
+          if (l && it) { l.item = it; l.adding = false; l.changing = false; l.score = 1; if (l.extra && !l.amount) l.amount = num(it.rate); drawMsgs(); }
+        } else if (t.dataset.nw !== undefined) {
+          const [mi, li] = t.dataset.nw.split('-').map(Number), l = chats[key][mi] && chats[key][mi].data.lines[li];
+          const h = t.parentElement.querySelector('[data-f="wh"]'); if (h) h.value = String(d0.id);
+          if (l) { l.form = l.form || {}; l.form.wh = String(d0.id); l.form.whname = d0.name; }
+        }
+      });
       msgsEl.addEventListener('change', onEdit);
 
       /* ---- Voice: Gemini-style bar ----

@@ -239,6 +239,13 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v13 (v12.1) — bill PDF on WhatsApp, last number, Marg-style type-ahead
+- **Bill as PDF on WhatsApp**: after a bill, "📄 WhatsApp par PDF bhejo" opens WhatsApp with a short message and a link to the bill PDF (`/api/bill-pdf?t=…`). The PDF is an A4 tax invoice: shop + GSTIN, Bill To, items, CGST/SGST (or IGST), total, paid/baaki, amount in words. Links are signed (HMAC) and work for 90 days; nobody can open another shop's bill. "📎 PDF file share" (phones that support it) shares the PDF file itself; "⬇ PDF dekho" opens it.
+- Optional env `PK_LINK_SECRET` (any long random text) signs the links; if not set, a key derived from the service-role key is used. Changing it makes old links stop working.
+- **Pichhla number**: the last number a bill was sent to is remembered on that device and offered as "↺ Pichhla number".
+- **Type-ahead like Marg**: typing in party, item and godown boxes lists names that start with the letters first, then names with a word starting with them, then look-alikes (↑ ↓ Enter work). Also in the bill edit form and Live Bills search.
+- No SQL needed for this version. New packages: `pdf-lib`, `@pdf-lib/fontkit` (Vercel installs them).
+
 ## v12 (v11.4) — full voice sentences, "+ Aur item" next to Haan/Nahi, update notice
 
 - **Voice was cut off mid-sentence**: Google retired gemini-2.5-flash, the app fell back to gemini-3.5-flash (routed to 3.6-flash) where "no thinking" was not applied — thinking used ~396 of the 400 reply tokens. Now: Gemini 3 Flash uses `thinkingLevel: "minimal"`, 3.6-flash is tried first (no wasted 404 call), voice → text has 2048 reply tokens, thought parts are never read as text, and a model that rejects the setting is retried once without it. Chat replies are faster and cheaper too.
