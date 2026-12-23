@@ -67,7 +67,15 @@
       return { plan: p, users: u, base, gst, total: r2(base + gst) };
     },
     /** AI fee per message incl. GST */
-    aiFee: (c) => (c && c.ai_rate !== undefined && c.ai_rate !== null ? Math.round(num(c.ai_rate) * (1 + num(c.ai_gst ?? 18) / 100) * 1000) / 1000 : 0.118),
+    aiFee: (c) => { const p = PK.plans.aiParts(c); return Math.round(p.total * 1000) / 1000; },
+    /** v11: one AI message = Gemini charge + service charge + GST (what the CLIENT pays) */
+    aiParts(c) {
+      const has = (v) => v !== undefined && v !== null && v !== '';
+      const gemini = c && has(c.ai_gemini_rate) ? num(c.ai_gemini_rate) : num((PK.state.aiCharge || {}).gemini);
+      const service = c && has(c.ai_rate) ? num(c.ai_rate) : 0.10, gst = c && has(c.ai_gst) ? num(c.ai_gst) : 18;
+      const pre = gemini + service;
+      return { gemini, service, gst, pre, gstAmt: pre * gst / 100, total: pre * (1 + gst / 100), geminiOwn: !!(c && has(c.ai_gemini_rate)) };
+    },
     /** v8 login page: small card (colour header + icon + name, pale body with price + top points) — 3 fit in one row */
     miniCardHTML(p) {
       const t = TONES[p.tone] || TONES.blue, pale = PALE[p.tone] || PALE.blue;
@@ -116,6 +124,7 @@
             enabled: !!data.support_enabled, onLogin: data.support_on_login !== false,
             whatsapp: data.support_whatsapp || '', phone: data.support_phone || '', email: data.support_email || '', quote: data.support_quote || '',
           };
+          PK.state.aiCharge = { gemini: num(data.ai_gemini_rate), v11: data.ai_gemini_rate !== undefined };   // v11 default Gemini charge / AI message
           PK.state.speak = {                                      // v8: AI Speaking (voice replies)
             enabled: !!data.speak_enabled, rate: data.speak_rate ?? 0.05, gst: data.speak_gst ?? 18, greeting: data.speak_greeting || '',
           };

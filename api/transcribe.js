@@ -10,7 +10,7 @@
 // being viewed); shop owners and staff are always limited to their own shop.
 import crypto from 'node:crypto';
 import { handler, getCaller, serviceClient, HttpError } from './_lib/common.js';
-import { geminiGenerate, geminiKey } from './_lib/gemini.js';
+import { geminiGenerate, geminiKey, logUsage } from './_lib/gemini.js';
 import { resolveShop, walletOf, walletEmptyError, aiOffError } from './ai-chat.js';
 
 const MAX_B64 = 4 * 1024 * 1024;           // ~3 MB of audio; a 20 s clip at 32 kbps is ~110 KB
@@ -155,12 +155,13 @@ export default handler(async (req, body) => {
   const uniq = (rows, n) => [...new Set((rows || []).map((x) => clip(x.name, n)).filter(Boolean))];
   const ctx = { shop: clip(client.business_name, 80), items: uniq(it.data, 60), parties: uniq(pa.data, 50), warehouses: uniq(wh.data, 40) };
 
-  let json;
+  let json, model;
   try {
-    ({ json } = await geminiGenerate({
+    ({ json, model } = await geminiGenerate({
       contents: [{ role: 'user', parts: [{ text: prompt(ctx, lang) }, { inline_data: { mime_type: mime, data } }] }],
       generationConfig: { temperature: 0, maxOutputTokens: 400 },
     }, { timeoutMs: 25000 }));
+    await logUsage(serviceClient(), { clientId: client.id, userId: caller.user.id, kind: 'transcribe', model, json, free: caller.profile.role === 'admin' });   // v11: cost only — voice → text is free for the shop
   } catch (e) {
     const msg = String(e.message || e);
     if (/api key|permission|unauthori[sz]ed|forbidden/i.test(msg) || e.status === 401 || e.status === 403) {

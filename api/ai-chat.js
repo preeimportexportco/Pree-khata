@@ -8,7 +8,7 @@
 // Scoping: Super Admin must send client_id (the shop being viewed). Shop owners / staff are ALWAYS
 // limited to their own shop — any client_id they send is ignored.
 import { handler, getCaller, serviceClient, HttpError } from './_lib/common.js';
-import { geminiGenerate, geminiKey, geminiModels } from './_lib/gemini.js';
+import { geminiGenerate, geminiKey, geminiModels, logUsage } from './_lib/gemini.js';
 
 const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const S = (description, extra = {}) => ({ type: 'STRING', description, ...extra });
@@ -172,15 +172,28 @@ export async function resolveShop(sb, caller, body) {
     if (clientId === undefined || clientId === null || clientId === '') throw new HttpError(400, 'Pehle "Login as Client" se ek shop kholiye');
   } else if (role === 'client' || role === 'staff') clientId = caller.profile.client_id;
   else throw new HttpError(403, 'Not allowed');
-  const { data: client, error } = await sb.from('clients').select('*').eq('id', clientId).maybeSingle();
+  const [{ data: client, error }, gm] = await Promise.all([sb.from('clients').select('*').eq('id', clientId).maybeSingle(), geminiDefault(sb)]);
   if (error) throw new HttpError(500, error.message);
   if (!client) throw new HttpError(404, 'Shop not found');
+  client._gemini_default = gm;
   if (role !== 'admin' && client.plan_status === 'Suspended') throw new HttpError(403, 'Account suspended — contact Pree Khata');
   return client;
 }
 
-/** v6 AI wallet: fee per AI message = ai_rate + GST. Super Admin's own use is free. */
-export const aiFee = (c) => (c && c.ai_rate !== undefined && c.ai_rate !== null ? Math.round(Number(c.ai_rate) * (1 + Number(c.ai_gst ?? 18) / 100) * 10000) / 10000 : 0);
+/** v11 default Gemini charge per AI message (app_settings.ai_gemini_rate · cached 60 s · 0 before v11 SQL) */
+let gmCache = 0, gmAt = 0;
+export async function geminiDefault(sb) {
+  if (Date.now() - gmAt < 60000) return gmCache;
+  try { const { data, error } = await sb.from('app_settings').select('ai_gemini_rate').eq('id', 1).maybeSingle(); gmCache = error ? 0 : Number((data || {}).ai_gemini_rate) || 0; } catch (e) { gmCache = 0; }
+  gmAt = Date.now(); return gmCache;
+}
+export const resetGeminiDefault = () => { gmAt = 0; };
+/** v6/v11 AI wallet: fee per AI message = (Gemini charge + service charge ai_rate) + GST. Super Admin's own use is free. */
+export const aiFee = (c) => {
+  if (!c || c.ai_rate === undefined || c.ai_rate === null) return 0;
+  const gm = c.ai_gemini_rate !== undefined && c.ai_gemini_rate !== null && c.ai_gemini_rate !== '' ? Number(c.ai_gemini_rate) : Number(c._gemini_default) || 0;
+  return Math.round((gm + Number(c.ai_rate)) * (1 + Number(c.ai_gst ?? 18) / 100) * 10000) / 10000;
+};
 export function walletOf(caller, client) {
   if (caller.profile.role === 'admin' || !client || client.wallet_balance === undefined) return { charged: false, fee: 0, balance: null, empty: false };
   const fee = aiFee(client), balance = Number(client.wallet_balance) || 0;
@@ -262,6 +275,7 @@ export default handler(async (req, body) => {
       generationConfig: { temperature: 0 },
     });
     const calls = callsFrom(json);
+    await logUsage(sb, { clientId: client.id, userId: caller.user.id, kind: 'chat', model, json, free: !wallet.charged });   // v11: Super Admin's real cost
     let charge = null;
     if (wallet.charged) {
       const { data: ch, error: chErr } = await sb.rpc('pk_wallet_charge_ai', { p_client: String(client.id), p_user: caller.user.id, p_by: `${(caller.profile.display_name || '').trim() || caller.profile.login_id}`, p_note: `AI: ${message.slice(0, 80)}`, p_meta: { model, calls: calls.map((c) => c.name) } });

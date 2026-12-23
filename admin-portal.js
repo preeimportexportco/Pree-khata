@@ -7,22 +7,25 @@
 (function (PK) {
   'use strict';
   const { esc, rs, nf, num } = PK.u;
+  const r4 = (n) => Math.round(num(n) * 10000) / 10000;
 
   /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
      loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
      1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
-  const BUILD = '10';
+  const BUILD = '11';
   if (window.PK_BUILD !== BUILD) {
     try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
   }
   /** red count on the sidebar "Super Admin Panel" item */
-  function setSignupBadge(n) {
+  const BADGE = { signup: 0, staff: 0 };
+  function setSignupBadge(n, kind = 'signup') {
+    BADGE[kind] = n || 0; n = BADGE.signup + BADGE.staff;
     const nav = document.querySelector('#sidebar [data-view="admin"]') || document.querySelector('[data-view="admin"]');
     if (!nav) return;
     let b = nav.querySelector('[data-su-badge]');
     if (!n) { if (b) b.remove(); return; }
     if (!b) { b = document.createElement('span'); b.dataset.suBadge = '1'; b.className = 'ml-auto min-w-[22px] h-[22px] px-1.5 rounded-full bg-red-600 text-white text-xs font-bold grid place-items-center'; nav.appendChild(b); }
-    b.textContent = n > 99 ? '99+' : String(n); b.title = `${n} new sign-up request`;
+    b.textContent = n > 99 ? '99+' : String(n); b.title = [BADGE.signup ? `${BADGE.signup} new sign-up request` : '', BADGE.staff ? `${BADGE.staff} staff approval` : ''].filter(Boolean).join(' · ');
   }
   const ensureBranding = () => (PK.plans ? Promise.resolve() : new Promise((res) => {
     const sc = document.createElement('script'); sc.src = `branding.js?v=${BUILD}`; sc.onload = sc.onerror = () => res(); document.head.appendChild(sc);
@@ -39,7 +42,7 @@
   const TABS = [
     ['main', 'Main', IC('<path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/>')],
     ['plans', 'Subscription Plans', IC('<path d="M12 2 15 8.5 22 9.3l-5.2 4.8 1.4 7-6.2-3.5L5.8 21l1.4-7L2 9.3 9 8.5z"/>')],
-    ['ai', 'AI', IC('<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/>')],
+    ['ai', 'AI Fee', IC('<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/>')],
     ['fund', 'Add Fund', IC('<rect x="2" y="6" width="20" height="14" rx="2"/><path d="M16 13h2M2 10h20"/>')],
     ['support', 'Customer Support Card', IC('<path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2zM3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/>')],
     ['leads', 'Sign Up Leads', IC('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>')],
@@ -119,6 +122,7 @@
       /* ---------- 1. Main ---------- */
       const pMain = `
         <div id="ad-doctor-alert"></div>
+        <div id="ad-approvals"></div>
         ${loginErr ? `<div class="${PK.cls.card} p-4 !border-amber-300 !bg-amber-50 text-sm text-amber-900 flex flex-wrap items-center gap-3"><div class="flex-1"><b>Server se logins load nahi hue:</b> ${esc(loginErr)}</div><button data-check class="${PK.cls.btnSm} bg-white border border-amber-300">Run server check</button></div>` : ''}
         ${sub('m-kpi', 'Summary', 'Clients, aaj ke bills aur sale', `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
             ${kpi('Clients', nf(clients.length), `${nf(active)} Active (paid) · ${nf(trial)} Trial${due ? ` · ${nf(due)} Due` : ''}${susp ? ` · ${nf(susp)} Suspended` : ''}`, 'text-emerald-700')}
@@ -146,6 +150,7 @@
       /* ---------- 3. AI ---------- */
       const tdS = PK.cls.td;
       const pAi = `${need8}
+        ${sub('a-fee', 'AI Fee — Gemini kharcha · client charge · kamai', 'Aapka asli Gemini kharcha (sirf aap) · client deta hai Gemini charge + service charge + GST · sab rate editable', '<div id="ad-aifee"></div>')}
         ${sub('a-chat', 'AI Chat &amp; Mic', 'Gemini samajhta hai · har message par client wallet se fee', `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
             ${kpi('AI messages', nf(ai.msgs), '30 din · chat + mic')}
             ${kpi('AI fee', rs(ai.spent), '30 din', 'text-amber-700')}
@@ -264,7 +269,7 @@
           <div class="pk-adtabs flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 lg:flex-wrap lg:overflow-visible snap-x" role="tablist" aria-label="Super Admin sections">
             ${TABS.map(([id, label, icon], i) => `<button type="button" role="tab" id="adt-${id}" data-tab="${id}" aria-controls="adp-${id}" aria-selected="${A.tab === id}" tabindex="${A.tab === id ? 0 : -1}"
               class="snap-start flex-none inline-flex items-center gap-2 rounded-xl border px-3 min-h-[44px] text-sm font-semibold whitespace-nowrap transition ${A.tab === id ? 'bg-wa text-white border-wa shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}">
-              <span class="text-[11px] font-bold opacity-60">${i + 1}</span>${icon}<span>${label}</span>${id === 'leads' && signups.length ? `<span data-tab-badge class="min-w-[22px] h-[22px] px-1.5 rounded-full bg-red-600 text-white text-xs grid place-items-center">${nf(signups.length)}</span>` : ''}</button>`).join('')}
+              <span class="text-[11px] font-bold opacity-60">${i + 1}</span>${icon}<span>${label}</span>${id === 'leads' && signups.length ? `<span data-tab-badge class="min-w-[22px] h-[22px] px-1.5 rounded-full bg-red-600 text-white text-xs grid place-items-center">${nf(signups.length)}</span>` : ''}${id === 'main' ? '<span data-appr-badge class="hidden min-w-[22px] h-[22px] px-1.5 rounded-full bg-red-600 text-white text-xs grid place-items-center"></span>' : ''}</button>`).join('')}
           </div>
           ${TABS.map(([id, label]) => `<section role="tabpanel" id="adp-${id}" aria-labelledby="adt-${id}" class="space-y-3 ${A.tab === id ? '' : 'hidden'}"><h2 class="sr-only">${label}</h2>${panels[id]}</section>`).join('')}
         </div>`;
@@ -277,6 +282,7 @@
         if (id === 'ewb') ewbConfigSection($('#ad-ewb'));
         if (id === 'admins' && PK.views.access) { const box = $('#ad-access'); PK.views.access.render(box, { embed: true }); }
         if (id === 'doctor' && PK.doctor) PK.doctor.mount($('#ad-doctor'));
+        if (id === 'ai' && PK.aiFee) PK.aiFee.admin($('#ad-aifee'));
       };
       const openTab = (id, focus = false) => {
         A.tab = id; try { sessionStorage.setItem('pk-ad-tab', id); } catch (e) { /* ignore */ }
@@ -300,6 +306,11 @@
       });
       root.querySelectorAll('details[data-sub]').forEach((d) => d.addEventListener('toggle', () => { if (d.open) A.closed.delete(d.dataset.sub); else A.closed.add(d.dataset.sub); }));
       loadLazy(A.tab);
+      // v11: staff approval requests (Main tab + red badges) — loaded for every tab so the count is always right
+      if (PK.staffApprovals) PK.staffApprovals($('#ad-approvals'), (n) => {
+        setSignupBadge(n, 'staff');
+        const tb = root.querySelector('[data-appr-badge]'); if (tb) { tb.textContent = n > 99 ? '99+' : String(n); tb.classList.toggle('hidden', !n); }
+      });
       if (PK.doctor) { PK.doctor.setBadge(); if (A.tab !== 'doctor') PK.doctor.quick(); }     // v9: background health check → red badge + alert
 
       $('#ad-plan').value = A.plan;
@@ -453,7 +464,7 @@
             <tbody>${list.map((c) => { const b = by[String(c.id)] || { msgs: 0, spent: 0, spk: 0 }; const fee = PK.plans.aiFee(c); const left = fee > 0 ? Math.floor(num(c.wallet_balance) / fee) : '∞'; return `<tr class="border-b border-slate-100">
               <td class="${PK.cls.td}"><div class="flex items-center gap-3">${PK.logoHTML(c, 36)}<div class="font-semibold">${esc(c.business_name)}</div></div></td>
               <td class="${PK.cls.td} text-right font-bold whitespace-nowrap ${num(c.wallet_balance) < fee * 20 ? 'text-red-600' : 'text-emerald-700'}">${rs(c.wallet_balance)}</td>
-              <td class="${PK.cls.td} text-right whitespace-nowrap">₹${esc(num(c.ai_rate))} + ${esc(num(c.ai_gst ?? 18))}%<div class="text-[11px] text-slate-500">= ₹${fee}/msg</div></td>
+              <td class="${PK.cls.td} text-right whitespace-nowrap">${(() => { const p = PK.plans.aiParts(c); return `₹${esc(r4(p.gemini))} + ₹${esc(r4(p.service))} + ${esc(p.gst)}%<div class="text-[11px] text-slate-500">Gemini + service + GST = ₹${fee}/msg</div>`; })()}</td>
               <td class="${PK.cls.td} text-right whitespace-nowrap">${c.speak_enabled === false ? '<span class="text-xs text-slate-400">OFF</span>' : `₹${spFee(c)}<div class="text-[11px] text-slate-500">${c.speak_rate === null || c.speak_rate === undefined ? 'default' : 'apna rate'}</div>`}</td>
               <td class="${PK.cls.td} text-right">${typeof left === 'number' ? nf(left) : left}</td>
               <td class="${PK.cls.td} text-right">${nf(b.msgs)} · ${nf(b.spk)}</td>
@@ -528,6 +539,7 @@
     };
   };
   function aiRateForm(c, done) {
+    if (PK.aiFee) return PK.aiFee.rateForm(c, done);      // v11: Gemini charge + service charge + GST
     const m = PK.modal({ title: `AI rate – ${c.business_name}`, body: `
       <form class="space-y-3">
         <div class="grid grid-cols-2 gap-3">

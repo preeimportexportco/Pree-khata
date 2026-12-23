@@ -470,11 +470,11 @@
       if (!name) throw new Error('Staff ka naam likhiye');
       if (!LOGIN_RE.test(login)) throw new Error('User ID: 3–32 chhote letters / numbers / . _ -');
       if (pw.length < 8) throw new Error('Password kam se kam 8 characters');
-      await PK.api('staff', { action: 'create', client_id: env.c.id, login_id: login, password: pw, display_name: name });
+      const r = await PK.api('staff', { action: 'create', client_id: env.c.id, login_id: login, password: pw, display_name: name });
       PK.emit('staff:changed');
       const creds = `${env.c.business_name} — Staff Login\nNaam: ${name}\nUser ID: ${login}\nPassword: ${pw}\nLogin: ${loginUrl()}`;
       d.after = [{ label: 'Copy login', copy: creds }, { label: 'WhatsApp pe bhejo', href: `https://wa.me/?text=${encodeURIComponent(creds)}` }, { label: 'Staff Logins page', go: 'staff' }];
-      return `✅ Staff login taiyaar: <b>${esc(name)}</b>
+      return `✅ Staff login taiyaar: <b>${esc(name)}</b>${r && r.pending ? '<div class="mt-1 rounded-xl bg-amber-50 border border-amber-300 p-2 text-sm text-amber-900">⏳ Approval request Super Admin ko bhej di — approve hote hi yeh login chalu ho jayega.</div>' : ''}
         <div class="mt-1 rounded-xl bg-slate-50 border border-slate-200 p-2 text-sm font-mono">User ID: <b>${esc(login)}</b><br>Password: <b>${esc(pw)}</b></div>
         <div class="text-[11px] text-slate-500">Login page: ${esc(loginUrl())} · password abhi copy kar lijiye (baad mein Staff Logins se reset ho sakta hai)</div>`;
     },
