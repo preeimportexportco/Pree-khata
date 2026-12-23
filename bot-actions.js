@@ -563,7 +563,6 @@
       const b = d.bill, c = env.c;
       const party = env.S.parties.find((p) => p.name === b.party_name) || {};
       const ph = String(party.phone || '').replace(/\D/g, '').slice(-10);
-      const share = A.shareText(b, c);
       const big = b.total > PK.C.EWAY_LIMIT;
       return `<div class="space-y-1.5 min-w-[240px]">
         <div class="flex items-center justify-between gap-2"><div class="font-semibold">🧾 Bill <span class="font-mono text-sm">${esc(b.invoice_no)}</span></div>${PK.badge(b.status === 'udhaar' ? 'red' : b.status === 'paid' ? 'green' : b.status === 'partial' ? 'blue' : 'amber', b.status === 'udhaar' ? 'Udhaar' : b.status === 'paid' ? 'Paid' : b.status === 'partial' ? `Partial · ${rs(b.due)} baaki` : 'Payment pending')}</div>
@@ -574,7 +573,7 @@
         ${big ? '<div class="text-xs font-semibold text-amber-700">₹50,000 se zyada — E-Way Bill zaroori</div>' : ''}
         ${d.gone ? goneNote(d.gone) : `${invActions(b.invoice_no, idx, { rows: [] })}
         <div class="flex flex-wrap gap-1.5">
-          ${link(ph.length === 10 ? `https://wa.me/91${ph}?text=${encodeURIComponent(share)}` : `https://wa.me/?text=${encodeURIComponent(share)}`, 'Share')}
+          ${btn(`data-bill-share="${idx}"`, '📄 WhatsApp par PDF', 'green')}
           ${btn(`data-ba="ewb-gen" data-inv="${esc(b.invoice_no)}" data-i="${idx}"`, 'Generate E-Way Bill', 'orange')}
           ${btn(`data-ba="ewb-portal" data-inv="${esc(b.invoice_no)}" data-i="${idx}"`, 'E-Way portal ↗', 'gray')}
         </div>`}</div>`;
@@ -705,6 +704,8 @@
     return m;
   };
   /** WhatsApp text of a bill (bill card "Share" + the v10.5 "WhatsApp par bhejun?" card) */
+  /** v12.1: WhatsApp message with the bill PDF link (short — the PDF has all the lines) */
+  A.sharePdfText = (b, c, url) => `*${c.business_name || ''}*\nBill: ${b.invoice_no} · ${PK.u.fmtDate(b.date)}\nParty: ${b.party_name}\nTotal: *${rs(b.total)}*${b.status === 'paid' ? ' · Paid ✓' : num(b.due) > 0 ? ` · Baaki ${rs(b.due)}` : ''}\n\n📄 Bill PDF: ${url}\n\nDhanyavaad!`;
   A.shareText = (b, c) => `*${c.business_name || ''}*\nBill: ${b.invoice_no}\nDate: ${PK.u.fmtDate(b.date)}\nParty: ${b.party_name}\n\n${(b.lines || []).map((l) => `• ${nf(l.qty)} ${l.unit || ''} ${l.name} @ ${rs(l.rate)} = ${rs(l.amount)}`).join('\n')}\n\n*Total: ${rs(b.total)}*${b.status === 'paid' ? '\nPayment: Paid ✓' : num(b.due) > 0 ? `\nBaaki: ${rs(b.due)}` : ''}\n\nDhanyavaad!`;
   A.billCard = (bill, env) => env.push({ from: 'bot', kind: 'ba', status: 'done', data: { name: 'bill_card', args: {}, bill } });
 

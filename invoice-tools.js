@@ -96,8 +96,7 @@
         <div class="grid sm:grid-cols-3 gap-3">
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Invoice No.</span><input name="inv" maxlength="30" autocapitalize="characters" class="${PK.cls.input} font-mono uppercase" value="${esc(g.invoice_no || '')}" placeholder="${g.invoice_no ? '' : 'e.g. GT-0012'}"></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Date</span><input name="date" type="date" class="${PK.cls.input}" value="${esc(dateVal)}"></label>
-          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Party</span><input name="party" list="pk-party-list" class="${PK.cls.input}" value="${esc(g.party_name)}">
-            <datalist id="pk-party-list">${S.parties.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist></label>
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Party</span><div class="relative" data-ta-host><input name="party" data-ta="party" autocomplete="off" class="${PK.cls.input}" value="${esc(g.party_name)}"></div></label>
         </div>
         <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">Item</th><th class="${PK.cls.th}">Qty</th><th class="${PK.cls.th}">Rate (₹)</th><th class="${PK.cls.th} text-right">Total</th><th></th></tr></thead><tbody data-lines></tbody></table></div>
         <div class="flex flex-wrap items-end gap-2 bg-slate-50 rounded-xl p-2">

@@ -18,7 +18,7 @@
   // business functions that only READ (everything else counts as a write)
   const READ_RPC = new Set(['pk_next_invoice', 'pk_session_ping', 'pk_session_register', 'pk_session_end', 'pk_bill_perm', 'is_admin', 'my_client_id', 'my_role']);
   // API routes that never change shop data
-  const READ_API = new Set(['ai-chat', 'transcribe', 'security', 'health', 'signup']);
+  const READ_API = new Set(['ai-chat', 'transcribe', 'security', 'health', 'signup', 'bill-pdf']);
 
   const dirty = (why) => { C.ver++; C.why = why; };
   PK.cache = {
