@@ -157,7 +157,7 @@ export function callsFrom(json) {
     }
   }
   if (!calls.length) {
-    const txt = parts.map((p) => p.text || '').join(' ').trim();
+    const txt = parts.filter((p) => !p.thought).map((p) => p.text || '').join(' ').trim();
     calls.push({ name: 'reply', args: { text: clip(txt, 600) || 'Maaf kijiye, samajh nahi aaya. Dobara boliye — jaise "Ramesh ko 10 bori cement 380 ka diya".' } });
   }
   return calls.slice(0, 6);

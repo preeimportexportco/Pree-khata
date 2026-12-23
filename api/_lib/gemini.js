@@ -2,8 +2,11 @@
 export const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_MODEL = 'gemini-2.5-flash';
 
-/** Model order: GEMINI_MODEL (if set) → gemini-2.5-flash → newer flash models (used only if Google retires a model, HTTP 404). */
-export const geminiModels = () => [...new Set([process.env.GEMINI_MODEL, DEFAULT_MODEL, 'gemini-3.5-flash', 'gemini-3.6-flash'].filter(Boolean))];
+/** Model order: GEMINI_MODEL (if set) → gemini-3.6-flash (Google sends 3.5-flash there) → 3.8-flash → 2.5-flash.
+ *  v11.4: gemini-2.5-flash is retired (HTTP 404) — trying it first cost one extra round trip on every call. */
+export const geminiModels = () => [...new Set([process.env.GEMINI_MODEL, 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash', DEFAULT_MODEL].filter(Boolean))];
+/** "No thinking" for each model family — thinking tokens eat maxOutputTokens (v11.4: voice transcripts were cut off on 3.x) */
+export const thinkOff = (model) => (/^gemini-2\.5-flash/.test(model) ? { thinkingBudget: 0 } : /^gemini-3[\d.]*-flash/.test(model) ? { thinkingLevel: 'minimal' } : null);
 export const geminiKey = () => (process.env.GEMINI_API_KEY || '').trim();
 
 /**
@@ -18,14 +21,19 @@ export async function geminiGenerate(body, { timeoutMs = 15000, models = geminiM
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
-      const b = { ...body };
-      if (/^gemini-2\.5-flash/.test(model)) b.generationConfig = { ...(b.generationConfig || {}), thinkingConfig: { thinkingBudget: 0 } }; // fast replies
-      const r = await fetch(`${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
+      const b = { ...body }, t = thinkOff(model);
+      if (t) b.generationConfig = { ...(b.generationConfig || {}), thinkingConfig: t };     // fast replies, full answer
+      const post = (x) => fetch(`${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST', signal: ctl.signal,
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify(b),
+        body: JSON.stringify(x),
       });
-      const j = await r.json().catch(() => ({}));
+      let r = await post(b);
+      let j = await r.json().catch(() => ({}));
+      if (r.status === 400 && t && /think/i.test((j.error && j.error.message) || '')) {   // a model that does not know this setting → once without it
+        const { thinkingConfig, ...gc } = b.generationConfig; b.generationConfig = gc;
+        r = await post(b); j = await r.json().catch(() => ({}));
+      }
       if (r.status === 404) { last = `model ${model} not found`; continue; }
       if (!r.ok) {
         last = (j.error && j.error.message) || `Gemini HTTP ${r.status}`;

@@ -159,7 +159,7 @@ export default handler(async (req, body) => {
   try {
     ({ json, model } = await geminiGenerate({
       contents: [{ role: 'user', parts: [{ text: prompt(ctx, lang) }, { inline_data: { mime_type: mime, data } }] }],
-      generationConfig: { temperature: 0, maxOutputTokens: 400 },
+      generationConfig: { temperature: 0, maxOutputTokens: 2048 },     // v11.4: room for any thinking + the full sentence
     }, { timeoutMs: 25000 }));
     await logUsage(serviceClient(), { clientId: client.id, userId: caller.user.id, kind: 'transcribe', model, json, free: caller.profile.role === 'admin' });   // v11: cost only — voice → text is free for the shop
   } catch (e) {
@@ -176,7 +176,8 @@ export default handler(async (req, body) => {
 
   const cand = json && json.candidates && json.candidates[0];
   if (!cand && json && json.promptFeedback && json.promptFeedback.blockReason) throw new HttpError(422, 'Yeh recording process nahi ho saki — dobara boliye');
-  let text = ((cand && cand.content && cand.content.parts) || []).map((p) => p.text || '').join(' ');
+  // v11.4: thought parts are not the transcript
+  let text = ((cand && cand.content && cand.content.parts) || []).filter((p) => !p.thought).map((p) => p.text || '').join(' ');
   text = clip(text.replace(/^\s*(transcript|transcription)\s*:\s*/i, '').replace(/^["'“”]+|["'“”]+$/g, ''), 500);
   if (!text || text.includes(EMPTY)) text = '';
   if (body.save) {                                    // v10: keep the recording as a voice note (best effort)

@@ -66,13 +66,13 @@
   const RATE_WORDS = set('per each prati har rate wala wale waala @ at');
   const TOTAL_WORDS = set('total kul sab poora pura mein me overall');
   const PAY_WORDS = set('jama payment received receive recieved mil mile mila milgaye bhugtan chukaya chuka chukaye advance paid_back wapas');
-  const SALE_WORDS = set('diya diye di de becha beche bechi bheja bheje bheji sold sale sell bill becha bika bike gaya');
+  const SALE_WORDS = set('diya diye di de becha beche bechi bheja bheje bheji sold sale sell bill billing bills becha bika bike gaya');
   const CASH_WORDS = set('cash nakad nagad naqad upi paytm gpay phonepe online paid');
   const CREDIT_WORDS = set('udhaar udhar udhari credit baaki baki');
   const HONOR = set('ji bhai bhaiya sir sahab saab babu seth bhaisahab madam');
   const SPLIT = set('aur and plus & ,');
   const FILLER = set(`aaj kal parso abhi abi humne hamne humlog hum maine mene main mai mujhe mera meri hamara ko ke ka ki kaa kee liye liya lie rupay rupaye rupaiye rupee rupees rupiya rupya rs inr
-    diye diya diyaa di de do dena diyo dijiye dedo bheja bheje bheji becha beche bechi bika bike sale sold sell sells selling bill banao bana banado banaiye banaye bnao likho likh entry
+    diye diya diyaa di de do dena diyo dijiye dedo bheja bheje bheji becha beche bechi bika bike sale sold sell sells selling bill billing bills invoice banao bana banado banaiye banaye bnao likho likh entry
     karo kar kardo kariye kiya kiye kia hai hain tha the thi gaya gaye gayi ho hua hue please plz pls yaar ok okay haan wala wale wali waala maal saman samaan item items a an of at with by also bhi sirf only
     rate per each prati har total kul sab poora pura mein me se ne to from for unko usko isko inko unhe use naam name customer party grahak mil gye ji bhai bhaiya sir sahab saab babu seth
     jama payment received receive recieved mile mila milgaye bhugtan chukaya chuka chukaye advance wapas cash nakad nagad naqad upi paytm gpay phonepe online paid udhaar udhar udhari credit baaki baki

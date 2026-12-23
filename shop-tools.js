@@ -80,4 +80,30 @@
       v.querySelector('[data-pk-retry]').onclick = () => location.reload();
     }
   }
+
+  /* ---------- 3. v11.4: a tab left open after an update → "Naya update aaya hai · ↻ Reload" ---------- */
+  const mine = String(window.PK_BUILD || '');
+  let shown = false, lastCheck = 0;
+  async function checkUpdate() {
+    if (shown || !mine || Date.now() - lastCheck < 60000) return;
+    lastCheck = Date.now();
+    try {
+      const t = await (await fetch(`pk-build.js?ts=${Date.now()}`, { cache: 'no-store' })).text();
+      const m = t.match(/PK_BUILD\s*=\s*'([^']+)'/);
+      if (m && m[1] !== mine) banner();
+    } catch (e) { /* offline — try later */ }
+  }
+  function banner() {
+    shown = true;
+    const b = document.createElement('div');
+    b.id = 'pk-update'; b.setAttribute('role', 'status');
+    b.className = 'fixed left-3 right-3 bottom-3 sm:left-auto sm:w-96 z-[60] flex items-center gap-3 rounded-2xl bg-slate-900 text-white px-4 py-3 shadow-2xl';
+    b.innerHTML = `<div class="min-w-0 mr-auto"><div class="font-semibold">🆕 Naya update aaya hai</div><div class="text-xs text-white/70">Reload karte hi naye features chalenge</div></div>
+      <button type="button" data-pk-reload class="flex-none min-h-[40px] px-4 rounded-xl bg-white text-slate-900 font-bold">↻ Reload</button>`;
+    document.body.appendChild(b);
+    b.querySelector('[data-pk-reload]').onclick = () => location.reload();
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+  setInterval(checkUpdate, 5 * 60000);
+  PK.checkUpdate = checkUpdate;
 })(window.PK);
