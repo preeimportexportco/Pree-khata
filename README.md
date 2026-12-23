@@ -239,6 +239,14 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v12 (v11.4) — full voice sentences, "+ Aur item" next to Haan/Nahi, update notice
+
+- **Voice was cut off mid-sentence**: Google retired gemini-2.5-flash, the app fell back to gemini-3.5-flash (routed to 3.6-flash) where "no thinking" was not applied — thinking used ~396 of the 400 reply tokens. Now: Gemini 3 Flash uses `thinkingLevel: "minimal"`, 3.6-flash is tried first (no wasted 404 call), voice → text has 2048 reply tokens, thought parts are never read as text, and a model that rejects the setting is retried once without it. Chat replies are faster and cheaper too.
+- Parser: "bill / billing / bills / invoice" are command words, never an item.
+- **"+ Aur item"** sits in the same row as "1 = Haan" / "2 = Nahi".
+- **"🆕 Naya update aaya hai · ↻ Reload"** appears on a tab that was left open when a new version goes live (checks every 5 minutes and when the app comes back to the screen). Build number is now 12.
+- No SQL needed.
+
 ## v11.3 — new items together, "+ Aur item", look-alike dropdown, owner GST switch
 
 Run **`supabase/v12-upgrade.sql`** once (adds `pk_set_my_gst`).

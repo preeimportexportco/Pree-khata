@@ -464,7 +464,6 @@
         return `<div class="text-[15px] space-y-2 min-w-[240px]">${head}${partyBlock(d, idx)}${d.phone ? `<div class="text-xs text-slate-500">📱 Save ke baad bill <b>${esc(d.phone)}</b> par bhejne ke liye poochhenge</div>` : ''}
           ${m.status === 'pending' && d.lines.filter((l) => l.adding && !l.extra).length > 1 ? `<div class="rounded-xl bg-emerald-100 border border-emerald-300 px-2 py-1.5 text-sm font-semibold">🆕 ${nf(d.lines.filter((l) => l.adding && !l.extra).length)} items stock mein nahi hain — sab add karein? "Haan" boliye ya har item par Save & use.</div>` : ''}
           <div>${d.lines.map((l, li) => lineBlock(d, l, li, idx, gstOn)).join('')}</div>
-          ${m.status === 'pending' && S.warehouses.length ? `<div>${chip(`data-act="item-more" data-i="${idx}"`, '+ Aur item add karo', 'green')}</div>` : ''}
           ${linesOk ? `<div class="flex justify-between font-bold border-t border-slate-200 pt-1"><span>Kul / Total</span><span>${rs(total)}</span></div>` : ''}
           <div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Payment:</span>
             ${chip(`data-act="mode" data-m="full" data-i="${idx}"`, `${d.payMode === 'full' ? '● ' : ''}Poora mila`, d.payMode === 'full' ? 'green' : 'gray')}
@@ -489,7 +488,9 @@
           <div class="text-[11px] text-slate-500">Poora = Paid · kam = baaki udhaar mein</div></div>`;
       }
       function foot(m, idx, ok) {
-        if (m.status === 'pending') return `<div class="flex gap-2 pt-1"><button data-yes="${idx}" ${ok ? '' : 'disabled'} class="${PK.cls.btn} min-h-[40px] bg-wa text-white hover:bg-wa-dark">1 = Haan</button><button data-no="${idx}" class="${PK.cls.btn} min-h-[40px] bg-white border border-slate-300">2 = Nahi</button></div>${ok ? '' : '<div class="text-[11px] text-slate-500">Upar ki cheezein chunne ke baad confirm hoga</div>'}`;
+        const more = m.data && m.data.intent === 'sale' && S.warehouses.length   // v11.4: "+ Aur item" next to Haan / Nahi
+          ? `<button type="button" data-act="item-more" data-i="${idx}" class="${PK.cls.btn} !px-1 min-h-[40px] text-[13px] bg-emerald-50 border-2 border-emerald-500 text-emerald-800 hover:bg-emerald-100 whitespace-nowrap" aria-label="Aur item add karo">+ Aur item</button>` : '';
+        if (m.status === 'pending') return `<div class="${more ? 'grid grid-cols-3' : 'flex'} gap-1.5 pt-1"><button data-yes="${idx}" ${ok ? '' : 'disabled'} class="${PK.cls.btn} ${more ? '!px-1 text-[13px]' : ''} min-h-[40px] bg-wa text-white hover:bg-wa-dark whitespace-nowrap">1 = Haan</button><button data-no="${idx}" class="${PK.cls.btn} ${more ? '!px-1 text-[13px]' : ''} min-h-[40px] bg-white border border-slate-300 whitespace-nowrap">2 = Nahi</button>${more}</div>${ok ? '' : '<div class="text-[11px] text-slate-500">Upar ki cheezein chunne ke baad confirm hoga</div>'}`;
         if (m.status === 'saving') return '<p class="text-sm text-slate-500">Saving…</p>';
         return `<p class="text-sm font-semibold ${m.status === 'done' ? 'text-emerald-600' : 'text-slate-500'}">${m.status === 'done' ? '✓ Confirmed' : m.status === 'failed' ? 'Save failed' : 'Cancelled'}</p>`;
       }
