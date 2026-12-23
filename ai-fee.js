@@ -1,10 +1,11 @@
 /* =====================================================================
-   Pree Khata — ai-fee.js (v11)
-   AI Fee: what one AI message costs and who pays what.
-   • Super Admin  → Super Admin Panel → "AI Fee" tab: real Gemini cost (Google price list, editable),
-                    what clients pay (Gemini charge + service charge + GST, editable per client), earnings.
-   • Shop owner   → sidebar "AI Fee": ONLY their own charges, usage and wallet ledger.
-                    The Super Admin's Gemini cost is in pk_ai_usage / pk_ai_cost (RLS: Super Admin only).
+   Pree Khata — ai-fee.js (v16 · token-based AI fee)
+   Every Gemini call is priced from the EXACT tokens Google reports × the official model price on
+   that day (pk_ai_prices). The shop pays: (token cost + service charge) + GST — each part has a
+   switch per shop, and chat / voice → text can be charged or free separately.
+   • Super Admin  → Super Admin Panel → "AI Fee": call-by-call report (admin cost with full detail,
+                    customer charge, margin), client-wise totals, official price list, CSV / JSON.
+   • Shop owner   → sidebar "AI Fee": ONLY the amount charged + GST (no tokens, no Gemini cost).
    ===================================================================== */
 (function (PK) {
   'use strict';
@@ -12,49 +13,61 @@
   const r2 = (n) => Math.round(num(n) * 100) / 100;
   const rs4 = (n) => `₹${(Math.round(num(n) * 10000) / 10000).toLocaleString('en-IN', { maximumFractionDigits: 4 })}`;
   const rs = (n) => PK.u.rs(r2(n));
+  const usd = (n) => `$${(Math.round(num(n) * 1e6) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 6 })}`;
   const has = (v) => v !== undefined && v !== null && v !== '';
-  const since30 = () => new Date(Date.now() - 30 * 864e5).toISOString();
-  const noV11 = (e) => /pk_ai_|ai_gemini_rate|does not exist|schema cache/i.test((e && e.message) || String(e || ''));
-  const V11 = `<p class="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2">AI Fee ke liye Supabase → SQL Editor mein <code>supabase/v11-upgrade.sql</code> ek baar chalaiye.</p>`;
-  const parts = (c) => PK.plans.aiParts(c);
-  /** what the shop pays per spoken reply (same rule as speak.js) */
-  const speakParts = (c) => {
-    const s = PK.state.speak || {}, rate = c && has(c.speak_rate) ? num(c.speak_rate) : num(s.rate ?? 0.05), gst = num(s.gst ?? 18);
-    return { service: rate, gst, total: rate * (1 + gst / 100), on: !!s.enabled && !(c && c.speak_enabled === false) };
-  };
-  /** one ledger row → { gemini, service, gst } (rows before v11 have no split: all = service) */
-  function split(t, c) {
-    const amt = -num(t.amount), m = t.meta || {};
-    if (t.kind === 'speak') { const g = num((PK.state.speak || {}).gst ?? 18), pre = amt / (1 + g / 100); return { gemini: 0, service: pre, gst: amt - pre, speak: pre }; }
-    if (has(m.gemini) || has(m.service)) { const pre = num(m.gemini) + num(m.service); const f = pre > 0 ? Math.min(1, amt / (pre * (1 + num(m.gst) / 100))) : 0; return { gemini: num(m.gemini) * f, service: num(m.service) * f, gst: amt - pre * f }; }
-    const g = num(c && has(c.ai_gst) ? c.ai_gst : 18), pre = amt / (1 + g / 100);
-    return { gemini: 0, service: pre, gst: amt - pre };
-  }
+  const daysAgo = (d) => new Date(Date.now() - d * 864e5).toISOString();
+  const since30 = () => daysAgo(30);
+  const noTbl = (e) => /pk_ai_|ai_charge_|does not exist|schema cache|column/i.test((e && e.message) || String(e || ''));
+  const NEED = `<p class="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2">Token-based AI Fee ke liye Supabase → SQL Editor mein <code>supabase/v14-upgrade.sql</code> ek baar chalaiye.</p>`;
+  const tm = (v) => { try { return new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } };
   const kpi = (label, value, hint = '', tone = '') => `<div class="rounded-2xl border border-slate-200 bg-white p-3"><div class="text-xs font-semibold text-slate-500">${label}</div><div class="font-head text-2xl font-extrabold ${tone}">${value}</div>${hint ? `<div class="text-[11px] text-slate-500">${hint}</div>` : ''}</div>`;
   const row = (l, v, strong = false) => `<div class="flex justify-between gap-3 py-1.5 border-b border-slate-100 last:border-0 ${strong ? 'font-bold' : ''}"><span class="${strong ? '' : 'text-slate-600'}">${l}</span><span class="whitespace-nowrap">${v}</span></div>`;
+  const onOff = (v) => (v ? PK.badge('green', 'ON') : PK.badge('gray', 'OFF'));
+  /** the 4 switches of a shop (v14 · missing columns = old defaults) */
+  const sw = (c) => ({ chat: !c || c.ai_charge_chat !== false, voice: !!(c && c.ai_charge_voice === true), token: !c || c.ai_token_on !== false, service: !c || c.ai_service_on !== false,
+    rate: c && has(c.ai_rate) ? num(c.ai_rate) : 0.10, gst: c && has(c.ai_gst) ? num(c.ai_gst) : 18 });
+  const parts = (c) => PK.plans.aiParts(c);
+  /* shop-owner pages: one ledger row → { pre, gst } (what was charged before GST, and the GST) */
+  function split(t, c) {
+    const amt = -num(t.amount), m = t.meta || {};
+    const g = t.kind === 'speak' ? num((PK.state.speak || {}).gst ?? 18) : has(m.gst) ? num(m.gst) : num(c && has(c.ai_gst) ? c.ai_gst : 18);
+    const pre = amt / (1 + g / 100);
+    return { pre, gst: amt - pre, gemini: has(m.gemini) ? num(m.gemini) : 0, service: has(m.service) ? num(m.service) : pre, speak: t.kind === 'speak' ? pre : 0 };
+  }
 
   /* ------------------------------------------------------------------
-     Edit one client's rates (Super Admin) — Gemini charge · service charge · GST
+     Edit one shop: switches + service charge + GST (Super Admin)
      ------------------------------------------------------------------ */
   function rateForm(c, done) {
-    const dflt = num((PK.state.aiCharge || {}).gemini);
+    const s = sw(c);
+    const tg = (n, label, hint, on) => `<label class="flex items-start gap-3 rounded-xl border border-slate-200 p-2.5 cursor-pointer"><input type="checkbox" name="${n}" class="mt-1 w-5 h-5 accent-emerald-600" ${on ? 'checked' : ''}>
+      <span><span class="block font-semibold">${label}</span><span class="block text-xs text-slate-500">${hint}</span></span></label>`;
     const m = PK.modal({ title: `AI Fee – ${c.business_name}`, body: `
       <form class="space-y-3">
-        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Gemini AI charge ₹ / message <span class="font-normal text-slate-400">(khali = default ₹${esc(dflt)})</span></span>
-          <input name="gm" type="number" min="0" step="0.0001" class="${PK.cls.input}" value="${esc(has(c.ai_gemini_rate) ? num(c.ai_gemini_rate) : '')}" placeholder="${esc(dflt)}"></label>
-        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Service charge ₹ / message <span class="font-normal text-slate-400">(Pree Khata ki fee)</span></span>
-          <input name="rate" type="number" min="0" step="0.0001" class="${PK.cls.input}" value="${esc(has(c.ai_rate) ? num(c.ai_rate) : 0.10)}"></label>
-        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">GST %</span>
-          <input name="gst" type="number" min="0" max="28" step="0.01" class="${PK.cls.input}" value="${esc(has(c.ai_gst) ? num(c.ai_gst) : 18)}"></label>
+        <div class="grid sm:grid-cols-2 gap-2">
+          ${tg('chat', 'AI chat ka charge', 'Har AI message (likha ya bola) par', s.chat)}
+          ${tg('voice', 'Voice → text ka charge', 'Mic se bola hua likhne par', s.voice)}
+          ${tg('token', 'Gemini token cost', 'Asli tokens × official Google rate', s.token)}
+          ${tg('service', 'Service charge', 'Har call par fixed ₹ (neeche)', s.service)}
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Service charge ₹ / call</span><input name="rate" type="number" min="0" step="0.0001" class="${PK.cls.input}" value="${esc(s.rate)}"></label>
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">GST %</span><input name="gst" type="number" min="0" max="28" step="0.01" class="${PK.cls.input}" value="${esc(s.gst)}"></label>
+        </div>
         <div class="rounded-xl bg-slate-50 p-3 text-sm" data-prev></div>
-        <p class="text-xs text-slate-500">Client ko yahi dikhega: Gemini charge + service charge + GST. Aapka asli Gemini kharcha client ko kabhi nahi dikhta. Sab 0 = is client ke liye AI free.</p>
+        <p class="text-xs text-slate-500">Client ko sirf charge + GST dikhta hai — tokens, Gemini kharcha aur margin kabhi nahi.</p>
         <p data-err class="text-sm text-red-700 hidden"></p>
-        <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">Save rates</button>
+        <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">Save</button>
       </form>` });
     const f = m.el.querySelector('form');
-    const val = () => ({ ai_gemini_rate: f.elements.gm.value === '' ? null : Math.max(0, num(f.elements.gm.value)), ai_rate: Math.max(0, num(f.elements.rate.value)), ai_gst: Math.max(0, num(f.elements.gst.value)) });
-    const prev = () => { const p = parts(val()); m.el.querySelector('[data-prev]').innerHTML = `${row('Gemini AI charge', rs4(p.gemini))}${row('Service charge', rs4(p.service))}${row(`GST ${esc(p.gst)}%`, rs4(p.gstAmt))}${row('Client har AI message par dega', rs4(p.total), true)}`; };
-    f.addEventListener('input', prev); prev();
+    const val = () => ({ ai_charge_chat: f.elements.chat.checked, ai_charge_voice: f.elements.voice.checked, ai_token_on: f.elements.token.checked, ai_service_on: f.elements.service.checked,
+      ai_rate: Math.max(0, num(f.elements.rate.value)), ai_gst: Math.max(0, num(f.elements.gst.value)) });
+    const prev = () => {
+      const v = val(), tok = v.ai_token_on ? 1.29 : 0, sv = v.ai_service_on ? v.ai_rate : 0, pre = tok + sv, tot = pre * (1 + v.ai_gst / 100);
+      m.el.querySelector('[data-prev]').innerHTML = `<div class="text-xs font-semibold text-slate-500 mb-1">Udaharan: 10,000 input + 2,000 output tokens · gemini-3.6-flash (≈ ₹1.29)</div>
+        ${row('Gemini token cost', v.ai_token_on ? rs4(tok) : 'OFF')}${row('Service charge', v.ai_service_on ? rs4(sv) : 'OFF')}${row(`GST ${esc(v.ai_gst)}%`, rs4(tot - pre))}${row(v.ai_charge_chat ? 'Client dega (is message ka)' : 'AI chat free hai', v.ai_charge_chat ? rs4(tot) : '₹0', true)}`;
+    };
+    f.addEventListener('input', prev); f.addEventListener('change', prev); prev();
     f.onsubmit = async (e) => {
       e.preventDefault();
       const er = m.el.querySelector('[data-err]'); er.classList.add('hidden');
@@ -63,118 +76,188 @@
         const rows = await PK.db.run(PK.sb.from('clients').update(patch).eq('id', c.id).select('id'));
         if (!rows.length) throw new Error('Update blocked — check RLS UPDATE policy on clients');
         PK.updateClientLocal(c.id, patch); PK.toast(`${c.business_name}: AI fee save ho gaya`); m.close(); if (done) done();
-      } catch (x) { er.textContent = noV11(x) ? 'Pehle supabase/v11-upgrade.sql chalaiye.' : x.message; er.classList.remove('hidden'); }
+      } catch (x) { er.textContent = noTbl(x) ? 'Pehle supabase/v14-upgrade.sql chalaiye.' : x.message; er.classList.remove('hidden'); }
     };
   }
 
   /* ------------------------------------------------------------------
      Super Admin → "AI Fee" tab
      ------------------------------------------------------------------ */
+  const F = { q: '', client: 'all', kind: 'all', charged: 'all', range: '30', from: '', to: '', rows: 50, open: new Set() };
+  /** admin cost lines of one call (exact tokens × the rate stored with the call) */
+  function costLines(u) {
+    const ri = num(u.rate_in), ra = num(u.rate_audio), rc = num(u.rate_cache), ro = num(u.rate_out);
+    const L = [['Input (text)', num(u.in_tokens), ri], ['Input (audio)', num(u.audio_tokens), ra], ['Cached input', num(u.cached_tokens), rc], ['Output (answer + thinking)', num(u.out_tokens), ro]];
+    return L.filter(([, t]) => t > 0).map(([l, t, r]) => ({ l, t, r, usd: (t * r) / 1e6 }));
+  }
+  const tokensOf = (u) => num(u.in_tokens) + num(u.audio_tokens) + num(u.cached_tokens) + num(u.out_tokens);
+  const usdOf = (u) => (has(u.cost_usd) && num(u.cost_usd) > 0 ? num(u.cost_usd) : num(u.cost_inr) / Math.max(1, num(u.usd_inr) || 86));
+  const pre = (u) => num(u.charge_token_inr) + num(u.charge_service_inr);
+  const margin = (u) => (u.charged ? Math.min(pre(u), num(u.charge_total_inr) / (1 + num(u.charge_gst_pct) / 100)) - num(u.cost_inr) : -num(u.cost_inr));
+
   async function admin(box) {
     if (!box || !PK.isAdmin()) return;
     box.innerHTML = '<div class="text-slate-400 py-6 text-center">Loading…</div>';
     const again = () => admin(box);
     const clients = PK.state.clients || [];
     const byId = Object.fromEntries(clients.map((c) => [String(c.id), c]));
-    let cost = null, usage = [], tx = [], err = '';
+    const gte = F.range === 'custom' ? (F.from ? new Date(`${F.from}T00:00:00`).toISOString() : daysAgo(3650)) : F.range === 'all' ? daysAgo(3650) : daysAgo(num(F.range) || 30);
+    const lt = F.range === 'custom' && F.to ? new Date(`${PK.u.addDays(F.to, 1)}T00:00:00`).toISOString() : new Date(Date.now() + 864e5).toISOString();
+    let cost = {}, prices = [], usage = [], err = '';
     try {
-      const [cR, uR, tR] = await Promise.all([
+      const [cR, pR, uR] = await Promise.all([
         PK.sb.from('pk_ai_cost').select('*').eq('id', 1).maybeSingle(),
-        PK.db.all(() => PK.sb.from('pk_ai_usage').select('client_id,kind,cost_inr,free').gte('created_at', since30())).then((v) => ({ v }), (e) => ({ e })),
-        PK.db.all(() => PK.sb.from('wallet_txns').select('client_id,amount,kind,meta').in('kind', ['ai', 'speak']).gte('created_at', since30())).then((v) => ({ v }), (e) => ({ e })),
+        PK.sb.from('pk_ai_prices').select('*').order('model').order('from_date'),
+        PK.db.all(() => PK.sb.from('pk_ai_usage').select('*').gte('created_at', gte).lt('created_at', lt).order('created_at', { ascending: false }), 20000).then((v) => ({ v }), (e) => ({ e })),
       ]);
       if (cR.error) throw cR.error;
+      if (pR.error) throw pR.error;
       if (uR.e) throw uR.e;
-      cost = cR.data || {}; usage = uR.v || []; tx = tR.e ? [] : tR.v || [];
+      cost = cR.data || {}; prices = pR.data || []; usage = uR.v || [];
     } catch (e) { err = e.message || String(e); }
-    if (err && noV11(err)) { box.innerHTML = V11; return; }
+    if (err && noTbl(err)) { box.innerHTML = NEED; return; }
     if (err) { box.innerHTML = `<p class="text-sm text-red-700">${esc(err)}</p>`; return; }
+    const usdInr = num(cost.usd_inr) || 86;
+    const q = F.q.trim().toLowerCase();
+    const list = usage.filter((u) => (F.client === 'all' || String(u.client_id) === F.client) && (F.kind === 'all' || u.kind === F.kind)
+      && (F.charged === 'all' || (F.charged === 'charged' ? u.charged : !u.charged))
+      && (!q || `${(byId[String(u.client_id)] || {}).business_name || ''} ${u.user_name || ''} ${u.note || ''} ${u.model || ''}`.toLowerCase().includes(q)));
+    const T = { n: list.length, chat: 0, voice: 0, tok: 0, usd: 0, cost: 0, pre: 0, gst: 0, paid: 0, short: 0, charged: 0 };
+    const per = {};
+    for (const u of list) {
+      const id = String(u.client_id), p = (per[id] = per[id] || { n: 0, chat: 0, voice: 0, tok: 0, usd: 0, cost: 0, pre: 0, gst: 0, paid: 0, short: 0 });
+      for (const o of [T, p]) {
+        o.n += o === T ? 0 : 1; o[u.kind === 'transcribe' ? 'voice' : 'chat']++; o.tok += tokensOf(u); o.usd += usdOf(u); o.cost += num(u.cost_inr);
+        if (u.charged) { o.pre += num(u.charge_total_inr) / (1 + num(u.charge_gst_pct) / 100); o.gst += num(u.charge_total_inr) - num(u.charge_total_inr) / (1 + num(u.charge_gst_pct) / 100); o.paid += num(u.charge_total_inr); o.short += num(u.charge_short_inr); }
+      }
+      if (u.charged) T.charged++;
+    }
+    const tokAvg = (() => { const c = list.filter((u) => u.charged && num(u.charge_token_inr) > 0); return c.length ? c.reduce((a, u) => a + num(u.charge_token_inr), 0) / c.length : null; })();
+    if (tokAvg !== null) PK.state.aiTokenAvg = tokAvg;
+    const mg = T.pre - T.cost;
+    const shown = list.slice(0, F.rows);
+    const th = (t, r = '') => `<th class="${PK.cls.th} ${r}">${t}</th>`, td = PK.cls.td;
 
-    // money by client (30 days)
-    const per = {}; const P = (id) => (per[id] = per[id] || { msgs: 0, spk: 0, gemini: 0, service: 0, speak: 0, gst: 0, paid: 0, cost: 0, calls: 0 });
-    const T = { msgs: 0, spk: 0, gemini: 0, service: 0, speak: 0, gst: 0, paid: 0, cost: 0, calls: 0, own: 0, ownCalls: 0, chat: 0 };
-    for (const t of tx) {
-      const id = String(t.client_id), p = P(id), s = split(t, byId[id]), amt = -num(t.amount);
-      if (t.kind === 'speak') { p.spk++; T.spk++; p.speak += s.service; T.speak += s.service; }
-      else { p.msgs++; T.msgs++; p.gemini += s.gemini; p.service += s.service; T.gemini += s.gemini; T.service += s.service; }
-      p.gst += s.gst; T.gst += s.gst; p.paid += amt; T.paid += amt;
-    }
-    for (const u of usage) {
-      if (u.free) { T.own += num(u.cost_inr); T.ownCalls++; continue; }
-      const p = P(String(u.client_id)); p.cost += num(u.cost_inr); p.calls++; T.cost += num(u.cost_inr); T.calls++;
-      if (u.kind === 'chat') T.chat++;
-    }
-    const earn = T.gemini + T.service + T.speak - T.cost;
-    const avg = T.calls ? (T.cost + 0) / Math.max(1, T.chat || T.calls) : 0;
-    const dflt = num((PK.state.aiCharge || {}).gemini);
-    const tdc = PK.cls.td;
+    const detail = (u) => {
+      const L = costLines(u), c = byId[String(u.client_id)];
+      return `<div class="mt-2 space-y-2 text-[12px] leading-snug">
+        <div class="flex justify-between gap-3"><div><div class="font-semibold text-slate-700">AI model · Gemini · ${esc(u.model || '—')}</div>
+          <div class="text-slate-500">metered usage · ${usd(usdOf(u))} · ${nf(tokensOf(u))} tokens</div></div><b class="whitespace-nowrap">${rs4(u.cost_inr)}</b></div>
+        ${L.length ? `<div class="rounded-lg bg-slate-50 p-2">${L.map((x) => `<div class="flex justify-between gap-2"><span>${esc(x.l)} · ${nf(x.t)} × $${esc(x.r)}/1M</span><span class="whitespace-nowrap">${usd(x.usd)}</span></div>`).join('')}
+          <div class="flex justify-between gap-2 border-t border-slate-200 mt-1 pt-1"><span>× ₹${esc(num(u.usd_inr) || usdInr)} per $</span><span>${rs4(u.cost_inr)}</span></div></div>` : '<div class="text-slate-500">Token detail nahi (v14 se pehle ka call)</div>'}
+        <div class="text-slate-500">Exact provider-reported tokens priced at the official model list rate (Standard tier, price on that date). Google invoice discounts, free tier and taxes may differ.</div>
+        <div class="border-t border-slate-200 pt-1.5 space-y-0.5">
+          <div class="flex justify-between font-semibold"><span>Total admin cost</span><span>${rs4(u.cost_inr)}</span></div>
+          ${u.charged ? `<div class="flex justify-between"><span>Customer charge · token ${rs4(u.charge_token_inr)} + service ${rs4(u.charge_service_inr)} + GST ${esc(num(u.charge_gst_pct))}% ${rs4(u.charge_gst_inr)}</span><span class="whitespace-nowrap">${rs4(num(u.charge_total_inr) + num(u.charge_short_inr))}</span></div>
+            ${num(u.charge_short_inr) > 0 ? `<div class="flex justify-between text-red-700"><span>Wallet khatam — kam kata</span><span>−${rs4(u.charge_short_inr)}</span></div>` : ''}
+            <div class="flex justify-between"><span>Wallet se kata</span><span>${rs4(u.charge_total_inr)}</span></div>`
+          : `<div class="flex justify-between"><span>Customer charge</span><span>₹0 · ${u.free ? 'free' : 'charge nahi'}${c ? ` (${u.kind === 'transcribe' ? `voice ${sw(c).voice ? 'ON' : 'OFF'}` : `chat ${sw(c).chat ? 'ON' : 'OFF'}`})` : ''}</span></div>`}
+          <div class="flex justify-between font-semibold ${margin(u) >= 0 ? 'text-emerald-700' : 'text-red-700'}"><span>Estimated margin (bina GST)</span><span>${rs4(margin(u))}</span></div>
+        </div></div>`;
+    };
 
     box.innerHTML = `<div class="space-y-4">
-      <div class="grid grid-cols-2 lg:grid-cols-3 gap-3">
-        ${kpi('Aapka Gemini kharcha', rs(T.cost), `${nf(T.calls)} Gemini calls · 30 din · sirf aap dekhte hain`, 'text-red-700')}
-        ${kpi('Clients se mila', rs(T.paid), `${nf(T.msgs)} AI msg · ${nf(T.spk)} spoken · GST ke saath`)}
-        ${kpi('Aapki kamai (bina GST)', rs(earn), 'Gemini charge + service + speaking − Gemini kharcha', earn >= 0 ? 'text-emerald-700' : 'text-red-700')}
-        ${kpi('Gemini charge (clients se)', rs(T.gemini), '30 din · GST se pehle')}
-        ${kpi('Service charge (clients se)', rs(T.service + T.speak), `AI ${rs(T.service)} · Speaking ${rs(T.speak)}`)}
-        ${kpi('GST collect', rs(T.gst), `Aapka apna use (free): ${rs(T.own)} · ${nf(T.ownCalls)} calls`)}
+      <section class="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
+        <div class="font-head text-lg font-bold">Customer-wise AI usage report</div>
+        <div class="text-sm text-slate-600 mt-1">${nf(T.n)} AI calls match the current filter · chat ${nf(T.chat)} · voice ${nf(T.voice)} · <b>${rs(T.paid)}</b> billed (GST ₹${esc(r2(T.gst))}) · admin cost <b class="text-red-700">${rs(T.cost)}</b> (${usd(T.usd)})</div>
+        <div class="text-sm text-slate-600">AI tokens: <b>${nf(T.tok)}</b> across ${nf(T.n)} calls ≈ ${rs(T.cost)} (${usd(T.usd)}) · margin (bina GST): <b class="${mg >= 0 ? 'text-emerald-700' : 'text-red-700'}">${rs(mg)}</b>${T.short > 0 ? ` · wallet khatam hone se kam kata: ${rs(T.short)}` : ''}
+          · <button type="button" data-af-csv class="underline text-wa-dark">Vendor cost report (CSV)</button> · <button type="button" data-af-json class="underline text-wa-dark">JSON</button></div>
+      </section>
+      <div class="flex flex-wrap gap-2 items-end">
+        <input data-af="q" class="${PK.cls.input} !h-10 flex-1 min-w-[180px]" placeholder="Search client, user, message, model…" value="${esc(F.q)}">
+        <select data-af="client" class="${PK.cls.input} !h-10 !w-auto"><option value="all">Sab clients</option>${clients.map((c) => `<option value="${esc(c.id)}" ${String(c.id) === F.client ? 'selected' : ''}>${esc(c.business_name)}</option>`).join('')}</select>
+        <select data-af="kind" class="${PK.cls.input} !h-10 !w-auto">${[['all', 'Chat + Voice'], ['chat', 'Chat'], ['transcribe', 'Voice → text']].map(([v, l]) => `<option value="${v}" ${F.kind === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <select data-af="charged" class="${PK.cls.input} !h-10 !w-auto">${[['all', 'Charged + free'], ['charged', 'Charged'], ['free', 'Free']].map(([v, l]) => `<option value="${v}" ${F.charged === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <select data-af="range" class="${PK.cls.input} !h-10 !w-auto">${[['1', 'Aaj (24 ghante)'], ['7', '7 din'], ['30', '30 din'], ['90', '90 din'], ['all', 'All time'], ['custom', 'Dates…']].map(([v, l]) => `<option value="${v}" ${F.range === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        ${F.range === 'custom' ? `<input type="date" data-af="from" class="${PK.cls.input} !h-10 !w-auto" value="${esc(F.from)}"><input type="date" data-af="to" class="${PK.cls.input} !h-10 !w-auto" value="${esc(F.to)}">` : ''}
+        <select data-af="rows" class="${PK.cls.input} !h-10 !w-auto">${[50, 100, 200, 500].map((n) => `<option value="${n}" ${F.rows === n ? 'selected' : ''}>${n} rows</option>`).join('')}</select>
       </div>
-      <div class="grid lg:grid-cols-2 gap-3">
-        <form id="af-cost" class="rounded-2xl border border-red-200 bg-red-50/40 p-3 space-y-2">
-          <div><div class="font-bold">🔒 Aapka Gemini kharcha — Google price list</div><div class="text-xs text-slate-500">Sirf Super Admin dekhta hai · har Gemini call ke tokens se asli kharcha nikalta hai · per 1M tokens</div></div>
-          <div class="grid grid-cols-2 gap-2">
-            <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">$ input (text)</span><input name="in_usd" type="number" min="0" step="0.0001" class="${PK.cls.input}" value="${esc(num(cost.in_usd ?? 0.3))}"></label>
-            <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">$ input (voice)</span><input name="audio_usd" type="number" min="0" step="0.0001" class="${PK.cls.input}" value="${esc(num(cost.audio_usd ?? 1))}"></label>
-            <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">$ output</span><input name="out_usd" type="number" min="0" step="0.0001" class="${PK.cls.input}" value="${esc(num(cost.out_usd ?? 2.5))}"></label>
-            <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">₹ per $</span><input name="usd_inr" type="number" min="1" step="0.01" class="${PK.cls.input}" value="${esc(num(cost.usd_inr ?? 86))}"></label>
-          </div>
-          <div class="text-xs text-slate-600">30 din ka average: <b>${rs4(avg)}</b> Gemini kharcha har AI message par (voice → text milakar). gemini-2.5-flash: $0.30 text · $1.00 voice · $2.50 output.</div>
-          <button class="${PK.cls.btnSm} bg-ink text-white">Save Gemini price</button>
-        </form>
-        <form id="af-default" class="rounded-2xl border border-slate-200 bg-white p-3 space-y-2">
-          <div><div class="font-bold">Client se charge — default</div><div class="text-xs text-slate-500">Client dega: (Gemini AI charge + Service charge) + GST · har client ka apna rate neeche table mein</div></div>
-          <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Default Gemini AI charge ₹ / message</span><input name="gm" type="number" min="0" step="0.0001" class="${PK.cls.input}" value="${esc(dflt)}"></label>
-          <div class="text-xs text-slate-600">Jis client ka apna Gemini charge khali hai, us par yeh lagega. Service charge aur GST har client ke "Edit" mein. Speaking charge: "AI Speaking" section mein.</div>
-          <button class="${PK.cls.btnSm} bg-wa text-white">Save default</button>
-        </form>
-      </div>
-      <div class="overflow-x-auto"><table class="w-full text-sm min-w-[860px]"><thead><tr class="border-b border-slate-200">
-        <th class="${PK.cls.th}">Business</th><th class="${PK.cls.th} text-right">Gemini charge</th><th class="${PK.cls.th} text-right">Service</th><th class="${PK.cls.th} text-right">GST</th><th class="${PK.cls.th} text-right">Client deta / msg</th>
-        <th class="${PK.cls.th} text-right">AI msg (30d)</th><th class="${PK.cls.th} text-right">Client ne diya</th><th class="${PK.cls.th} text-right">🔒 Gemini kharcha</th><th class="${PK.cls.th} text-right">Kamai</th><th></th></tr></thead>
-        <tbody>${clients.map((c) => { const p = parts(c), u = per[String(c.id)] || { msgs: 0, paid: 0, cost: 0, gemini: 0, service: 0, speak: 0 }, k = u.gemini + u.service + u.speak - u.cost; return `<tr class="border-b border-slate-100">
-          <td class="${tdc}"><div class="flex items-center gap-2">${PK.logoHTML ? PK.logoHTML(c, 28) : ''}<span class="font-semibold">${esc(c.business_name)}</span></div></td>
-          <td class="${tdc} text-right whitespace-nowrap">${rs4(p.gemini)}${p.geminiOwn ? '' : '<div class="text-[10px] text-slate-400">default</div>'}</td>
-          <td class="${tdc} text-right whitespace-nowrap">${rs4(p.service)}</td>
-          <td class="${tdc} text-right">${esc(p.gst)}%</td>
-          <td class="${tdc} text-right font-bold whitespace-nowrap">${rs4(p.total)}</td>
-          <td class="${tdc} text-right">${nf(u.msgs)}</td>
-          <td class="${tdc} text-right whitespace-nowrap">${rs(u.paid)}</td>
-          <td class="${tdc} text-right whitespace-nowrap text-red-700">${rs(u.cost)}</td>
-          <td class="${tdc} text-right whitespace-nowrap font-semibold ${k >= 0 ? 'text-emerald-700' : 'text-red-700'}">${rs(k)}</td>
-          <td class="${tdc} text-right"><button data-afedit="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button></td></tr>`; }).join('')}</tbody></table></div>
-      <p class="text-xs text-slate-500">Client ke "AI Fee" page par sirf uske charges dikhte hain (Gemini charge, service charge, GST, usage, ledger) — aapka Gemini kharcha aur kamai nahi.</p>
+      <section class="rounded-2xl border border-slate-200 bg-white overflow-x-auto">
+        <table class="w-full text-sm min-w-[980px]"><thead><tr class="border-b border-slate-200 bg-slate-50">${th('Client')}${th('Calls', 'text-right')}${th('Tokens', 'text-right')}${th('Admin cost', 'text-right')}${th('Charge (bina GST)', 'text-right')}${th('GST', 'text-right')}${th('Client ne diya', 'text-right')}${th('Margin', 'text-right')}${th('Switches')}${th('')}</tr></thead>
+        <tbody>${clients.filter((c) => F.client === 'all' || String(c.id) === F.client).map((c) => { const p = per[String(c.id)] || { n: 0, chat: 0, voice: 0, tok: 0, usd: 0, cost: 0, pre: 0, gst: 0, paid: 0 }, s = sw(c), k = p.pre - p.cost; return `<tr class="border-b border-slate-100">
+          <td class="${td}"><div class="flex items-center gap-2">${PK.logoHTML ? PK.logoHTML(c, 28) : ''}<span class="font-semibold">${esc(c.business_name)}</span></div></td>
+          <td class="${td} text-right whitespace-nowrap">${nf(p.n)}<div class="text-[11px] text-slate-500">chat ${nf(p.chat)} · voice ${nf(p.voice)}</div></td>
+          <td class="${td} text-right">${nf(p.tok)}</td>
+          <td class="${td} text-right whitespace-nowrap text-red-700">${rs(p.cost)}<div class="text-[11px] text-slate-500">${usd(p.usd)}</div></td>
+          <td class="${td} text-right whitespace-nowrap">${rs(p.pre)}</td><td class="${td} text-right whitespace-nowrap">${rs(p.gst)}</td>
+          <td class="${td} text-right whitespace-nowrap font-bold">${rs(p.paid)}</td>
+          <td class="${td} text-right whitespace-nowrap font-semibold ${k >= 0 ? 'text-emerald-700' : 'text-red-700'}">${rs(k)}</td>
+          <td class="${td} text-[11px] whitespace-nowrap">Chat ${onOff(s.chat)} Voice ${onOff(s.voice)}<br>Token ${onOff(s.token)} Service ${s.service ? `₹${esc(s.rate)}` : 'OFF'} · GST ${esc(s.gst)}%</td>
+          <td class="${td} text-right"><button data-afedit="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button></td></tr>`; }).join('')}</tbody></table>
+      </section>
+      <section class="rounded-2xl border border-slate-200 bg-white overflow-x-auto">
+        <table class="w-full text-sm min-w-[1000px]"><thead><tr class="border-b border-slate-200">${th('Date & time')}${th('Customer')}${th('Type')}${th('Model')}${th('Tokens', 'text-right')}${th('Customer charge', 'text-right')}${th('Admin cost (provider)')}${th('Message')}</tr></thead>
+        <tbody>${shown.length ? shown.map((u) => { const c = byId[String(u.client_id)], o = F.open.has(String(u.id)); return `<tr class="border-b border-slate-100 align-top">
+          <td class="${td} whitespace-nowrap">${esc(tm(u.created_at))}</td>
+          <td class="${td}"><div class="font-semibold">${esc(c ? c.business_name : u.client_id || 'Super Admin')}</div><div class="text-[11px] text-slate-500">${esc(u.user_name || '')}</div></td>
+          <td class="${td}">${u.kind === 'transcribe' ? PK.badge('blue', 'voice → text') : PK.badge('gray', 'chat')}</td>
+          <td class="${td} text-xs">${esc(u.model || '')}</td>
+          <td class="${td} text-right whitespace-nowrap">${nf(tokensOf(u))}<div class="text-[11px] text-slate-500">in ${nf(num(u.in_tokens) + num(u.audio_tokens) + num(u.cached_tokens))} · out ${nf(u.out_tokens)}</div></td>
+          <td class="${td} text-right whitespace-nowrap">${u.charged ? `<b>${rs4(u.charge_total_inr)}</b><div class="text-[11px] text-slate-500">GST ${rs4(u.charge_gst_inr)}</div>` : `<span class="text-slate-400">${u.free ? 'free' : '₹0'}</span>`}</td>
+          <td class="${td} min-w-[300px]"><button type="button" data-afopen="${esc(u.id)}" class="w-full text-left rounded-lg border ${o ? 'border-wa' : 'border-slate-200'} px-2 py-1 hover:border-wa"><b>${o ? '▾' : '▸'} ${rs4(u.cost_inr)}</b> <span class="text-[11px] text-slate-500">${usd(usdOf(u))} · margin <span class="${margin(u) >= 0 ? 'text-emerald-700' : 'text-red-700'}">${rs4(margin(u))}</span></span></button>${o ? detail(u) : ''}</td>
+          <td class="${td} text-xs text-slate-600 max-w-[220px] break-words">${esc(u.note || '')}</td></tr>`; }).join('') : `<tr><td colspan="8" class="${td} text-center text-slate-500 py-8">Is filter mein koi AI call nahi.</td></tr>`}</tbody></table>
+        ${list.length > shown.length ? `<p class="text-xs text-slate-500 p-3">${nf(shown.length)} of ${nf(list.length)} dikha rahe hain — "rows" badhaiye ya CSV nikaliye.</p>` : ''}
+      </section>
+      <form id="af-prices" class="rounded-2xl border border-red-200 bg-red-50/40 p-3 space-y-2">
+        <div><div class="font-bold">🔒 Official Gemini price list (sirf Super Admin)</div><div class="text-xs text-slate-500">$ per 1M tokens · Standard paid tier · har call us din ka rate leta hai · source: ai.google.dev/gemini-api/docs/pricing (23 Dec 2026 ko check kiya)</div></div>
+        <div class="overflow-x-auto"><table class="w-full text-sm min-w-[760px]"><thead><tr class="border-b border-red-200">${th('Model')}${th('From date')}${th('$ input')}${th('$ audio')}${th('$ output')}${th('$ cached')}${th('Note')}${th('')}</tr></thead>
+          <tbody data-prows>${prices.map((p, i) => `<tr data-prow="${i}" class="border-b border-red-100">
+            <td class="py-1 pr-2"><input name="model" class="${PK.cls.input} !h-9" value="${esc(p.model)}"></td><td class="py-1 pr-2"><input name="from_date" type="date" class="${PK.cls.input} !h-9" value="${esc(String(p.from_date).slice(0, 10))}"></td>
+            ${['in_usd', 'audio_usd', 'out_usd', 'cache_usd'].map((k) => `<td class="py-1 pr-2"><input name="${k}" type="number" min="0" step="0.0001" class="${PK.cls.input} !h-9 w-24" value="${esc(num(p[k]))}"></td>`).join('')}
+            <td class="py-1 pr-2"><input name="note" class="${PK.cls.input} !h-9" value="${esc(p.note || '')}"></td><td class="py-1"><button type="button" data-pdel="${i}" class="${PK.cls.btnSm} bg-white border border-slate-300" aria-label="Delete row">✕</button></td></tr>`).join('')}</tbody></table></div>
+        <div class="flex flex-wrap items-end gap-2">
+          <button type="button" data-padd class="${PK.cls.btnSm} bg-white border border-slate-300">+ Model / nayi date</button>
+          <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">₹ per $</span><input name="usd_inr" type="number" min="1" step="0.01" class="${PK.cls.input} !h-9 w-28" value="${esc(usdInr)}"></label>
+          <button class="${PK.cls.btnSm} bg-ink text-white">Save price list</button>
+          <span class="text-xs text-slate-500">Naye calls par lagega · purane calls apna rate saath rakhte hain</span>
+        </div>
+      </form>
+      <p class="text-xs text-slate-500">Client ke "AI Fee" page par sirf charge + GST dikhta hai — tokens, aapka Gemini kharcha aur margin nahi.</p>
     </div>`;
 
-    const fc = box.querySelector('#af-cost');
-    fc.onsubmit = async (e) => {
-      e.preventDefault();
-      const patch = { in_usd: Math.max(0, num(fc.elements.in_usd.value)), audio_usd: Math.max(0, num(fc.elements.audio_usd.value)), out_usd: Math.max(0, num(fc.elements.out_usd.value)), usd_inr: Math.max(1, num(fc.elements.usd_inr.value)), updated_at: new Date().toISOString() };
-      try { const rows = await PK.db.run(PK.sb.from('pk_ai_cost').update(patch).eq('id', 1).select('id')); if (!rows.length) throw new Error('Save blocked'); PK.toast('Gemini price save ho gaya — naye calls isi se ginenge'); again(); } catch (x) { PK.toast(x.message, 'error'); }
-    };
-    const fd = box.querySelector('#af-default');
-    fd.onsubmit = async (e) => {
-      e.preventDefault();
-      const v = Math.max(0, num(fd.elements.gm.value));
-      try {
-        const rows = await PK.db.run(PK.sb.from('app_settings').update({ ai_gemini_rate: v, updated_at: new Date().toISOString() }).eq('id', 1).select('id'));
-        if (!rows.length) throw new Error('Save blocked');
-        PK.state.aiCharge = { ...(PK.state.aiCharge || {}), gemini: v }; PK.toast(`Default Gemini charge ₹${v} / message`); again();
-      } catch (x) { PK.toast(noV11(x) ? 'Pehle supabase/v11-upgrade.sql chalaiye' : x.message, 'error'); }
-    };
+    const set = (k, v) => { F[k] = v; again(); };
+    box.querySelector('[data-af="q"]').oninput = PK.u.debounce((e) => set('q', e.target.value), 400);
+    box.querySelectorAll('select[data-af], input[type=date][data-af]').forEach((s) => (s.onchange = () => set(s.dataset.af, s.dataset.af === 'rows' ? num(s.value) : s.value)));
+    box.querySelectorAll('[data-afopen]').forEach((b) => (b.onclick = () => { const k = b.dataset.afopen; if (F.open.has(k)) F.open.delete(k); else F.open.add(k); again(); }));
     box.querySelectorAll('[data-afedit]').forEach((b) => (b.onclick = () => rateForm(clients.find((c) => String(c.id) === b.dataset.afedit), again)));
+    const rowsOut = list.map((u) => ({ date: u.created_at, client: (byId[String(u.client_id)] || {}).business_name || u.client_id || 'Super Admin', user: u.user_name || '', type: u.kind, model: u.model, input_tokens: num(u.in_tokens), audio_tokens: num(u.audio_tokens), cached_tokens: num(u.cached_tokens), output_tokens: num(u.out_tokens),
+      rate_in_usd_per_1m: num(u.rate_in), rate_audio_usd_per_1m: num(u.rate_audio), rate_cache_usd_per_1m: num(u.rate_cache), rate_out_usd_per_1m: num(u.rate_out), admin_cost_usd: r2(usdOf(u) * 1e4) / 1e4, inr_per_usd: num(u.usd_inr) || usdInr, admin_cost_inr: num(u.cost_inr),
+      charged: !!u.charged, charge_token_inr: num(u.charge_token_inr), charge_service_inr: num(u.charge_service_inr), gst_pct: num(u.charge_gst_pct), gst_inr: num(u.charge_gst_inr), charged_total_inr: num(u.charge_total_inr), short_inr: num(u.charge_short_inr), margin_inr: Math.round(margin(u) * 1e4) / 1e4, message: u.note || '' }));
+    const tag = `${F.range === 'custom' ? `${F.from || 'start'}-to-${F.to || 'today'}` : `${F.range}d`}`;
+    box.querySelector('[data-af-csv]').onclick = () => PK.u.downloadCSV(`ai-vendor-cost-${tag}.csv`, Object.keys(rowsOut[0] || { date: 0 }).map((k) => ({ label: k, csv: (r) => r[k] })), rowsOut);
+    box.querySelector('[data-af-json]').onclick = () => {
+      const blob = new Blob([JSON.stringify({ filter: { ...F, open: undefined }, totals: { calls: T.n, tokens: T.tok, admin_cost_inr: r2(T.cost), admin_cost_usd: T.usd, billed_inr: r2(T.paid), gst_inr: r2(T.gst), margin_inr: r2(mg) }, calls: rowsOut }, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `ai-vendor-cost-${tag}.json`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+    };
+    // price list
+    const pf = box.querySelector('#af-prices');
+    let removed = [];
+    pf.querySelector('[data-padd]').onclick = () => {
+      const tr = document.createElement('tr'); tr.dataset.prow = 'new'; tr.className = 'border-b border-red-100';
+      tr.innerHTML = `<td class="py-1 pr-2"><input name="model" class="${PK.cls.input} !h-9" placeholder="gemini-…"></td><td class="py-1 pr-2"><input name="from_date" type="date" class="${PK.cls.input} !h-9" value="${PK.u.today()}"></td>${['in_usd', 'audio_usd', 'out_usd', 'cache_usd'].map((k) => `<td class="py-1 pr-2"><input name="${k}" type="number" min="0" step="0.0001" class="${PK.cls.input} !h-9 w-24" value="0"></td>`).join('')}<td class="py-1 pr-2"><input name="note" class="${PK.cls.input} !h-9"></td><td></td>`;
+      pf.querySelector('[data-prows]').appendChild(tr);
+    };
+    pf.querySelectorAll('[data-pdel]').forEach((b) => (b.onclick = () => { const p = prices[Number(b.dataset.pdel)]; if (p) removed.push(p); b.closest('tr').remove(); }));
+    pf.onsubmit = async (e) => {
+      e.preventDefault();
+      const rowsIn = [...pf.querySelectorAll('[data-prow]')].map((tr) => { const g = (n) => tr.querySelector(`[name="${n}"]`).value; return { model: g('model').trim().toLowerCase(), from_date: g('from_date') || '2000-01-01', in_usd: Math.max(0, num(g('in_usd'))), audio_usd: Math.max(0, num(g('audio_usd'))), out_usd: Math.max(0, num(g('out_usd'))), cache_usd: Math.max(0, num(g('cache_usd'))), note: g('note').trim() || null, updated_at: new Date().toISOString() }; }).filter((r) => r.model);
+      try {
+        const keep = new Set(rowsIn.map((r) => `${r.model}|${r.from_date}`));
+        for (const p of [...removed, ...prices]) if (!keep.has(`${p.model}|${String(p.from_date).slice(0, 10)}`)) await PK.db.run(PK.sb.from('pk_ai_prices').delete().eq('model', p.model).eq('from_date', String(p.from_date).slice(0, 10)).select('model'));
+        for (const r of rowsIn) {
+          const upd = await PK.db.run(PK.sb.from('pk_ai_prices').update(r).eq('model', r.model).eq('from_date', r.from_date).select('model'));
+          if (!upd.length) await PK.db.run(PK.sb.from('pk_ai_prices').insert(r).select('model'));
+        }
+        const ui = Math.max(1, num(pf.elements.usd_inr.value));
+        if (ui !== usdInr) await PK.db.run(PK.sb.from('pk_ai_cost').update({ usd_inr: ui, updated_at: new Date().toISOString() }).eq('id', 1).select('id'));
+        PK.toast('Price list save ho gaya — naye calls isi se ginenge (1 minute mein)'); again();
+      } catch (x) { PK.toast(x.message, 'error'); }
+    };
   }
 
   /* ------------------------------------------------------------------
      Shop owner (and Super Admin viewing a shop) → sidebar "AI Fee"
+     Shows ONLY what was charged + GST.
      ------------------------------------------------------------------ */
   PK.register('aifee', {
     managersOnly: true,
@@ -182,40 +265,37 @@
       const c = PK.client();
       if (!c || !PK.canManageStaff()) { root.innerHTML = ''; return; }
       if (PK.loadBrand) await PK.loadBrand();
-      const p = parts(c), sp = speakParts(c), bal = num(c.wallet_balance), isAdm = PK.isAdmin();
+      const s = sw(c), bal = num(c.wallet_balance), isAdm = PK.isAdmin();
       let tx = [], txErr = '';
       try { tx = await PK.db.run(PK.sb.from('wallet_txns').select('*').eq('client_id', String(c.id)).order('created_at', { ascending: false }).limit(300)); } catch (e) { txErr = e.message; }
-      const s30 = since30(), U = { msgs: 0, spk: 0, gemini: 0, service: 0, speak: 0, gst: 0, paid: 0 };
+      const s30 = since30(), U = { msgs: 0, voice: 0, spk: 0, pre: 0, speak: 0, gst: 0, paid: 0, ai: 0 };
       for (const t of tx) {
         if (t.created_at < s30 || !['ai', 'speak'].includes(t.kind)) continue;
-        const s = split(t, c); U.gst += s.gst; U.paid -= num(t.amount);
-        if (t.kind === 'speak') { U.spk++; U.speak += s.service; } else { U.msgs++; U.gemini += s.gemini; U.service += s.service; }
+        const x = split(t, c); U.gst += x.gst; U.paid -= num(t.amount);
+        if (t.kind === 'speak') { U.spk++; U.speak += x.pre; } else { if ((t.meta || {}).kind === 'transcribe') U.voice++; else U.msgs++; U.pre += x.pre; U.ai -= num(t.amount); }
       }
-      const kind = (k) => ({ credit: 'Recharge', debit: 'Deduct', adjust: 'Adjust', ai: 'AI message', speak: 'AI Speaking' }[k] || k);
+      const avg = U.msgs + U.voice ? U.ai / (U.msgs + U.voice) : 0;
+      const kind = (t) => ({ credit: 'Recharge', debit: 'Deduct', adjust: 'Adjust', speak: 'AI Speaking' }[t.kind] || (t.kind === 'ai' ? ((t.meta || {}).kind === 'transcribe' ? 'AI voice → text' : 'AI message') : t.kind));
       root.innerHTML = `<div class="space-y-5">
         <div><h1 class="font-head text-3xl font-extrabold leading-none">AI Fee</h1>
           <p class="text-sm text-slate-500 mt-1">${esc(c.business_name)} · AI ke charges aapke wallet se katte hain</p></div>
         <div class="grid sm:grid-cols-3 gap-3">
-          ${kpi('AI wallet', rs(bal), p.total > 0 ? `~${nf(Math.floor(bal / p.total))} AI message baaki` : 'AI free', bal < p.total * 20 ? 'text-red-600' : 'text-emerald-700')}
-          ${kpi('30 din ka AI kharcha', rs(U.paid), `${nf(U.msgs)} AI msg · ${nf(U.spk)} spoken · GST ke saath`)}
-          ${kpi('Har AI message', rs4(p.total), 'Gemini charge + service + GST', 'text-amber-700')}
+          ${kpi('AI wallet', rs(bal), avg > 0 ? `~${nf(Math.floor(bal / avg))} AI message baaki (average se)` : s.chat ? '' : 'AI chat free', bal < Math.max(avg, 0.5) * 20 ? 'text-red-600' : 'text-emerald-700')}
+          ${kpi('30 din ka AI kharcha', rs(U.paid), `${nf(U.msgs)} AI msg · ${nf(U.voice)} voice · ${nf(U.spk)} spoken · GST ke saath`)}
+          ${kpi('Average har AI message', avg > 0 ? rs4(avg) : '—', 'GST ke saath · chhota sawaal kam, lamba zyada', 'text-amber-700')}
         </div>
-        <div class="grid lg:grid-cols-2 gap-3">
-          <section class="${PK.cls.card} p-4"><h2 class="font-head text-lg font-bold mb-1">Har AI message (chat ya mic)</h2>
-            ${row('Gemini AI charge', rs4(p.gemini))}${row('Service charge', rs4(p.service))}${row(`GST ${esc(p.gst)}%`, rs4(p.gstAmt))}${row('Kul har message', rs4(p.total), true)}
-            <p class="text-xs text-slate-500 mt-2">Mic se bolna (voice → text): free. Sirf jo command AI samajhta hai uska charge lagta hai.</p></section>
-          <section class="${PK.cls.card} p-4"><h2 class="font-head text-lg font-bold mb-1">AI Speaking (bolkar jawab) ${sp.on ? PK.badge('green', 'ON') : PK.badge('gray', 'OFF')}</h2>
-            ${row('Service charge', rs4(sp.service))}${row(`GST ${esc(sp.gst)}%`, rs4(sp.total - sp.service))}${row('Kul har bola gaya jawab', rs4(sp.total), true)}
-            <p class="text-xs text-slate-500 mt-2">Chat bar ka 🔊 button band = koi fee nahi. Login greeting free hai.</p></section>
-        </div>
+        <section class="${PK.cls.card} p-4"><h2 class="font-head text-lg font-bold mb-1">Charge kaise lagta hai</h2>
+          ${row('AI chat (likha ya bola hua command)', s.chat ? 'AI charge + GST' : 'Free')}${row('Mic se bolna (voice → text)', s.voice ? 'AI charge + GST' : 'Free')}${row('GST', `${esc(s.gst)}%`)}
+          <p class="text-xs text-slate-500 mt-2">Har message ka charge uske size ke hisaab se thoda alag hota hai — neeche ledger mein har entry ka charge aur GST dikhta hai.</p></section>
         <section class="${PK.cls.card} p-4"><h2 class="font-head text-lg font-bold mb-1">30 din ka hisaab</h2>
-          ${row(`Gemini AI charge (${nf(U.msgs)} msg)`, rs(U.gemini))}${row('Service charge (AI)', rs(U.service))}${row(`AI Speaking (${nf(U.spk)} jawab)`, rs(U.speak))}${row('GST', rs(U.gst))}${row('Kul', rs(U.paid), true)}</section>
-        ${isAdm ? `<section class="rounded-2xl border border-red-200 bg-red-50/50 p-4" id="af-own"><div class="font-bold">🔒 Sirf Super Admin dekh raha hai</div><div class="text-sm text-slate-600" data-own>Loading…</div>
-          <button data-afedit class="${PK.cls.btnSm} bg-white border border-slate-300 mt-2">Edit rates</button></section>` : ''}
+          ${row(`AI charge (${nf(U.msgs + U.voice)} calls)`, rs(U.pre))}${row(`AI Speaking (${nf(U.spk)} jawab)`, rs(U.speak))}${row('GST', rs(U.gst))}${row('Kul', rs(U.paid), true)}</section>
+        ${isAdm ? `<section class="rounded-2xl border border-red-200 bg-red-50/50 p-4"><div class="font-bold">🔒 Sirf Super Admin dekh raha hai</div><div class="text-sm text-slate-600" data-own>Loading…</div>
+          <button data-afedit class="${PK.cls.btnSm} bg-white border border-slate-300 mt-2">Edit switches / rates</button></section>` : ''}
         <section class="${PK.cls.card} p-3 sm:p-5 overflow-x-auto"><h2 class="font-head text-lg font-bold mb-2">Wallet ledger</h2>
-          ${txErr ? `<p class="text-sm text-red-700">${esc(txErr)}</p>` : tx.length ? `<table class="w-full text-sm min-w-[560px]"><thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">Date</th><th class="${PK.cls.th}">Type</th><th class="${PK.cls.th}">Note</th><th class="${PK.cls.th} text-right">Amount</th><th class="${PK.cls.th} text-right">Balance</th></tr></thead>
-            <tbody>${tx.slice(0, 60).map((t) => `<tr class="border-b border-slate-100"><td class="${PK.cls.td} whitespace-nowrap">${esc(PK.u.fmtDate(t.created_at))}</td><td class="${PK.cls.td}">${esc(kind(t.kind))}</td><td class="${PK.cls.td} text-slate-600 max-w-[260px] truncate">${esc(t.note || '')}</td>
-              <td class="${PK.cls.td} text-right whitespace-nowrap font-semibold ${num(t.amount) >= 0 ? 'text-emerald-700' : 'text-slate-800'}">${num(t.amount) >= 0 ? '+' : '−'}${rs4(Math.abs(num(t.amount)))}</td><td class="${PK.cls.td} text-right whitespace-nowrap">${rs(t.balance_after)}</td></tr>`).join('')}</tbody></table>` : '<p class="text-sm text-slate-500">Abhi koi entry nahi.</p>'}
+          ${txErr ? `<p class="text-sm text-red-700">${esc(txErr)}</p>` : tx.length ? `<table class="w-full text-sm min-w-[640px]"><thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">Date</th><th class="${PK.cls.th}">Type</th><th class="${PK.cls.th}">Note</th><th class="${PK.cls.th} text-right">Charge</th><th class="${PK.cls.th} text-right">GST</th><th class="${PK.cls.th} text-right">Amount</th><th class="${PK.cls.th} text-right">Balance</th></tr></thead>
+            <tbody>${tx.slice(0, 80).map((t) => { const out = num(t.amount) < 0 && ['ai', 'speak'].includes(t.kind), x = out ? split(t, c) : null; return `<tr class="border-b border-slate-100"><td class="${PK.cls.td} whitespace-nowrap">${esc(tm(t.created_at))}</td><td class="${PK.cls.td}">${esc(kind(t))}</td><td class="${PK.cls.td} text-slate-600 max-w-[240px] truncate">${esc(t.note || '')}</td>
+              <td class="${PK.cls.td} text-right whitespace-nowrap">${x ? rs4(x.pre) : ''}</td><td class="${PK.cls.td} text-right whitespace-nowrap">${x ? rs4(x.gst) : ''}</td>
+              <td class="${PK.cls.td} text-right whitespace-nowrap font-semibold ${num(t.amount) >= 0 ? 'text-emerald-700' : 'text-slate-800'}">${num(t.amount) >= 0 ? '+' : '−'}${rs4(Math.abs(num(t.amount)))}</td><td class="${PK.cls.td} text-right whitespace-nowrap">${rs(t.balance_after)}</td></tr>`; }).join('')}</tbody></table>` : '<p class="text-sm text-slate-500">Abhi koi entry nahi.</p>'}
         </section>
         <p class="text-xs text-slate-500">Recharge ya rate ke sawaal: Pree Khata team se sampark kariye.</p>
       </div>`;
@@ -223,13 +303,14 @@
         const ed = root.querySelector('[data-afedit]'); if (ed) ed.onclick = () => rateForm(c, () => PK.show('aifee'));
         const own = root.querySelector('[data-own]');
         try {
-          const us = await PK.db.all(() => PK.sb.from('pk_ai_usage').select('cost_inr,free').eq('client_id', String(c.id)).gte('created_at', s30));
-          const cost = us.filter((u) => !u.free).reduce((a, u) => a + num(u.cost_inr), 0), k = U.gemini + U.service + U.speak - cost;
-          own.innerHTML = `Is shop par aapka asli Gemini kharcha (30 din): <b class="text-red-700">${rs(cost)}</b> · ${nf(us.filter((u) => !u.free).length)} calls · aapki kamai (bina GST): <b class="${k >= 0 ? 'text-emerald-700' : 'text-red-700'}">${rs(k)}</b>`;
-        } catch (e) { own.innerHTML = noV11(e) ? 'supabase/v11-upgrade.sql chalaiye.' : esc(e.message); }
+          const us = await PK.db.all(() => PK.sb.from('pk_ai_usage').select('cost_inr,free,charged,charge_total_inr,charge_gst_pct').eq('client_id', String(c.id)).gte('created_at', s30));
+          const cost = us.reduce((a, u) => a + num(u.cost_inr), 0), pre = us.filter((u) => u.charged).reduce((a, u) => a + num(u.charge_total_inr) / (1 + num(u.charge_gst_pct) / 100), 0), k = pre - cost;
+          own.innerHTML = `Is shop par aapka asli Gemini kharcha (30 din): <b class="text-red-700">${rs(cost)}</b> · ${nf(us.length)} calls · charge (bina GST): ${rs(pre)} · margin: <b class="${k >= 0 ? 'text-emerald-700' : 'text-red-700'}">${rs(k)}</b>
+            · Switches: chat ${s.chat ? 'ON' : 'OFF'} · voice ${s.voice ? 'ON' : 'OFF'} · token ${s.token ? 'ON' : 'OFF'} · service ${s.service ? `₹${esc(s.rate)}` : 'OFF'}`;
+        } catch (e) { own.innerHTML = noTbl(e) ? 'supabase/v14-upgrade.sql chalaiye.' : esc(e.message); }
       }
     },
   });
 
-  PK.aiFee = { admin, rateForm, parts, split };
+  PK.aiFee = { admin, rateForm, parts, split, sw };
 })(window.PK);

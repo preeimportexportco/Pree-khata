@@ -12,7 +12,7 @@
   /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
      loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
      1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
-  const BUILD = '15';
+  const BUILD = '16';
   if (window.PK_BUILD !== BUILD) {
     try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
   }
@@ -150,7 +150,7 @@
       /* ---------- 3. AI ---------- */
       const tdS = PK.cls.td;
       const pAi = `${need8}
-        ${sub('a-fee', 'AI Fee — Gemini kharcha · client charge · kamai', 'Aapka asli Gemini kharcha (sirf aap) · client deta hai Gemini charge + service charge + GST · sab rate editable', '<div id="ad-aifee"></div>')}
+        ${sub('a-fee', 'AI Fee — Gemini kharcha · client charge · kamai', 'Har AI call: exact tokens × official Gemini rate (sirf aap) · client deta hai token cost + service charge + GST · har client ke ON/OFF switches', '<div id="ad-aifee"></div>')}
         ${sub('a-chat', 'AI Chat &amp; Mic', 'Gemini samajhta hai · har message par client wallet se fee', `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
             ${kpi('AI messages', nf(ai.msgs), '30 din · chat + mic')}
             ${kpi('AI fee', rs(ai.spent), '30 din', 'text-amber-700')}
@@ -464,7 +464,7 @@
             <tbody>${list.map((c) => { const b = by[String(c.id)] || { msgs: 0, spent: 0, spk: 0 }; const fee = PK.plans.aiFee(c); const left = fee > 0 ? Math.floor(num(c.wallet_balance) / fee) : '∞'; return `<tr class="border-b border-slate-100">
               <td class="${PK.cls.td}"><div class="flex items-center gap-3">${PK.logoHTML(c, 36)}<div class="font-semibold">${esc(c.business_name)}</div></div></td>
               <td class="${PK.cls.td} text-right font-bold whitespace-nowrap ${num(c.wallet_balance) < fee * 20 ? 'text-red-600' : 'text-emerald-700'}">${rs(c.wallet_balance)}</td>
-              <td class="${PK.cls.td} text-right whitespace-nowrap">${(() => { const p = PK.plans.aiParts(c); return `₹${esc(r4(p.gemini))} + ₹${esc(r4(p.service))} + ${esc(p.gst)}%<div class="text-[11px] text-slate-500">Gemini + service + GST = ₹${fee}/msg</div>`; })()}</td>
+              <td class="${PK.cls.td} text-right whitespace-nowrap">${(() => { const p = PK.plans.aiParts(c); return p.tokens ? (p.total ? `Tokens (~₹${esc(r4(p.gemini))}) + ₹${esc(r4(p.service))} + ${esc(p.gst)}%<div class="text-[11px] text-slate-500">≈ ₹${fee}/msg (average) · AI Fee tab mein exact</div>` : '<span class="text-xs text-slate-400">AI chat free</span>') : `₹${esc(r4(p.gemini))} + ₹${esc(r4(p.service))} + ${esc(p.gst)}%<div class="text-[11px] text-slate-500">Gemini + service + GST = ₹${fee}/msg</div>`; })()}</td>
               <td class="${PK.cls.td} text-right whitespace-nowrap">${c.speak_enabled === false ? '<span class="text-xs text-slate-400">OFF</span>' : `₹${spFee(c)}<div class="text-[11px] text-slate-500">${c.speak_rate === null || c.speak_rate === undefined ? 'default' : 'apna rate'}</div>`}</td>
               <td class="${PK.cls.td} text-right">${typeof left === 'number' ? nf(left) : left}</td>
               <td class="${PK.cls.td} text-right">${nf(b.msgs)} · ${nf(b.spk)}</td>

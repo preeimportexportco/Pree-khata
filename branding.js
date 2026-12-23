@@ -71,10 +71,13 @@
     /** v11: one AI message = Gemini charge + service charge + GST (what the CLIENT pays) */
     aiParts(c) {
       const has = (v) => v !== undefined && v !== null && v !== '';
-      const gemini = c && has(c.ai_gemini_rate) ? num(c.ai_gemini_rate) : num((PK.state.aiCharge || {}).gemini);
-      const service = c && has(c.ai_rate) ? num(c.ai_rate) : 0.10, gst = c && has(c.ai_gst) ? num(c.ai_gst) : 18;
+      // v16: the Gemini part is the real token cost of each call — here the recent average (Super Admin AI Fee report) is used as an estimate
+      const v14 = !!c && c.ai_charge_chat !== undefined;
+      const gemini = v14 ? (c.ai_token_on !== false ? num(PK.state.aiTokenAvg ?? 0.5) : 0) : c && has(c.ai_gemini_rate) ? num(c.ai_gemini_rate) : num((PK.state.aiCharge || {}).gemini);
+      const service = v14 && c.ai_service_on === false ? 0 : c && has(c.ai_rate) ? num(c.ai_rate) : 0.10, gst = c && has(c.ai_gst) ? num(c.ai_gst) : 18;
+      if (v14 && c.ai_charge_chat === false) return { gemini: 0, service: 0, gst, pre: 0, gstAmt: 0, total: 0, geminiOwn: false, tokens: true };
       const pre = gemini + service;
-      return { gemini, service, gst, pre, gstAmt: pre * gst / 100, total: pre * (1 + gst / 100), geminiOwn: !!(c && has(c.ai_gemini_rate)) };
+      return { gemini, service, gst, pre, gstAmt: pre * gst / 100, total: pre * (1 + gst / 100), geminiOwn: !!(c && has(c.ai_gemini_rate)), tokens: v14 };
     },
     /** v8 login page: small card (colour header + icon + name, pale body with price + top points) — 3 fit in one row */
     miniCardHTML(p) {

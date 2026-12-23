@@ -175,5 +175,18 @@
         }
       ]
     }
+  ],
+  "redirects": [
+    {
+      "source": "/((?!\\.well-known/|api/bill-pdf).*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "pree-khata.vercel.app"
+        }
+      ],
+      "destination": "https://khata.preetech.in/$1",
+      "permanent": false
+    }
   ]
 }
