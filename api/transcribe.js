@@ -10,7 +10,7 @@
 // being viewed); shop owners and staff are always limited to their own shop.
 import crypto from 'node:crypto';
 import { handler, getCaller, serviceClient, HttpError } from './_lib/common.js';
-import { geminiGenerate, geminiKey, logUsage } from './_lib/gemini.js';
+import { geminiGenerate, geminiKey, logUsage, chargeTokens } from './_lib/gemini.js';
 import { resolveShop, walletOf, walletEmptyError, aiOffError } from './ai-chat.js';
 
 const MAX_B64 = 4 * 1024 * 1024;           // ~3 MB of audio; a 20 s clip at 32 kbps is ~110 KB
@@ -148,7 +148,8 @@ export default handler(async (req, body) => {
     known ? sb.from('items').select('name').eq('client_id', cid).limit(400) : { data: [] },
     known ? sb.from('parties').select('name').eq('client_id', cid).limit(400) : { data: [] },
   ]);
-  const wallet = walletOf(caller, client);            // voice → text is free; the command it becomes is charged in /api/ai-chat
+  const wallet = walletOf(caller, client);            // empty wallet → mic stops too (same as before)
+  const vw = walletOf(caller, client, 'transcribe');   // v14: voice → text charged only when the Super Admin switched it ON for this shop
   if (client.ai_enabled === false) throw aiOffError();      // v8: AI chat + mic switched off for this shop
   if (wallet.empty) throw walletEmptyError(wallet);
   for (const r of [wh, it, pa]) if (r.error) throw new HttpError(500, r.error.message);
@@ -161,7 +162,9 @@ export default handler(async (req, body) => {
       contents: [{ role: 'user', parts: [{ text: prompt(ctx, lang) }, { inline_data: { mime_type: mime, data } }] }],
       generationConfig: { temperature: 0, maxOutputTokens: 2048 },     // v11.4: room for any thinking + the full sentence
     }, { timeoutMs: 25000 }));
-    await logUsage(serviceClient(), { clientId: client.id, userId: caller.user.id, kind: 'transcribe', model, json, free: caller.profile.role === 'admin' });   // v11: cost only — voice → text is free for the shop
+    const who = `${(caller.profile.display_name || '').trim() || caller.profile.login_id}${caller.profile.role === 'staff' ? ' (staff)' : caller.profile.role === 'admin' ? ' (admin)' : ''}`;
+    const usage = await logUsage(serviceClient(), { clientId: client.id, userId: caller.user.id, userName: who, note: 'Voice → text', kind: 'transcribe', model, json, free: caller.profile.role === 'admin' || !vw.charged });
+    if (vw.charged && vw.v14) await chargeTokens(serviceClient(), { client, caller, kind: 'transcribe', usage, note: 'AI voice → text', meta: { model } });
   } catch (e) {
     const msg = String(e.message || e);
     if (/api key|permission|unauthori[sz]ed|forbidden/i.test(msg) || e.status === 401 || e.status === 403) {

@@ -71,27 +71,57 @@ export async function geminiVerify() {
 }
 
 /* ---------- v11: the Super Admin's real Gemini cost (server only, never sent to clients) ---------- */
-/** tokens of one generateContent reply: { in, audio, out } (thinking tokens count as output) */
+/** tokens of one generateContent reply: { in, audio, cached, out } (thinking tokens count as output) */
 export function usageOf(json) {
   const u = (json && json.usageMetadata) || {};
   const audio = (u.promptTokensDetails || []).filter((d) => d.modality === 'AUDIO').reduce((a, d) => a + (Number(d.tokenCount) || 0), 0);
-  const prompt = Number(u.promptTokenCount) || 0;
-  return { in: Math.max(0, prompt - audio), audio, out: (Number(u.candidatesTokenCount) || 0) + (Number(u.thoughtsTokenCount) || 0) };
+  const prompt = Number(u.promptTokenCount) || 0, cached = Math.min(Number(u.cachedContentTokenCount) || 0, prompt);
+  return { in: Math.max(0, prompt - audio - cached), audio, cached, out: (Number(u.candidatesTokenCount) || 0) + (Number(u.thoughtsTokenCount) || 0) };
 }
 export const COST_DEFAULT = { in_usd: 0.30, audio_usd: 1.00, out_usd: 2.50, usd_inr: 86 };
-let costCache = null, costAt = 0;
-/** Google price list as saved by the Super Admin in pk_ai_cost (cached 60 s) */
+let costCache = null, costAt = 0, priceCache = null;
+/** ₹ per $ and the fallback price (pk_ai_cost) + the official per-model list (pk_ai_prices, v14) · cached 60 s */
 export async function costRates(sb) {
   if (costCache && Date.now() - costAt < 60000) return costCache;
   try { const { data } = await sb.from('pk_ai_cost').select('*').eq('id', 1).maybeSingle(); costCache = { ...COST_DEFAULT, ...(data || {}) }; } catch (e) { costCache = { ...COST_DEFAULT }; }
+  try { const { data, error } = await sb.from('pk_ai_prices').select('*'); priceCache = error ? [] : data || []; } catch (e) { priceCache = []; }
   costAt = Date.now(); return costCache;
 }
-export const costInr = (t, r) => Math.round(((t.in * Number(r.in_usd) + t.audio * Number(r.audio_usd) + t.out * Number(r.out_usd)) / 1e6) * Number(r.usd_inr) * 1e6) / 1e6;
-/** one row in pk_ai_usage · never throws (before v11 SQL the table is missing — the AI still works) */
-export async function logUsage(sb, { clientId = null, userId = null, kind, model, json, free = false }) {
-  try {
-    const t = usageOf(json), r = await costRates(sb);
-    await sb.from('pk_ai_usage').insert({ client_id: clientId === null || clientId === undefined ? null : String(clientId), user_id: userId, kind, model, in_tokens: t.in, audio_tokens: t.audio, out_tokens: t.out, cost_inr: costInr(t, r), free });
-  } catch (e) { /* usage log is best-effort */ }
+const istDay = (d = new Date()) => new Date(d.getTime() + 330 * 60000).toISOString().slice(0, 10);
+/** the official price row for this model on this day (exact name, else the longest listed name it starts with) */
+export function priceFor(model, list = priceCache || [], day = istDay()) {
+  const m = String(model || '').replace(/^models\//, '').toLowerCase();
+  const names = [...new Set(list.map((r) => String(r.model).toLowerCase()))].filter((n) => m === n || m.startsWith(`${n}-`)).sort((a, b) => b.length - a.length);
+  if (!names.length) return null;
+  const rows = list.filter((r) => String(r.model).toLowerCase() === names[0] && String(r.from_date).slice(0, 10) <= day).sort((a, b) => String(b.from_date).localeCompare(String(a.from_date)));
+  return rows[0] || null;
 }
-export const resetCostCache = () => { costCache = null; costAt = 0; };
+/** exact cost of one call → { usd, inr, rate:{in,audio,out,cache}, usd_inr } */
+export function costOf(t, r, model) {
+  const p = priceFor(model) || { in_usd: r.in_usd, audio_usd: r.audio_usd, out_usd: r.out_usd, cache_usd: Number(r.in_usd) / 10 };
+  const rate = { in: Number(p.in_usd) || 0, audio: Number(p.audio_usd) || 0, out: Number(p.out_usd) || 0, cache: Number(p.cache_usd) || 0 };
+  const usd = (t.in * rate.in + t.audio * rate.audio + (t.cached || 0) * rate.cache + t.out * rate.out) / 1e6;
+  return { usd: Math.round(usd * 1e8) / 1e8, inr: Math.round(usd * Number(r.usd_inr) * 1e6) / 1e6, rate, usd_inr: Number(r.usd_inr), listed: !!priceFor(model) };
+}
+export const costInr = (t, r, model) => costOf(t, r, model).inr;
+/** one row in pk_ai_usage → { id, cost } · never throws (the AI still works if the log fails) */
+export async function logUsage(sb, { clientId = null, userId = null, userName = null, note = null, kind, model, json, free = false }) {
+  try {
+    const t = usageOf(json), r = await costRates(sb), k = costOf(t, r, model);
+    const base = { client_id: clientId === null || clientId === undefined ? null : String(clientId), user_id: userId, kind, model, in_tokens: t.in, audio_tokens: t.audio, out_tokens: t.out, cost_inr: k.inr, free };
+    const v14 = { ...base, cached_tokens: t.cached, cost_usd: k.usd, rate_in: k.rate.in, rate_audio: k.rate.audio, rate_out: k.rate.out, rate_cache: k.rate.cache, usd_inr: k.usd_inr, user_name: userName ? String(userName).slice(0, 60) : null, note: note ? String(note).slice(0, 120) : null };
+    let { data, error } = await sb.from('pk_ai_usage').insert(v14).select('id').maybeSingle();
+    if (error && /column|schema cache/i.test(error.message)) ({ data, error } = await sb.from('pk_ai_usage').insert(base).select('id').maybeSingle());   // before v14 SQL
+    return { id: data && !error ? data.id : null, tokens: t, cost: k };
+  } catch (e) { return { id: null, tokens: null, cost: null }; }
+}
+/** v14: charge the shop for one Gemini call (token cost + service + GST).  null = not charged / before v14 SQL */
+export async function chargeTokens(sb, { client, caller, kind, usage, note, meta }) {
+  if (!client || caller.profile.role === 'admin' || !usage || !usage.cost) return null;
+  const { data, error } = await sb.rpc('pk_wallet_charge_tokens', { p_client: String(client.id), p_user: caller.user.id,
+    p_by: `${(caller.profile.display_name || '').trim() || caller.profile.login_id}`, p_note: note, p_kind: kind,
+    p_token_inr: usage.cost.inr, p_usage_id: usage.id, p_meta: meta || {} });
+  if (error) return { error: /WALLET_EMPTY/.test(error.message) ? 'WALLET_EMPTY' : error.message, missing: /pk_wallet_charge_tokens|does not exist|schema cache/i.test(error.message) };
+  return data;
+}
+export const resetCostCache = () => { costCache = null; costAt = 0; priceCache = null; };

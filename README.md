@@ -239,6 +239,14 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v16 (v14 SQL) — AI Fee by tokens (official Gemini rates) + new address khata.preetech.in
+- **Run `supabase/v14-upgrade.sql` once** (after v13).
+- Every Gemini call is priced from the exact tokens Google reports (input text, audio, cached, output incl. thinking) × the official price of that model **on that day** (`pk_ai_prices`, editable by Super Admin; gemini-3.6/3.7/3.8-flash: $0.75 / $3.75 per 1M till 31 Dec 2026, $1.50 / $7.50 from 1 Jan 2027).
+- Client charge = (token cost + service charge) + GST. Four switches per shop (Super Admin → AI Fee → Edit): **chat charge**, **voice → text charge** (default OFF), **token part**, **service part**. The wallet never goes below ₹0 (the last message takes what is left; the shortfall is shown).
+- Super Admin → AI Fee: summary (calls, tokens, billed, admin cost ₹ and $, margin), filters (search, client, chat/voice, charged/free, dates, rows), client-wise totals with switches, call-by-call list with the full admin-cost detail (model, metered usage, tokens × rate, ₹/$, total admin cost, customer charge split, estimated margin), CSV and JSON export, price list editor.
+- Shop owner → AI Fee: only charge + GST per ledger entry (no tokens, no Gemini cost, no margin). The browser reply carries only the fee and balance.
+- **New address: https://khata.preetech.in** (GoDaddy CNAME `khata` → Vercel). `pree-khata.vercel.app` forwards to it, except `/.well-known/` (Android app links) and `/api/bill-pdf` (bill links already sent on WhatsApp keep working). The Android app made with PWABuilder must be rebuilt for the new address.
+
 ## v15 — real-name suggestions, scrolling lists, compact new-item form, "Sab add + Save"
 - "Pehle se stock mein hai?" and the type-ahead now suggest a stock item only when a WORD of the name matches (or is 1–2 letters off): "deep moisturizing vaseline" or "vasline" → Vaseline. Loose look-alikes (Eyeliner → Vaseline, Eraser → Vaseline) are no longer shown. No % on the list.
 - Both lists are short vertical lists that scroll, so they never cover the page.

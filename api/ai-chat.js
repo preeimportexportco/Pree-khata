@@ -8,7 +8,7 @@
 // Scoping: Super Admin must send client_id (the shop being viewed). Shop owners / staff are ALWAYS
 // limited to their own shop — any client_id they send is ignored.
 import { handler, getCaller, serviceClient, HttpError } from './_lib/common.js';
-import { geminiGenerate, geminiKey, geminiModels, logUsage } from './_lib/gemini.js';
+import { geminiGenerate, geminiKey, geminiModels, logUsage, chargeTokens } from './_lib/gemini.js';
 
 const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const S = (description, extra = {}) => ({ type: 'STRING', description, ...extra });
@@ -194,10 +194,16 @@ export const aiFee = (c) => {
   const gm = c.ai_gemini_rate !== undefined && c.ai_gemini_rate !== null && c.ai_gemini_rate !== '' ? Number(c.ai_gemini_rate) : Number(c._gemini_default) || 0;
   return Math.round((gm + Number(c.ai_rate)) * (1 + Number(c.ai_gst ?? 18) / 100) * 10000) / 10000;
 };
-export function walletOf(caller, client) {
+/** v14: does this shop pay for this kind of AI call, and is there money left?  (token cost is known only after the call) */
+export function walletOf(caller, client, kind = 'chat') {
   if (caller.profile.role === 'admin' || !client || client.wallet_balance === undefined) return { charged: false, fee: 0, balance: null, empty: false };
-  const fee = aiFee(client), balance = Number(client.wallet_balance) || 0;
-  return { charged: fee > 0, fee, balance, empty: fee > 0 && balance < fee };
+  const balance = Number(client.wallet_balance) || 0;
+  if (client.ai_charge_chat === undefined) { const fee = aiFee(client); return { charged: fee > 0, fee, balance, empty: fee > 0 && balance < fee }; }   // before v14 SQL
+  const on = kind === 'transcribe' ? client.ai_charge_voice === true : client.ai_charge_chat !== false;
+  const svc = client.ai_service_on !== false ? Number(client.ai_rate ?? 0.10) || 0 : 0;
+  const charged = on && (client.ai_token_on !== false || svc > 0);
+  const fee = Math.round(svc * (1 + Number(client.ai_gst ?? 18) / 100) * 10000) / 10000;   // the fixed part; the token part comes after
+  return { charged, fee, balance, empty: charged && (balance <= 0 || balance < fee), v14: true };
 }
 export function walletEmptyError(w) {
   return Object.assign(new HttpError(402, `AI wallet mein balance khatam (₹${(w.balance || 0).toFixed(2)}). Pree Khata team se recharge karaiye — tab tak likhkar bhejiye, bina AI ke offline parser chalega.`), { code: 'WALLET_EMPTY', details: { balance: w.balance, fee: w.fee } });
@@ -275,12 +281,18 @@ export default handler(async (req, body) => {
       generationConfig: { temperature: 0 },
     });
     const calls = callsFrom(json);
-    await logUsage(sb, { clientId: client.id, userId: caller.user.id, kind: 'chat', model, json, free: !wallet.charged });   // v11: Super Admin's real cost
+    const who = `${(caller.profile.display_name || '').trim() || caller.profile.login_id}${caller.profile.role === 'staff' ? ' (staff)' : caller.profile.role === 'admin' ? ' (admin)' : ''}`;
+    const usage = await logUsage(sb, { clientId: client.id, userId: caller.user.id, userName: who, note: message.slice(0, 120), kind: 'chat', model, json, free: !wallet.charged });   // real Gemini cost
     let charge = null;
-    if (wallet.charged) {
+    if (wallet.charged && wallet.v14) {
+      charge = await chargeTokens(sb, { client, caller, kind: 'chat', usage, note: `AI: ${message.slice(0, 80)}`, meta: { model, calls: calls.map((c) => c.name) } });
+      if (charge && charge.missing) charge = null;      // SQL not run yet → old way below
+    }
+    if (wallet.charged && !charge) {
       const { data: ch, error: chErr } = await sb.rpc('pk_wallet_charge_ai', { p_client: String(client.id), p_user: caller.user.id, p_by: `${(caller.profile.display_name || '').trim() || caller.profile.login_id}`, p_note: `AI: ${message.slice(0, 80)}`, p_meta: { model, calls: calls.map((c) => c.name) } });
       charge = chErr ? { error: /WALLET_EMPTY/.test(chErr.message) ? 'WALLET_EMPTY' : chErr.message } : ch;
     }
+    if (charge && !charge.error) charge = { fee: Number(charge.fee) || 0, balance: charge.balance === undefined ? null : Number(charge.balance) };   // v16: the shop sees only what was charged — never the token / Gemini part
     return { ok: true, model, client_id: client.id, calls, charge };
   } catch (e) {
     if (e.code === 'AI_KEY') throw Object.assign(new HttpError(502, `Gemini rejected the request: ${e.message} — check GEMINI_API_KEY in Vercel`), { code: 'AI_KEY' });
