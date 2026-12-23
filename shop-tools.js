@@ -1,0 +1,83 @@
+/* =====================================================================
+   Pree Khata — shop-tools.js (v11.3) · loaded after config.js + pk-security.js
+   config.js is not changed — this file wraps two of its functions:
+   1. GST ON/OFF switch for the SHOP OWNER (sidebar, under "Your shop").
+      Saved through pk_set_my_gst() — the database lets an owner change only
+      his own shop's GST and nothing else. Staff see the status only.
+   2. Shop load self-heal: if the shop list comes back without the user's own
+      shop right after login (login registration still finishing), the app
+      re-checks the login and loads again, instead of showing "Account band hai".
+   ===================================================================== */
+(function (PK) {
+  'use strict';
+  if (!PK || !PK.sb) return;
+  const esc = (s) => PK.u.esc(s);
+
+  /* ---------- 1. GST switch for the owner ---------- */
+  const origChrome = PK.renderChrome;
+  PK.renderChrome = (...a) => {
+    const r = origChrome.apply(PK, a);
+    try { drawGst(); } catch (e) { /* never break the chrome */ }
+    return r;
+  };
+  function drawGst() {
+    const box = document.getElementById('side-shop'), c = PK.client && PK.client();
+    if (!box || !c || PK.isAdmin()) return;            // Super Admin keeps the orange "GST ON" bar switch
+    const on = !!c.gst_enabled, owner = PK.isOwner();
+    box.insertAdjacentHTML('beforeend', `<div class="mt-3 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2" data-own-gst-row>
+      <div class="min-w-0 mr-auto"><div class="text-sm font-semibold">GST ${on ? 'ON' : 'OFF'}</div><div class="text-[11px] text-slate-500">${owner ? 'Naye bills par GST' : 'Sirf owner badal sakta hai'}</div></div>
+      ${owner ? `<button type="button" id="own-gst" role="switch" aria-checked="${on}" aria-label="GST ${on ? 'band karein' : 'chalu karein'}" class="flex-none w-12 h-7 rounded-full relative ${on ? 'bg-wa' : 'bg-slate-300'}"><span class="absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-all ${on ? 'left-6' : 'left-1'}"></span></button>` : ''}
+    </div>`);
+    const b = document.getElementById('own-gst');
+    if (b) b.onclick = () => ask(c);
+  }
+  function ask(c) {
+    const turnOn = !c.gst_enabled;
+    const m = PK.modal({ title: turnOn ? 'GST chalu karein?' : 'GST band karein?', body: `<div class="space-y-3 text-sm">
+      <p>${turnOn ? 'Ab se naye bills mein <b>GST</b> lagega (har item ka GST %).' : 'Ab se naye bills <b>bina GST</b> ke banenge.'}</p>
+      <p class="text-slate-600">Pehle bane bills nahi badlenge. Baad mein kabhi bhi wapas badal sakte hain.</p>
+      <p data-err class="text-red-700 hidden"></p>
+      <button type="button" data-ok class="${PK.cls.btn} w-full ${turnOn ? 'bg-wa text-white hover:bg-wa-dark' : 'bg-slate-800 text-white'}">${turnOn ? 'Haan, GST ON' : 'Haan, GST OFF'}</button></div>` });
+    m.el.querySelector('[data-ok]').onclick = async (e) => {
+      e.target.disabled = true;
+      const er = m.el.querySelector('[data-err]');
+      try {
+        const { data, error } = await PK.sb.rpc('pk_set_my_gst', { p_on: turnOn });
+        if (error) throw new Error(/pk_set_my_gst|does not exist|schema cache/i.test(error.message) ? 'Abhi yeh option chalu nahi hua — Pree Khata team se sampark kariye.' : error.message);
+        PK.updateClientLocal(c.id, { gst_enabled: !!(data && data.gst_enabled) });
+        m.close(); PK.toast(`GST ${data && data.gst_enabled ? 'ON' : 'OFF'} — naye bills par lagu`);
+        PK.renderChrome(); if (PK.rerender) PK.rerender();
+      } catch (x) { e.target.disabled = false; er.textContent = x.message; er.classList.remove('hidden'); }
+    };
+  }
+
+  /* ---------- 2. own shop missing right after login → re-check and load again ---------- */
+  const origStart = PK.startApp;
+  PK.startApp = async (...a) => {
+    const r = await origStart.apply(PK, a);
+    try { await heal(); } catch (e) { /* keep config.js's own message */ }
+    return r;
+  };
+  const ownLoaded = (p) => (PK.state.clients || []).some((c) => String(c.id) === String(p.client_id));
+  async function heal() {
+    const p = PK.state.profile;
+    if (!p || PK.isAdmin() || !p.client_id || ownLoaded(p)) return;
+    for (let i = 1; i <= 3 && PK.state.profile === p; i++) {
+      await new Promise((res) => setTimeout(res, 700 * i));
+      try { if (PK.sec && PK.sec.ensure) await PK.sec.ensure(); await PK.loadClients(); } catch (e) { /* try again */ }
+      if (ownLoaded(p)) {
+        await PK.setClient(p.client_id, { rerender: false });
+        PK.renderChrome();
+        const want = location.hash.slice(1);
+        PK.show(want && want !== 'admin' ? want : 'bot');
+        return;
+      }
+    }
+    // still nothing: the shop really is closed (Suspended) — or the network failed. Offer a retry.
+    const v = document.getElementById('view');
+    if (v && /Account band hai/.test(v.textContent) && !v.querySelector('[data-pk-retry]')) {
+      v.querySelector('p').insertAdjacentHTML('afterend', `<button type="button" data-pk-retry class="${PK.cls.btn} mt-4 bg-wa text-white hover:bg-wa-dark">↻ Dobara try kariye</button>`);
+      v.querySelector('[data-pk-retry]').onclick = () => location.reload();
+    }
+  }
+})(window.PK);

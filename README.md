@@ -239,6 +239,27 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v11.3 — new items together, "+ Aur item", look-alike dropdown, owner GST switch
+
+Run **`supabase/v12-upgrade.sql`** once (adds `pk_set_my_gst`).
+
+- **Several new items in one sentence**: all of them get an add form at once, with a header "N items stock mein nahi hain — sab add karein?" — one "haan" adds them all.
+- **"+ Aur item add karo"** under every bill draft (owner and staff): a blank add form; fill name, qty, unit, rate → added to stock and to the bill. An empty row is ignored.
+- **Look-alike dropdown**: typing a new item's name shows existing stock items with a similar name (rate, unit, stock, match %) — tap one to use it instead of creating a duplicate. Saving a name that already exists uses the existing item.
+- Typed values in the add form survive redraws; bill qty can be set in the form.
+- **GST ON/OFF for the shop owner**: switch in the sidebar under "Your shop" (asks first; old bills unchanged). Database function `pk_set_my_gst` lets only the owner of a live login change only his own shop. Staff see the status only.
+- **Shop-load self-heal**: if the first shop load after login comes back empty, the app re-checks the login and loads again (up to 3 times) instead of showing "Account band hai"; if the shop really is closed, a "↻ Dobara try kariye" button is shown.
+
+## v11.2 — speed, accessibility, SEO (PageSpeed)
+
+- All app scripts load with `defer` (same order) — the page paints before the JS runs. `theme.js` stays first so there is no colour flash.
+- Hindi font (Mukta) is added by `theme.js` instead of a blocking `<link>`; preconnect to fonts.gstatic.com.
+- Logo: 450 px WebP (13 KB, was 30 KB), preloaded with high priority, fixed width/height (no layout shift).
+- Grey hint text is darkened automatically when a theme makes it unreadable (contrast ≥ 4.6:1).
+- `<meta name="description">` for Google.
+- Long browser cache only for files that never change: `vendor/` (1 year), `brand/` and `icons/` (1 day + 7 days stale-while-revalidate). App JS/CSS still revalidate on every visit, so updates reach phones at once.
+- Local Lighthouse 13.9 (mobile): Performance 57 → 90, Accessibility 95 → 100, SEO 91 → 100; FCP 6.5 s → 1.2 s, LCP 7.2 s → 1.5 s.
+
 ## v11.1 — phone fixes + new item by voice
 
 - Notification popup fits phone screens (no longer cut off on the left).

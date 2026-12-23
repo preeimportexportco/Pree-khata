@@ -11,7 +11,7 @@
 (function (PK) {
   'use strict';
   const { esc, num, r2 } = PK.u;
-  PK.BRAND_LOGO = 'brand/pree-bolta-sunta-khata.webp';
+  PK.BRAND_LOGO = 'brand/pree-bolta-sunta-khata-450.webp';   // v11.2: 450×152 (13 KB) — sharp up to 3× on phones; full 900 px original kept
   const PNG = 'brand/pree-bolta-sunta-khata.png';
   const okUrl = (u) => !!u && /^(https:\/\/|data:image\/)/.test(u);
 
@@ -25,7 +25,7 @@
   PK.brandLogoSrc = () => { const b = PK.state.brand || {}; return okUrl(b.logo_url) ? b.logo_url : PK.BRAND_LOGO; };
   PK.brandLogoHTML = ({ height = 44, maxWidth = 200, frame = false, cls = '' } = {}) => {
     const src = PK.brandLogoSrc(), mine = src === PK.BRAND_LOGO;
-    return `<span class="inline-flex items-center justify-center ${frame ? 'bg-white rounded-2xl border border-slate-200 p-1.5' : ''} ${cls}" style="max-width:${maxWidth}px"><img src="${esc(src)}" ${mine ? `data-pk-fallback="${PNG}"` : ''} alt="${esc((PK.state.brand && PK.state.brand.brand_name) || 'Pree Bolta Sunta Khata')}" style="height:${height}px;max-width:100%;width:auto;object-fit:contain" class="${frame ? 'rounded-xl' : 'rounded-lg'}"></span>`;
+    return `<span class="inline-flex items-center justify-center ${frame ? 'bg-white rounded-2xl border border-slate-200 p-1.5' : ''} ${cls}" style="max-width:${maxWidth}px"><img src="${esc(src)}" ${mine ? `data-pk-fallback="${PNG}" width="${Math.round(height * 450 / 152)}" height="${height}" fetchpriority="high"` : ''} alt="${esc((PK.state.brand && PK.state.brand.brand_name) || 'Pree Bolta Sunta Khata')}" style="height:${height}px;max-width:100%;width:auto;object-fit:contain" class="${frame ? 'rounded-xl' : 'rounded-lg'}"></span>`;
   };
 
   /* ---------- Monogram badge (replaces client logos everywhere) ---------- */
