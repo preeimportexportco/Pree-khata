@@ -8,7 +8,7 @@ import { verifyMailer } from './_lib/mailer.js';
 import { loadEwbConfig } from './_lib/nic-ewb.js';
 import { twoStepActive, logEvent } from './_lib/guard.js';
 
-export const API_BUILD = '10';
+export const API_BUILD = '11';
 const DB_FIXES = ['reload_schema', 'enable_rls', 'drop_open_policies', 'revoke_anon_writes', 'fix_search_path', 'lock_money_functions',
   'expire_idle_sessions', 'purge_expired', 'analyze', 'clear_errors'];
 const FIX_LABEL = {
@@ -99,6 +99,15 @@ async function scan(sb, caller, quick) {
       add('security', 'vn_private', 'Voice notes private', bk.public ? 'fail' : 'ok', bk.public ? 'voice-notes bucket PUBLIC hai — koi bhi link se sun sakta hai' : 'Sirf usi user / Super Admin ko 5 minute ka private link', bk.public ? { sev: 3, howto: 'Supabase → Storage → voice-notes → Edit bucket → Public OFF (ya v10-upgrade.sql dobara chalaiye)' } : {});
     }
   } catch (e) { /* storage not reachable — skip */ }
+  /* v11: staff approval + AI Fee (Gemini cost stays Super-Admin-only) */
+  {
+    const [pr, uc] = await Promise.all([sb.from('profiles').select('approval').limit(1), sb.from('pk_ai_cost').select('id').limit(1)]);
+    if (pr.error || uc.error) add('database', 'v11', 'Database v11 update (staff approval + AI Fee)', 'warn', 'supabase/v11-upgrade.sql abhi nahi chala — naye staff nahi ban payenge, AI Fee ka hisaab nahi dikhega', { howto: 'Supabase → SQL Editor mein v11-upgrade.sql chalaiye' });
+    else {
+      const { count } = await sb.from('profiles').select('user_id', { count: 'exact', head: true }).eq('approval', 'pending');
+      add('database', 'v11', 'Database v11 update (staff approval + AI Fee)', 'ok', count ? `installed · ${count} staff approval pending` : 'installed');
+    }
+  }
 
   /* ---------- Database ---------- */
   if (s) {

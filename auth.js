@@ -17,7 +17,7 @@
     const m = String(msg || '');
     if (/invalid login credentials/i.test(m)) return 'ID ya password galat hai.';
     if (/email not confirmed/i.test(m)) return 'Email confirm nahi hai — Supabase mein supabase/fix-admin.sql chalaiye (ya Users → user → Confirm email).';
-    if (/banned/i.test(m)) return 'Yeh login band kar diya gaya hai.';
+    if (/banned/i.test(m)) return 'Yeh login abhi band hai — naya staff ho to Super Admin ki approval ka intezaar kariye, warna shop owner se baat kariye.';
     if (/rate limit|too many/i.test(m)) return 'Bahut zyada koshish — thodi der baad try kariye.';
     if (/fetch|network/i.test(m)) return 'Internet connection check kariye.';
     return '';

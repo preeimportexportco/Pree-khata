@@ -61,3 +61,29 @@ export async function geminiVerify() {
   }
   return { ok: false, error: 'No Gemini model available for this key' };
 }
+
+/* ---------- v11: the Super Admin's real Gemini cost (server only, never sent to clients) ---------- */
+/** tokens of one generateContent reply: { in, audio, out } (thinking tokens count as output) */
+export function usageOf(json) {
+  const u = (json && json.usageMetadata) || {};
+  const audio = (u.promptTokensDetails || []).filter((d) => d.modality === 'AUDIO').reduce((a, d) => a + (Number(d.tokenCount) || 0), 0);
+  const prompt = Number(u.promptTokenCount) || 0;
+  return { in: Math.max(0, prompt - audio), audio, out: (Number(u.candidatesTokenCount) || 0) + (Number(u.thoughtsTokenCount) || 0) };
+}
+export const COST_DEFAULT = { in_usd: 0.30, audio_usd: 1.00, out_usd: 2.50, usd_inr: 86 };
+let costCache = null, costAt = 0;
+/** Google price list as saved by the Super Admin in pk_ai_cost (cached 60 s) */
+export async function costRates(sb) {
+  if (costCache && Date.now() - costAt < 60000) return costCache;
+  try { const { data } = await sb.from('pk_ai_cost').select('*').eq('id', 1).maybeSingle(); costCache = { ...COST_DEFAULT, ...(data || {}) }; } catch (e) { costCache = { ...COST_DEFAULT }; }
+  costAt = Date.now(); return costCache;
+}
+export const costInr = (t, r) => Math.round(((t.in * Number(r.in_usd) + t.audio * Number(r.audio_usd) + t.out * Number(r.out_usd)) / 1e6) * Number(r.usd_inr) * 1e6) / 1e6;
+/** one row in pk_ai_usage · never throws (before v11 SQL the table is missing — the AI still works) */
+export async function logUsage(sb, { clientId = null, userId = null, kind, model, json, free = false }) {
+  try {
+    const t = usageOf(json), r = await costRates(sb);
+    await sb.from('pk_ai_usage').insert({ client_id: clientId === null || clientId === undefined ? null : String(clientId), user_id: userId, kind, model, in_tokens: t.in, audio_tokens: t.audio, out_tokens: t.out, cost_inr: costInr(t, r), free });
+  } catch (e) { /* usage log is best-effort */ }
+}
+export const resetCostCache = () => { costCache = null; costAt = 0; };

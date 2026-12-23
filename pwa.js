@@ -17,6 +17,10 @@
   P.mobile = P.ios || P.android || /Mobi/i.test(ua);
   P.installed = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
   P.iosSafari = P.ios && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua);
+  P.inApp = P.ios && /FBAN|FBAV|Instagram|Line\/|Snapchat|WhatsApp|LinkedInApp|Twitter/i.test(ua);    // inside another app's browser
+  // iOS 26+ Safari hides Share behind ••• (its UA still says iOS 18_6, so read Safari's own "Version/26")
+  const sv = (ua.match(/Version\/(\d+)/) || [])[1], ov = (ua.match(/OS (\d+)_/) || [])[1];
+  P.ios26 = P.ios && (Number(sv) >= 26 || Number(ov) >= 26);
 
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {}); });
@@ -38,15 +42,20 @@
   function guide(kind) {
     let body;
     if (kind === 'ios') {
+      const shareNew = `Neeche <b>•••</b> (3 dots, address bar ke paas) dabaiye → <b>Share</b>`;
+      const shareOld = `Neeche (iPad par upar) <b>Share</b> button dabaiye`;
       body = `${head}
         ${P.ios ? '' : `<p class="text-sm bg-amber-50 border border-amber-200 rounded-xl p-3 mb-2">Yeh steps <b>iPhone / iPad</b> par kariye — wahan Safari mein <b>${esc(site())}</b> kholiye.</p>`}
-        ${P.ios && !P.iosSafari ? `<p class="text-sm bg-amber-50 border border-amber-200 rounded-xl p-3 mb-2">Behtar hai <b>Safari</b> mein kholiye (Chrome mein bhi Share se ho jata hai).</p>` : ''}
+        ${P.inApp ? `<p class="text-sm bg-amber-50 border border-amber-200 rounded-xl p-3 mb-2">Aap kisi app (WhatsApp / Instagram) ke andar ka browser use kar rahe hain — wahan "Add to Home Screen" nahi hota. Pehle <b>Safari</b> mein kholiye: neeche/upar <b>Safari icon</b> ya <b>"Open in Safari"</b> dabaiye, ya link copy karke Safari mein paste kariye.</p>` : ''}
+        ${P.ios && !P.iosSafari && !P.inApp ? `<p class="text-sm bg-amber-50 border border-amber-200 rounded-xl p-3 mb-2">Behtar hai <b>Safari</b> mein kholiye (Chrome mein bhi Share se ho jata hai).</p>` : ''}
         <ol class="text-[15px]">
           ${step(1, '', `Safari mein <b>${esc(site())}</b> khula ho`)}
-          ${step(2, ICON.share, 'Neeche (iPad par upar) <b>Share</b> button dabaiye')}
+          ${step(2, P.ios26 || !P.ios ? ICON.dots : ICON.share, P.ios26 || !P.ios ? shareNew : shareOld)}
           ${step(3, ICON.plus, 'List mein neeche jaakar <b>"Add to Home Screen"</b> dabaiye')}
-          ${step(4, '', 'Upar right mein <b>"Add"</b> dabaiye — home screen par <b>Pree Khata</b> icon aa jayega')}
-        </ol>`;
+          ${step(4, '', `${P.ios26 || !P.ios ? '<b>"Open as Web App"</b> ON rehne dijiye → ' : ''}upar right mein <b>"Add"</b> — home screen par <b>Pree Khata</b> icon aa jayega`)}
+        </ol>
+        <p class="text-xs text-slate-500 mt-1">${P.ios26 || !P.ios ? 'Purane iPhone (iOS 18 ya pehle): Share button seedha neeche hota hai.' : 'Naye iPhone (iOS 26): Share <b>•••</b> (3 dots) ke andar hota hai.'}</p>
+        <button type="button" data-pwa-copy class="${PK.cls.btn} w-full mt-2 bg-white border border-slate-300 hover:bg-slate-50">🔗 Link copy (Safari mein paste karne ke liye)</button>`;
     } else {
       body = `${head}
         ${P.ios ? `<p class="text-sm bg-amber-50 border border-amber-200 rounded-xl p-3 mb-2">Aap iPhone par hain — <b>iPhone</b> wale steps dekhiye.</p>` : ''}
@@ -60,6 +69,8 @@
         ${P.prompt ? `<button type="button" data-pwa-now class="${PK.cls.btn} w-full mt-2 bg-wa text-white hover:bg-wa-dark">Abhi install kariye</button>` : ''}`;
     }
     const m = PK.modal({ title: kind === 'ios' ? 'iPhone par app' : 'Android par app', body });
+    const cp = m.el.querySelector('[data-pwa-copy]');
+    if (cp) cp.onclick = async () => { const l = location.origin + '/'; try { await navigator.clipboard.writeText(l); PK.toast('Link copy ho gaya — Safari mein paste kariye'); } catch (e) { PK.toast(l); } };
     const now = m.el.querySelector('[data-pwa-now]');
     if (now) now.onclick = async () => { m.close(); await P.install(); };
     return m;

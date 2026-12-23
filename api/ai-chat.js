@@ -8,7 +8,7 @@
 // Scoping: Super Admin must send client_id (the shop being viewed). Shop owners / staff are ALWAYS
 // limited to their own shop — any client_id they send is ignored.
 import { handler, getCaller, serviceClient, HttpError } from './_lib/common.js';
-import { geminiGenerate, geminiKey, geminiModels } from './_lib/gemini.js';
+import { geminiGenerate, geminiKey, geminiModels, logUsage } from './_lib/gemini.js';
 
 const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const S = (description, extra = {}) => ({ type: 'STRING', description, ...extra });
@@ -26,7 +26,8 @@ export const TOOLS = [
       payment_mode: S('cash = paid fully in cash/nakad; online = paid fully by UPI/GPay/PhonePe/Paytm/bank; udhaar = credit/baaki/udhaar; partial = some money paid now; unspecified = not said', { enum: ['cash', 'online', 'udhaar', 'partial', 'unspecified'] }),
       amount_paid: N('Money received now, only for partial payment'),
       paid_full: { type: 'BOOLEAN', description: 'true when the WHOLE bill was paid now ("poora payment", "pure paise de diye", "full payment", "cash de diya")' },
-      udhaar_amount: N('Only this much stays as udhaar / baaki on this bill ("300 udhaar", "300 rupaye baaki hai") — the rest was paid') }, required: ['items'] } },
+      udhaar_amount: N('Only this much stays as udhaar / baaki on this bill ("300 udhaar", "300 rupaye baaki hai") — the rest was paid'),
+      phone: S('10-digit mobile number if the user said one for this party / to send the bill ("number 9876543210 par bhejo"). Never a quantity or price.') }, required: ['items'] } },
   { name: 'confirm', description: 'The user answers the PENDING confirmation (see PENDING). yes=true for haan / save karo / kar do / bana do / ok / theek hai / pakka / done; yes=false for nahi / cancel / mat karo / rehne do / galat hai.',
     parameters: { type: 'OBJECT', properties: { yes: { type: 'BOOLEAN', description: 'true = save / confirm, false = cancel' } }, required: ['yes'] } },
   { name: 'set_payment', description: 'How much of a bill was paid, said AFTER the bill / about the pending bill or a party ("inhone payment poora kiya", "pure paise de diye", "300 udhaar likh do", "300 rupaye baaki hai").',
@@ -83,10 +84,13 @@ Rules:
 - payment_mode: udhaar/baaki/credit → udhaar; cash/nakad → cash; UPI/GPay/PhonePe/Paytm/online/bank → online; "X ne 2000 diye baaki udhaar" inside a sale → partial with amount_paid 2000; not said → unspecified.
 - Never invent rates, phone numbers, GSTIN, passwords or quantities that were not said — leave them out.
 - Several requests in one message → call several functions in order.
+- A bill with several goods → ONE create_sale with one entry in items PER product, even when they are not joined by "aur" / "and" / comma ("10 bori cement 380 ka 5 box tiles 450 ka" = 2 items). Never drop or merge a product.
+- A product that is NOT in SHOP ITEMS stays a separate item with its spoken name — never swap it for a different shop item just because the names look a little alike (the app asks the user to add it as a new item).
+- A 10-digit mobile number in a bill sentence goes to create_sale.phone, never into qty / rate.
 - Bill / invoice numbers look like GT-0012, GT0012 or just "bill 12" / "invoice number 12" — copy what was said (keep letters and digits). "bill 12 delete / hatao / cancel / mitao" = delete_invoice; "bill 12 dikhao / details / kholo / kya hai" = show_invoice; "print / chhapo" = show_invoice with print true; "edit / modify / badlo / sudharo / galat hai" an existing bill = edit_invoice. Never delete without a bill number or party.
 - "nayi party X 9876543210 GST ... purana udhaar 5000" → add_party with opening_balance 5000. "naya item X 50 box 450 rate 18% GST Main godown" → add_item.
 - Payment words: "payment poora kiya / pure rupees diye / poore paise de diye / full payment / cash de diya" = paid_full; "300 udhaar hai / 300 rupaye baaki / 300 udhar likh do / inhone 300 udhar kiya" = udhaar_amount 300. Inside a new sale use create_sale.paid_full / create_sale.udhaar_amount; about an earlier or pending bill use set_payment.
-- ${ctx.pending ? `PENDING: a ${ctx.pending === 'sale' ? 'sale bill draft' : ctx.pending === 'paycard' ? '"kitne paise mile" payment question for the bill just saved' : ctx.pending === 'payment' ? 'payment entry' : 'card'} is waiting for the user's confirmation. A plain yes / no style answer → confirm. Payment words → set_payment.` : 'Nothing is waiting for confirmation.'}
+- ${ctx.pending ? `PENDING: a ${ctx.pending === 'sale' ? 'sale bill draft' : ctx.pending === 'paycard' ? '"kitne paise mile" payment question for the bill just saved' : ctx.pending === 'payment' ? 'payment entry' : ctx.pending === 'share' ? '"bill WhatsApp par bhejun?" question for the bill just saved (a mobile number answer → reply with that number only)' : 'card'} is waiting for the user's confirmation. A plain yes / no style answer → confirm. Payment words → set_payment.` : 'Nothing is waiting for confirmation.'}
 - If the request is unclear, call reply with ONE short, friendly Hinglish question that also gives an example of what to say.
 SHOP ITEMS (name | unit | rate | godown | stock): ${JSON.stringify(ctx.items)}
 KNOWN PARTIES: ${JSON.stringify(ctx.parties)}
@@ -110,6 +114,7 @@ export function sanitizeCall(name, a) {
       out.amount_paid = n(a.amount_paid);
       out.paid_full = b(a.paid_full) || undefined;
       out.udhaar_amount = a.udhaar_amount === 0 || a.udhaar_amount === '0' ? 0 : n(a.udhaar_amount);
+      { const ph = String(a.phone ?? '').replace(/\D/g, '').replace(/^(?:91|0)(?=\d{10}$)/, ''); out.phone = /^[6-9]\d{9}$/.test(ph) ? ph : undefined; }
       break;
     case 'confirm': out.yes = !(a.yes === false || a.yes === 'false'); break;
     case 'set_payment':
@@ -167,15 +172,28 @@ export async function resolveShop(sb, caller, body) {
     if (clientId === undefined || clientId === null || clientId === '') throw new HttpError(400, 'Pehle "Login as Client" se ek shop kholiye');
   } else if (role === 'client' || role === 'staff') clientId = caller.profile.client_id;
   else throw new HttpError(403, 'Not allowed');
-  const { data: client, error } = await sb.from('clients').select('*').eq('id', clientId).maybeSingle();
+  const [{ data: client, error }, gm] = await Promise.all([sb.from('clients').select('*').eq('id', clientId).maybeSingle(), geminiDefault(sb)]);
   if (error) throw new HttpError(500, error.message);
   if (!client) throw new HttpError(404, 'Shop not found');
+  client._gemini_default = gm;
   if (role !== 'admin' && client.plan_status === 'Suspended') throw new HttpError(403, 'Account suspended — contact Pree Khata');
   return client;
 }
 
-/** v6 AI wallet: fee per AI message = ai_rate + GST. Super Admin's own use is free. */
-export const aiFee = (c) => (c && c.ai_rate !== undefined && c.ai_rate !== null ? Math.round(Number(c.ai_rate) * (1 + Number(c.ai_gst ?? 18) / 100) * 10000) / 10000 : 0);
+/** v11 default Gemini charge per AI message (app_settings.ai_gemini_rate · cached 60 s · 0 before v11 SQL) */
+let gmCache = 0, gmAt = 0;
+export async function geminiDefault(sb) {
+  if (Date.now() - gmAt < 60000) return gmCache;
+  try { const { data, error } = await sb.from('app_settings').select('ai_gemini_rate').eq('id', 1).maybeSingle(); gmCache = error ? 0 : Number((data || {}).ai_gemini_rate) || 0; } catch (e) { gmCache = 0; }
+  gmAt = Date.now(); return gmCache;
+}
+export const resetGeminiDefault = () => { gmAt = 0; };
+/** v6/v11 AI wallet: fee per AI message = (Gemini charge + service charge ai_rate) + GST. Super Admin's own use is free. */
+export const aiFee = (c) => {
+  if (!c || c.ai_rate === undefined || c.ai_rate === null) return 0;
+  const gm = c.ai_gemini_rate !== undefined && c.ai_gemini_rate !== null && c.ai_gemini_rate !== '' ? Number(c.ai_gemini_rate) : Number(c._gemini_default) || 0;
+  return Math.round((gm + Number(c.ai_rate)) * (1 + Number(c.ai_gst ?? 18) / 100) * 10000) / 10000;
+};
 export function walletOf(caller, client) {
   if (caller.profile.role === 'admin' || !client || client.wallet_balance === undefined) return { charged: false, fee: 0, balance: null, empty: false };
   const fee = aiFee(client), balance = Number(client.wallet_balance) || 0;
@@ -241,7 +259,7 @@ export default handler(async (req, body) => {
     .map((h) => `${h && h.from === 'me' ? 'User' : 'Assistant'}: ${clip(h && h.text, 200)}`).filter((l) => l.length > 6).join('\n');
   const ctx = {
     shop: clip(client.business_name, 80), role: caller.profile.role, history,
-    pending: ['sale', 'payment', 'paycard', 'action'].includes(body.pending) ? body.pending : '',
+    pending: ['sale', 'payment', 'paycard', 'action', 'share'].includes(body.pending) ? body.pending : '',
     items: (it.data || []).map((i) => `${clip(i.name, 60)} | ${clip(i.unit, 12)} | ${Number(i.rate) || 0} | ${clip(whName[String(i.warehouse_id)] || '-', 30)} | ${Number(i.stock) || 0}`),
     parties: (pa.data || []).map((p) => clip(p.name, 50)),
     warehouses: (wh.data || []).map((w) => clip(w.name, 40)),
@@ -257,6 +275,7 @@ export default handler(async (req, body) => {
       generationConfig: { temperature: 0 },
     });
     const calls = callsFrom(json);
+    await logUsage(sb, { clientId: client.id, userId: caller.user.id, kind: 'chat', model, json, free: !wallet.charged });   // v11: Super Admin's real cost
     let charge = null;
     if (wallet.charged) {
       const { data: ch, error: chErr } = await sb.rpc('pk_wallet_charge_ai', { p_client: String(client.id), p_user: caller.user.id, p_by: `${(caller.profile.display_name || '').trim() || caller.profile.login_id}`, p_note: `AI: ${message.slice(0, 80)}`, p_meta: { model, calls: calls.map((c) => c.name) } });

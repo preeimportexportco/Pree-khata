@@ -470,11 +470,11 @@
       if (!name) throw new Error('Staff ka naam likhiye');
       if (!LOGIN_RE.test(login)) throw new Error('User ID: 3–32 chhote letters / numbers / . _ -');
       if (pw.length < 8) throw new Error('Password kam se kam 8 characters');
-      await PK.api('staff', { action: 'create', client_id: env.c.id, login_id: login, password: pw, display_name: name });
+      const r = await PK.api('staff', { action: 'create', client_id: env.c.id, login_id: login, password: pw, display_name: name });
       PK.emit('staff:changed');
       const creds = `${env.c.business_name} — Staff Login\nNaam: ${name}\nUser ID: ${login}\nPassword: ${pw}\nLogin: ${loginUrl()}`;
       d.after = [{ label: 'Copy login', copy: creds }, { label: 'WhatsApp pe bhejo', href: `https://wa.me/?text=${encodeURIComponent(creds)}` }, { label: 'Staff Logins page', go: 'staff' }];
-      return `✅ Staff login taiyaar: <b>${esc(name)}</b>
+      return `✅ Staff login taiyaar: <b>${esc(name)}</b>${r && r.pending ? '<div class="mt-1 rounded-xl bg-amber-50 border border-amber-300 p-2 text-sm text-amber-900">⏳ Approval request Super Admin ko bhej di — approve hote hi yeh login chalu ho jayega.</div>' : ''}
         <div class="mt-1 rounded-xl bg-slate-50 border border-slate-200 p-2 text-sm font-mono">User ID: <b>${esc(login)}</b><br>Password: <b>${esc(pw)}</b></div>
         <div class="text-[11px] text-slate-500">Login page: ${esc(loginUrl())} · password abhi copy kar lijiye (baad mein Staff Logins se reset ho sakta hai)</div>`;
     },
@@ -563,7 +563,7 @@
       const b = d.bill, c = env.c;
       const party = env.S.parties.find((p) => p.name === b.party_name) || {};
       const ph = String(party.phone || '').replace(/\D/g, '').slice(-10);
-      const share = `*${c.business_name || ''}*\nBill: ${b.invoice_no}\nDate: ${PK.u.fmtDate(b.date)}\nParty: ${b.party_name}\n\n${b.lines.map((l) => `• ${nf(l.qty)} ${l.unit || ''} ${l.name} @ ${rs(l.rate)} = ${rs(l.amount)}`).join('\n')}\n\n*Total: ${rs(b.total)}*\n\nDhanyavaad!`;
+      const share = A.shareText(b, c);
       const big = b.total > PK.C.EWAY_LIMIT;
       return `<div class="space-y-1.5 min-w-[240px]">
         <div class="flex items-center justify-between gap-2"><div class="font-semibold">🧾 Bill <span class="font-mono text-sm">${esc(b.invoice_no)}</span></div>${PK.badge(b.status === 'udhaar' ? 'red' : b.status === 'paid' ? 'green' : b.status === 'partial' ? 'blue' : 'amber', b.status === 'udhaar' ? 'Udhaar' : b.status === 'paid' ? 'Paid' : b.status === 'partial' ? `Partial · ${rs(b.due)} baaki` : 'Payment pending')}</div>
@@ -704,6 +704,8 @@
     if (m.data.autorun && m.data.g) { const run = m.data.autorun; delete m.data.autorun; setTimeout(() => invAction(run, m.data.g.invoice_no, m, env).then(() => env.draw()), 60); }
     return m;
   };
+  /** WhatsApp text of a bill (bill card "Share" + the v10.5 "WhatsApp par bhejun?" card) */
+  A.shareText = (b, c) => `*${c.business_name || ''}*\nBill: ${b.invoice_no}\nDate: ${PK.u.fmtDate(b.date)}\nParty: ${b.party_name}\n\n${(b.lines || []).map((l) => `• ${nf(l.qty)} ${l.unit || ''} ${l.name} @ ${rs(l.rate)} = ${rs(l.amount)}`).join('\n')}\n\n*Total: ${rs(b.total)}*${b.status === 'paid' ? '\nPayment: Paid ✓' : num(b.due) > 0 ? `\nBaaki: ${rs(b.due)}` : ''}\n\nDhanyavaad!`;
   A.billCard = (bill, env) => env.push({ from: 'bot', kind: 'ba', status: 'done', data: { name: 'bill_card', args: {}, bill } });
 
   A.html = (m, idx, env) => {
