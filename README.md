@@ -239,6 +239,14 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v14 (v13 SQL) — one "Haan" saves new items + bill, remove a line, undo, History tab
+- **Run `supabase/v13-upgrade.sql` once** (after v12). It adds the `pk_history` table and triggers; changes no existing data.
+- **"1 = Haan" works while a new-item form is open.** One Haan (tap or voice) adds the new item(s) to stock exactly as read (name, rate, qty, godown) and saves the bill. Before, the button stayed disabled and a second "haan" was needed.
+- **Remove one item before saving:** "✕ hatao" on every bill line, "✕ Bill se hatao" on a new-item form, or say "sariya hata do".
+- **Undo a cancel:** a cancelled bill card shows "↩ Wapas lao" — the bill comes back as it was (by tap, voice "nahi", or removing the last item).
+- **History tab (below Reports):** bills, payments, new items / parties / godowns, stock added or reduced, item edits (old → new), item and bill deletes — with time and who did it. Filters: Sab / Add / Sale / Payment / Badlav-Delete, date (Aaj, Kal, 7 din, 30 din or From–To), party (type-ahead), godown, search. Bills: Dekho, PDF, Edit, Delete. Items: Edit, Delete (owner). CSV export.
+- History of adds/changes starts when the v13 SQL runs; bills and payments show from the start. Stock that goes down because of a sale is shown by the bill, not as a separate line. Nobody can write or change history from the browser.
+
 ## v13 (v12.1) — bill PDF on WhatsApp, last number, Marg-style type-ahead
 - **Bill as PDF on WhatsApp**: after a bill, "📄 WhatsApp par PDF bhejo" opens WhatsApp with a short message and a link to the bill PDF (`/api/bill-pdf?t=…`). The PDF is an A4 tax invoice: shop + GSTIN, Bill To, items, CGST/SGST (or IGST), total, paid/baaki, amount in words. Links are signed (HMAC) and work for 90 days; nobody can open another shop's bill. "📎 PDF file share" (phones that support it) shares the PDF file itself; "⬇ PDF dekho" opens it.
 - Optional env `PK_LINK_SECRET` (any long random text) signs the links; if not set, a key derived from the service-role key is used. Changing it makes old links stop working.

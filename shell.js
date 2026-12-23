@@ -23,7 +23,7 @@
   PK.on('nav:click', () => setDrawer(false));
 
   /* ---------- Global search ---------- */
-  const PAGES = [['bot', 'Dashboard'], ['stock', 'Stock & Warehouses'], ['parties', 'Parties / Udhaar'], ['reports', 'Reports'], ['eway', 'E-Way Bills'], ['access', 'Access · devices · permissions'], ['staff', 'Staff Logins'], ['aifee', 'AI Fee'], ['wallet', 'Wallet'], ['admin', 'Super Admin Panel']];
+  const PAGES = [['bot', 'Dashboard'], ['stock', 'Stock & Warehouses'], ['parties', 'Parties / Udhaar'], ['reports', 'Reports'], ['history', 'History · kya kab add hua'], ['eway', 'E-Way Bills'], ['access', 'Access · devices · permissions'], ['staff', 'Staff Logins'], ['aifee', 'AI Fee'], ['wallet', 'Wallet'], ['admin', 'Super Admin Panel']];
   let seq = 0;
   const box = () => $('search-results');
   function closeSearch() { const b = box(); if (b) { b.classList.add('hidden'); b.innerHTML = ''; } $('global-search') && $('global-search').setAttribute('aria-expanded', 'false'); }

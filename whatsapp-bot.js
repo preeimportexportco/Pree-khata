@@ -421,7 +421,7 @@
               ${(() => { const wid = String(F.wh ?? (ui.warehouse && ui.warehouse !== 'all' ? ui.warehouse : (S.warehouses[0] || {}).id) ?? ''), wn = (S.warehouses.find((w) => String(w.id) === wid) || {}).name || '';
                 return `<div class="relative col-span-2" data-ta-host><input data-f="whname" data-nw="${idx}-${li}" data-ta="wh" autocomplete="off" class="w-full h-9 px-2 rounded-lg border border-slate-300" placeholder="Godown — likhiye ya chuniye" value="${esc(F.whname ?? wn)}"><input type="hidden" data-f="wh" value="${esc(wid)}"></div>`; })()}
             </div>
-            <div class="flex gap-1.5">${chip(`data-act="item-save" data-i="${idx}" data-l="${li}"`, 'Save & use', 'green')}${chip(`data-act="item-cancel" data-i="${idx}" data-l="${li}"`, 'Cancel', 'gray')}</div>
+            <div class="flex gap-1.5">${chip(`data-act="item-save" data-i="${idx}" data-l="${li}"`, 'Save & use', 'green')}${chip(`data-act="item-cancel" data-i="${idx}" data-l="${li}"`, 'Form band karo', 'gray')}${l.extra ? '' : chip(`data-act="item-drop" data-i="${idx}" data-l="${li}"`, '✕ Bill se hatao', 'gray')}</div>
           </div>`;
         }
         if (!l.item || l.changing) {
@@ -442,7 +442,7 @@
               ${chip(`data-act="kind" data-k="total" data-i="${idx}" data-l="${li}"`, `${rr.kind === 'total' ? '● ' : ''}poora total`, rr.kind === 'total' ? 'blue' : 'gray')}</div>` : '';
         return `<div class="text-sm py-1 border-b border-slate-100 last:border-0">
           <div class="flex justify-between gap-2"><span><b>${nf(l.qty)} ${esc(it.unit || '')}</b> ${esc(it.name)} × ${rs(rr.rate)}${gstOn ? ` + ${num(it.gst_percent)}% GST` : ''}</span><b class="whitespace-nowrap">${rs(taxable + tax)}</b></div>
-          <div class="text-[11px] text-slate-500">${esc(PK.whName(it.warehouse_id))} · stock ${nf(it.stock)}${l.score && l.score < 0.97 ? ` · match ${Math.round(l.score * 100)}%` : ''} ${chip(`data-act="item-change" data-i="${idx}" data-l="${li}"`, 'badlo', 'gray')}</div>
+          <div class="text-[11px] text-slate-500">${esc(PK.whName(it.warehouse_id))} · stock ${nf(it.stock)}${l.score && l.score < 0.97 ? ` · match ${Math.round(l.score * 100)}%` : ''} ${chip(`data-act="item-change" data-i="${idx}" data-l="${li}"`, 'badlo', 'gray')} ${chip(`data-act="item-drop" data-i="${idx}" data-l="${li}" aria-label="${esc(it.name)} bill se hatao"`, '✕ hatao', 'gray')}</div>
           ${short ? `<div class="text-xs font-semibold text-red-600">Stock kam hai — sirf ${nf(it.stock)} ${esc(it.unit || '')}</div>` : ''}${toggle}</div>`;
       }
       function cardHTML(m, idx) {
@@ -459,6 +459,7 @@
         }
         const partyOk = !!(d.party.match || d.party.newName) && !d.party.changing;
         const linesOk = d.lines.length && d.lines.every((l) => l.item && !l.changing && !l.adding);
+        const readyLines = d.lines.length && d.lines.every((l) => (l.item && !l.changing) || l.adding);   // v13: "Haan" also saves the new items
         const calc = linesOk ? computeLines(d, gstOn) : [];
         const total = r2(calc.reduce((s, l) => s + l.amountTotal, 0));
         const stockOk = calc.every((l) => num(l.item.stock) >= l.qty);
@@ -473,7 +474,7 @@
             ${chip(`data-act="mode" data-m="ask" data-i="${idx}"`, `${d.payMode === 'ask' || !d.payMode ? '● ' : ''}Kitna mila? (save ke baad poochho)`, d.payMode === 'ask' || !d.payMode ? 'blue' : 'gray')}
             ${!gstOn ? '<span class="text-slate-400">· GST OFF</span>' : ''}</div>
           ${total > PK.C.EWAY_LIMIT ? '<div class="text-xs text-amber-700">₹50,000 se zyada — E-Way Bill lagega.</div>' : ''}
-          ${foot(m, idx, partyOk && linesOk && stockOk)}</div>`;
+          ${foot(m, idx, partyOk && readyLines && stockOk, d.lines.some((l) => l.adding))}</div>`;
       }
       /* Case B card: "Ramesh ne [ ____ ] diye" */
       function payCardHTML(m, idx) {
@@ -488,12 +489,13 @@
           <button data-paycon="${idx}" class="${PK.cls.btn} min-h-[40px] bg-wa text-white hover:bg-wa-dark">Confirm Payment</button>
           <div class="text-[11px] text-slate-500">Poora = Paid · kam = baaki udhaar mein</div></div>`;
       }
-      function foot(m, idx, ok) {
+      function foot(m, idx, ok, adds) {
         const more = m.data && m.data.intent === 'sale' && S.warehouses.length   // v11.4: "+ Aur item" next to Haan / Nahi
           ? `<button type="button" data-act="item-more" data-i="${idx}" class="${PK.cls.btn} !px-1 min-h-[40px] text-[13px] bg-emerald-50 border-2 border-emerald-500 text-emerald-800 hover:bg-emerald-100 whitespace-nowrap" aria-label="Aur item add karo">+ Aur item</button>` : '';
-        if (m.status === 'pending') return `<div class="${more ? 'grid grid-cols-3' : 'flex'} gap-1.5 pt-1"><button data-yes="${idx}" ${ok ? '' : 'disabled'} class="${PK.cls.btn} ${more ? '!px-1 text-[13px]' : ''} min-h-[40px] bg-wa text-white hover:bg-wa-dark whitespace-nowrap">1 = Haan</button><button data-no="${idx}" class="${PK.cls.btn} ${more ? '!px-1 text-[13px]' : ''} min-h-[40px] bg-white border border-slate-300 whitespace-nowrap">2 = Nahi</button>${more}</div>${ok ? '' : '<div class="text-[11px] text-slate-500">Upar ki cheezein chunne ke baad confirm hoga</div>'}`;
+        if (m.status === 'pending') return `<div class="${more ? 'grid grid-cols-3' : 'flex'} gap-1.5 pt-1"><button data-yes="${idx}" ${ok ? '' : 'disabled'} class="${PK.cls.btn} ${more ? '!px-1 text-[13px]' : ''} min-h-[40px] bg-wa text-white hover:bg-wa-dark whitespace-nowrap">1 = Haan</button><button data-no="${idx}" class="${PK.cls.btn} ${more ? '!px-1 text-[13px]' : ''} min-h-[40px] bg-white border border-slate-300 whitespace-nowrap">2 = Nahi</button>${more}</div>${!ok ? '<div class="text-[11px] text-slate-500">Upar ki cheezein chunne ke baad confirm hoga</div>' : adds ? '<div class="text-[11px] text-emerald-700 font-semibold">Haan = naya item stock mein add + bill save (ek saath)</div>' : ''}`;
         if (m.status === 'saving') return '<p class="text-sm text-slate-500">Saving…</p>';
-        return `<p class="text-sm font-semibold ${m.status === 'done' ? 'text-emerald-600' : 'text-slate-500'}">${m.status === 'done' ? '✓ Confirmed' : m.status === 'failed' ? 'Save failed' : 'Cancelled'}</p>`;
+        const undo = m.status === 'cancelled' && m.kind === 'confirm' ? ` <button type="button" data-undo="${idx}" class="${PK.cls.btnSm} ml-1 bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100">↩ Wapas lao</button>` : '';
+        return `<p class="text-sm font-semibold ${m.status === 'done' ? 'text-emerald-600' : 'text-slate-500'}">${m.status === 'done' ? '✓ Confirmed' : m.status === 'failed' ? 'Save failed' : 'Cancelled'}${undo}</p>`;
       }
 
       msgsEl.addEventListener('click', async (e) => {
@@ -502,6 +504,7 @@
         const ba = e.target.closest('[data-ba]'); if (ba) return PK.botActions.click(ba, env);
         const pf = e.target.closest('[data-pfill]'); if (pf) { const inp = msgsEl.querySelector(`[data-payamt="${pf.dataset.pfill}"]`); if (inp) { inp.value = pf.dataset.v; inp.focus(); } return; }
         const pc = e.target.closest('[data-paycon]'); if (pc) return confirmPayCard(Number(pc.dataset.paycon));
+        const un = e.target.closest('[data-undo]'); if (un) return undoCancel(Number(un.dataset.undo));
         const y = e.target.closest('[data-yes]'); if (y) return decide(Number(y.dataset.yes), true);
         const n = e.target.closest('[data-no]'); if (n) return decide(Number(n.dataset.no), false);
         const a = e.target.closest('[data-act]'); if (!a) return;
@@ -530,7 +533,9 @@
           case 'share-file': return shareFile(Number(a.dataset.i));
           case 'share-skip': m.status = 'skipped'; break;
           case 'item-cancel': l.adding = false; if (l.extra) d.lines.splice(Number(a.dataset.l), 1); break;
-          case 'item-drop': d.lines.splice(Number(a.dataset.l), 1); if (!d.lines.length) { m.status = 'cancelled'; push({ from: 'bot', text: 'Koi item nahi bacha — entry cancel.' }); return; } break;
+          case 'item-drop': { m.undo = d.lines.slice(); const [gone] = d.lines.splice(Number(a.dataset.l), 1); const nm = gone && (gone.item ? gone.item.name : gone.newName || gone.spoken);
+            if (!d.lines.length) { m.status = 'cancelled'; push({ from: 'bot', text: 'Koi item nahi bacha — entry cancel. (Galti se hua ho to “↩ Wapas lao” dabaiye)' }); return; }
+            if (nm) PK.toast(`“${nm}” bill se hata diya`); break; }
           case 'item-save': if (!(await saveNewItem(Number(a.dataset.i), Number(a.dataset.l)))) return; break;
           case 'kind': l.kindOverride = a.dataset.k; break;
           case 'mode': d.payMode = ['udhaar', 'full', 'due'].includes(a.dataset.m) ? a.dataset.m : 'ask'; break;
@@ -563,6 +568,16 @@
           return true;
         } catch (x) { return false; }
       }
+      /** v13: a bill cancelled by mistake (tap, voice or the last item removed) comes back as it was */
+      function undoCancel(idx) {
+        const m = chats[key][idx];
+        if (!m || m.status !== 'cancelled' || m.kind !== 'confirm') return;
+        if (m.undo && (!m.data.lines || !m.data.lines.length)) m.data.lines = m.undo;
+        m.undo = null;
+        for (const x of chats[key]) if (x !== m && x.kind === 'confirm' && x.status === 'pending') x.status = 'cancelled';   // only one open bill at a time
+        m.status = 'pending'; drawMsgs();
+        push({ from: 'bot', text: 'Bill wapas aa gaya ✅ Check karke “Haan” boliye.' });
+      }
       /** v11.3: stock items that look like the typed name (to avoid a duplicate) */
       function similarItems(name, max = 6) {
         const q = String(name || '').trim(), ql = q.toLowerCase();
@@ -580,10 +595,13 @@
           ${m.map((x) => `<button type="button" role="option" data-act="item-pick" data-i="${idx}" data-l="${li}" data-iid="${esc(x.it.id)}" class="w-full text-left px-2 py-1.5 border-t border-slate-100 hover:bg-emerald-50 flex justify-between gap-2">
             <span class="font-semibold min-w-0 break-words">${esc(x.it.name)}</span><span class="text-[11px] text-slate-500 text-right flex-none max-w-[55%]">${rs(x.it.rate)} / ${esc(x.it.unit || '')} · stock ${nf(x.it.stock)} · ${Math.round(x.s * 100)}%</span></button>`).join('')}</div>`;
       }
+      const RM_RE = /(^|[^a-z])(hata|hatao|hatado|hataiye|hatayen|hatana|remove|delete|nikal|nikalo|nikaal|nikaalo|kaat|kaato|kato|cut)([^a-z]|$)/;
+      const RM_FILL = new Set('item items ko ka ki ke wala wali bill se mein me mai do de dijiye dijie karo kar kariye karna please plz bhai ji is ye yeh wo woh isko usko'.split(' '));
       const ADD_RE = /(^|[^a-z])(add|ad|jod|jodo|jodd|daal|daalo|dalo|save)([^a-z]|$)|ऐड|एड|जोड़|जोड|सेव/i;
       /** v11.1: "nahi" to a new item → take it off the bill (the rest of the bill stays) */
       function dropNew(idx) {
         const m = chats[key][idx], gone = m.data.lines.filter((l) => l.adding).map((l) => l.spoken);
+        m.undo = m.data.lines.slice();
         m.data.lines = m.data.lines.filter((l) => !l.adding);
         if (!m.data.lines.length) { m.status = 'cancelled'; drawMsgs(); push({ from: 'bot', text: `Theek hai — ${gone.join(', ')} add nahi kiya. Bill cancel.` }); return; }
         drawMsgs();
@@ -715,13 +733,22 @@
           if (m.data.lines.length !== before) drawMsgs();          // rows renumbered → redraw (typed values are kept in l.form)
           const adds = m.data.lines.map((l, li) => (l.adding ? li : -1)).filter((li) => li >= 0);
           if (adds.length) {
-            for (const li of adds) if (!(await saveNewItem(idx, li))) { push({ from: 'bot', text: `“${m.data.lines[li].spoken}” ka rate likhiye, phir “Save & use” dabaiye.` }); drawMsgs(); return; }
-            drawMsgs(); push({ from: 'bot', text: 'Naya item add ho gaya ✅ Bill check kariye — save karne ke liye "haan" boliye.' }); return;
+            if (m.data.lines.some((l) => (!l.item && !l.adding) || l.changing)) { push({ from: 'bot', text: 'Pehle card par item chuniye (ya “+ Naya item add karo” dabaiye).' }); return; }
+            if (!(m.data.party.match || m.data.party.newName) || m.data.party.changing) { push({ from: 'bot', text: 'Pehle card par party chuniye.' }); return; }
+            const names = [];
+            for (const li of adds) {
+              const nm = m.data.lines[li].newName || m.data.lines[li].spoken;
+              if (!(await saveNewItem(idx, li))) { drawMsgs(); push({ from: 'bot', text: `“${nm}” save nahi hua — card par naam, rate aur godown check kariye, phir “Haan” ya “Save & use” dabaiye.` }); return; }
+              names.push(m.data.lines[li].item ? m.data.lines[li].item.name : nm);
+            }
+            drawMsgs(); push({ from: 'bot', text: `✅ Stock mein add: ${names.join(', ')}. Ab bill save ho raha hai…` });
+            const short = m.data.lines.find((l) => l.item && num(l.item.stock) < num(l.qty));
+            if (short) { push({ from: 'bot', text: `${short.item.name} ka stock sirf ${nf(short.item.stock)} hai — card par qty theek karke “Haan” boliye.` }); return; }
           }
           if (m.data.lines.some((l) => !l.item || l.changing)) { push({ from: 'bot', text: 'Pehle card par item chuniye (ya “+ Naya item add karo” dabaiye).' }); return; }
           if (!(m.data.party.match || m.data.party.newName)) { push({ from: 'bot', text: 'Pehle card par party chuniye.' }); return; }
         }
-        if (!yes) { m.status = 'cancelled'; push({ from: 'bot', text: 'Theek hai, entry cancel kar di.' }); return; }
+        if (!yes) { m.undo = m.undo || null; m.status = 'cancelled'; push({ from: 'bot', text: m.kind === 'confirm' ? 'Theek hai, entry cancel kar di. Galti se hua ho to card par “↩ Wapas lao” dabaiye.' : 'Theek hai, entry cancel kar di.' }); return; }
         if (m.data.intent === 'payment' && !(num(m.data.amount) > 0)) { PK.toast('Amount likhiye', 'warn'); return; }
         m.status = 'saving'; drawMsgs();
         try {
@@ -962,7 +989,7 @@
           const linesOk = d.lines.length && d.lines.every((l) => l.item && !l.changing && !l.adding);
           const pn = d.party.match ? d.party.match.name : d.party.newName || '';
           const fresh = d.lines.filter((l) => l.adding && !l.extra).map((l) => l.spoken);
-          if (fresh.length) return `${fresh.join(' aur ')} stock mein nahi hai. Kya aap ye item add karna chahenge? Haan ya na boliye.`;
+          if (fresh.length) return `${fresh.join(' aur ')} stock mein nahi hai. Haan boliye to item add karke bill save kar dunga. Na boliye to bill se hata dunga.`;
           const pick = d.lines.filter((l) => !l.item || l.changing).map((l) => l.spoken);
           if (pick.length) return `${pick.join(' aur ')} ke liye card par item chuniye, ya naya item add kariye.`;
           if (!linesOk || !pn) return 'Bill ke liye party chunni hai. Card dekhiye.';
@@ -1004,6 +1031,24 @@
             const only = ph && ph.rest.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean).every((w) => SHARE_OK.has(w));
             if (only) { pm.data.phone = ph.phone; pm.data.keep = !!pm.data.partyId && ph.phone !== pm.data.own; drawMsgs(); await shareSend(pi, true); return; }
             if (!yn) { pm.status = 'skipped'; drawMsgs(); }          // user moved on to something else → don't ask again
+          } }
+        // v13: "compact hata do" / "foundation remove karo" → that line comes off the open bill
+        { const pi = pendingIdx(), pm = pi >= 0 ? chats[key][pi] : null, rt = P().toRoman(text).toLowerCase();
+          if (pm && pm.kind === 'confirm' && pm.data.intent === 'sale' && RM_RE.test(rt) && !/\d/.test(rt)) {
+            const rest = rt.replace(RM_RE, ' ').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w && !RM_FILL.has(w)).join(' ');
+            let best = -1, bs = 0;
+            pm.data.lines.forEach((l, li) => {
+              const nm = String(l.item ? l.item.name : l.newName || l.spoken || '').toLowerCase();
+              const sc = rest.length >= 2 ? Math.max(P().itemScore(rest, nm) || 0, nm.startsWith(rest) || (rest.length >= 3 && nm.includes(rest)) ? 0.9 : 0) : 0;
+              if (sc > bs) { bs = sc; best = li; }
+            });
+            if (best >= 0 && bs >= 0.6) {
+              pm.undo = pm.data.lines.slice();
+              const [gone] = pm.data.lines.splice(best, 1), nm = gone.item ? gone.item.name : gone.newName || gone.spoken;
+              if (!pm.data.lines.length) { pm.status = 'cancelled'; drawMsgs(); push({ from: 'bot', text: `“${nm}” hata diya — ab koi item nahi bacha, entry cancel. (“↩ Wapas lao” se wapas)` }); return; }
+              drawMsgs(); push({ from: 'bot', text: `✅ “${nm}” bill se hata diya. Baaki bill check karke “Haan” boliye.` }); return;
+            }
+            if (!rest) { push({ from: 'bot', text: 'Kaunsa item hatana hai? Item ka naam boliye (jaise “compact hata do”) ya card par ✕ dabaiye.' }); return; }
           } }
         // "inhone payment poora kiya" / "300 udhaar hai" (no goods in the sentence)
         if (pp && !saleLines(text) && await payStatement(pp, text)) return;
