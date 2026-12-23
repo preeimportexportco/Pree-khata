@@ -19,6 +19,35 @@
     bill: () => [...SRC.party().map((x) => ({ ...x, id: `p${x.id}`, sub: `party${x.sub ? ` · ${x.sub}` : ''}` })), ...SRC.item().map((x) => ({ ...x, id: `i${x.id}`, sub: `item · ${x.sub}` }))],
     wh: () => (PK.state.warehouses || []).map((w) => ({ id: w.id, name: w.name, sub: `${(PK.state.items || []).filter((i) => String(i.warehouse_id) === String(w.id)).length} items` })),
   };
+  /* v15: "same word" match — "deep moisturizing vaseline" ↔ "Vaseline", "vasline" ↔ "Vaseline" (1 letter off),
+     but NOT "Eyeliner" ↔ "Vaseline" (only some letters alike). 0 = no match. */
+  const words = (t) => String(t || '').toLowerCase().split(/[^a-z0-9\u0900-\u097f]+/).filter(Boolean);
+  function lev(a, b, cap) {
+    if (Math.abs(a.length - b.length) > cap) return cap + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const row = [i]; let best = i;
+      for (let j = 1; j <= b.length; j++) { row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); best = Math.min(best, row[j]); }
+      if (best > cap) return cap + 1;
+      prev = row;
+    }
+    return prev[b.length];
+  }
+  function wordMatch(query, name) {
+    const q = String(query || '').trim().toLowerCase(), n = String(name || '').trim().toLowerCase();
+    if (!q || !n) return 0;
+    if (q === n) return 1;
+    if (n.startsWith(q) || (q.startsWith(n) && n.length >= 3)) return 0.95;
+    const qw = words(q).filter((w) => w.length >= 3), nw = words(n).filter((w) => w.length >= 3);
+    let s = 0;
+    for (const a of qw) for (const b of nw) {
+      if (a === b) s = Math.max(s, 0.9);
+      else if (b.startsWith(a) || a.startsWith(b)) s = Math.max(s, 0.85);
+      else if (a.length >= 5 && b.length >= 5 && a[0] === b[0] && lev(a, b, a.length >= 8 && b.length >= 8 ? 2 : 1) <= (a.length >= 8 && b.length >= 8 ? 2 : 1)) s = Math.max(s, 0.75);
+    }
+    return s;
+  }
+  PK.wordMatch = wordMatch;
   /** ranked matches for a typed text */
   function rank(kind, text) {
     const q = String(text || '').trim().toLowerCase();
@@ -30,10 +59,9 @@
       const r = n.startsWith(q) ? 0 : n.split(/[\s\-./()]+/).some((w) => w.startsWith(q)) ? 1 : n.includes(q) ? 2 : -1;
       if (r >= 0) out.push({ ...x, r });
     }
-    // 4. sounds-alike (spelling mistakes: "kil" → "Kill Nail") — only to fill up the list
-    const P = PK.parser;
-    if (out.length < MAX && q.length >= 3 && P && P.itemScore && kind !== 'wh') {
-      for (const x of all) if (!out.some((o) => o.id === x.id) && (P.itemScore(q, x.name) || 0) >= 0.55) out.push({ ...x, r: 3 });
+    // 4. v15: a whole WORD matches ("deep moisturizing vaseline" → Vaseline, "vasline" → Vaseline) — not loose look-alikes
+    if (out.length < MAX && q.length >= 3) {
+      for (const x of all) if (!out.some((o) => o.id === x.id) && wordMatch(q, x.name) > 0) out.push({ ...x, r: 3 });
     }
     return out.sort((a, b) => a.r - b.r || String(a.name).localeCompare(String(b.name))).slice(0, MAX);
   }
@@ -54,7 +82,7 @@
       if (box) box.remove();
       box = document.createElement('div');
       box.setAttribute('role', 'listbox'); box.dataset.taBox = kind;
-      box.className = 'absolute left-0 right-0 z-50 mt-1 max-h-64 overflow-y-auto rounded-xl border border-emerald-300 bg-white shadow-xl text-sm';
+      box.className = 'absolute left-0 right-0 z-50 mt-1 max-h-52 overflow-y-auto overscroll-contain rounded-xl border border-emerald-300 bg-white shadow-xl text-sm';
       const host = inp.closest('[data-ta-host]') || inp.parentElement;
       if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
       host.appendChild(box);

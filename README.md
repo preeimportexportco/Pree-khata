@@ -239,6 +239,13 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v15 — real-name suggestions, scrolling lists, compact new-item form, "Sab add + Save"
+- "Pehle se stock mein hai?" and the type-ahead now suggest a stock item only when a WORD of the name matches (or is 1–2 letters off): "deep moisturizing vaseline" or "vasline" → Vaseline. Loose look-alikes (Eyeliner → Vaseline, Eraser → Vaseline) are no longer shown. No % on the list.
+- Both lists are short vertical lists that scroll, so they never cover the page.
+- New-item form is a labelled 3-column grid (Bill qty · Unit · Rate · GST · Opening stock · Godown).
+- One big button under the bill: **"✅ Sab N naye item add + bill save (payment)"** — adds every new item as checked, applies the chosen payment (Poora mila / Sab udhaar / Kitna mila) and saves; the rest (payment question, WhatsApp share) is unchanged. "Haan" by voice does the same.
+- When Haan is not ready, the card says exactly why (party not chosen, an item not chosen, low stock).
+
 ## v14 (v13 SQL) — one "Haan" saves new items + bill, remove a line, undo, History tab
 - **Run `supabase/v13-upgrade.sql` once** (after v12). It adds the `pk_history` table and triggers; changes no existing data.
 - **"1 = Haan" works while a new-item form is open.** One Haan (tap or voice) adds the new item(s) to stock exactly as read (name, rate, qty, godown) and saves the bill. Before, the button stayed disabled and a second "haan" was needed.
