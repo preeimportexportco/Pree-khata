@@ -239,6 +239,12 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v22 (v18 SQL) — Bill number exactly as typed
+- **Run `supabase/v18-upgrade.sql` once** (after v17).
+- Access → Invoice series: new box **"Agla bill number seedha likho"** — type the next bill number in full (e.g. `K/Bag/508`) and Prefix (`K/Bag/`), Digits (3) and Start from (508) fill in by themselves; Save series. Digits now go up to 8.
+- Letters keep their case everywhere (K/Bag/508 is no longer made K/BAG/508) — series prefix, the sale card's Bill no. box. The same number in another case still counts as used.
+- Bill edit form: opening and saving a bill no longer changes the case of its number.
+
 ## v21 (v17 SQL) — Own bill number + units in print
 - **Run `supabase/v17-upgrade.sql` once** (after v16): adds `pk_rename_invoice`, and long numbers are no longer cut (pad 3 at 1000 → "1000", not "100").
 - Sale card has a **Bill no.** box. Leave it empty → the automatic number (shown as a hint). Type your own (1–16: A-Z, 0-9, - and /) → the bill is saved with it. A number already used is refused before saving.

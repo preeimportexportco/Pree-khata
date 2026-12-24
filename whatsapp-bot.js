@@ -206,8 +206,8 @@
     if (error) throw new Error(error.message);
     let writes = 1;
     nextNoVal = '';
-    const want = String(d.billNo || '').trim().toUpperCase();
-    if (want && want !== String(data.invoice_no).toUpperCase()) {      // v21: the shop's own bill number
+    const want = String(d.billNo || '').trim();
+    if (want && want !== String(data.invoice_no)) {      // v21: the shop's own bill number
       const { data: rn, error: eR } = await PK.sb.rpc('pk_rename_invoice', { p_client: String(c.id), p_old: data.invoice_no, p_new: want });
       if (eR) data.renameError = eR.message; else { data.auto_no = data.invoice_no; data.invoice_no = rn.invoice_no; data.next_no = rn.next; data.series = rn.series; writes++; }
     }
@@ -501,7 +501,7 @@
           <div>${d.lines.map((l, li) => lineBlock(d, l, li, idx, gstOn)).join('')}</div>
           ${linesOk ? `<div class="flex justify-between font-bold border-t border-slate-200 pt-1"><span>Kul / Total</span><span>${rs(total)}</span></div>` : ''}
           ${m.status === 'pending' ? `<label class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Bill no.:</span>
-            <input data-billno="${idx}" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" class="h-8 w-40 px-2 rounded-lg border border-slate-300 text-sm font-mono uppercase" value="${esc(d.billNo || '')}" placeholder="${esc(d.nextNo ? `${d.nextNo} (apne aap)` : 'Apne aap agla number')}">
+            <input data-billno="${idx}" maxlength="16" autocomplete="off" autocapitalize="off" spellcheck="false" class="h-8 w-40 px-2 rounded-lg border border-slate-300 text-sm font-mono" value="${esc(d.billNo || '')}" placeholder="${esc(d.nextNo ? `${d.nextNo} (apne aap)` : 'Apne aap agla number')}">
             <span class="text-slate-400">khali chhodo = apne aap</span></label>` : ''}
           <div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Payment:</span>
             ${chip(`data-act="mode" data-m="full" data-i="${idx}"`, `${d.payMode === 'full' ? '● ' : ''}Poora mila`, d.payMode === 'full' ? 'green' : 'gray')}
@@ -788,9 +788,9 @@
         }
         if (!yes) { m.undo = m.undo || null; m.status = 'cancelled'; push({ from: 'bot', text: m.kind === 'confirm' ? 'Theek hai, entry cancel kar di. Galti se hua ho to card par “↩ Wapas lao” dabaiye.' : 'Theek hai, entry cancel kar di.' }); return; }
         if (m.data.intent === 'payment' && !(num(m.data.amount) > 0)) { PK.toast('Amount likhiye', 'warn'); return; }
-        const want0 = m.data && m.data.intent === 'sale' ? String(m.data.billNo || '').trim().toUpperCase() : '';
+        const want0 = m.data && m.data.intent === 'sale' ? String(m.data.billNo || '').trim() : '';
         if (want0) {                                                    // v21: check the custom bill number before saving
-          if (!/^[A-Z0-9/-]{1,16}$/.test(want0)) { push({ from: 'bot', text: 'Bill number: 1–16 akshar — sirf A-Z, 0-9, - aur / (jaise GT-125 ya 125/24).' }); return; }
+          if (!/^[A-Za-z0-9/-]{1,16}$/.test(want0)) { push({ from: 'bot', text: 'Bill number: 1–16 akshar — sirf letters, 0-9, - aur / (jaise K/Bag/508 ya GT-125).' }); return; }
           const ex = await PK.sb.from('bills').select('invoice_no').eq('client_id', c.id).ilike('invoice_no', want0.replace(/[%_\\]/g, (ch) => `\\${ch}`)).limit(1);
           if (!ex.error && ex.data && ex.data.length) { push({ from: 'bot', text: `Bill number ${want0} pehle se hai — doosra number daaliye ya khali chhodiye.` }); return; }
         }
@@ -802,7 +802,7 @@
             drawKpis(); renderSamples();
           } else {
             const gstOn = !!c.gst_enabled, calc = computeLines(m.data, gstOn);
-            const want = String(m.data.billNo || '').trim().toUpperCase();
+            const want = String(m.data.billNo || '').trim();
             const r = await commitSale(m.data);
             if (r.series && r.next_no) push({ from: 'bot', text: `🔢 Bill ${r.invoice_no} — agla bill apne aap ${r.next_no} banega.` });
             if (r.renameError) push({ from: 'bot', text: `⚠ Bill ${r.invoice_no} number se save hua — ${want} nahi laga: ${r.renameError}. Live Bills → Edit se badal sakte hain.` });
@@ -1167,7 +1167,7 @@
       msgsEl.addEventListener('input', (e) => {   // v21: custom bill number on the card
         const t = e.target.closest('[data-billno]'); if (!t) return;
         const m = chats[key][Number(t.dataset.billno)]; if (!m || !m.data) return;
-        const v = t.value.toUpperCase().replace(/[^A-Z0-9/-]/g, '').slice(0, 16);
+        const v = t.value.replace(/[^A-Za-z0-9/-]/g, '').slice(0, 16);
         if (v !== t.value) { const p = t.selectionStart; t.value = v; try { t.setSelectionRange(p, p); } catch (x) { /* */ } }
         m.data.billNo = v;
       });

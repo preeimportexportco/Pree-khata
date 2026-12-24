@@ -72,8 +72,9 @@
             <h2 class="font-head text-lg font-bold">Invoice series</h2>
             <p class="text-sm text-slate-500">Har naya bill agla number lega — jaise <b class="font-mono">${esc((c.invoice_prefix ?? (PL.initials(c.business_name) + '-')))}${'0'.repeat(Math.max(0, num(c.invoice_pad || 4) - 1))}1</b>, …2, …3. Bina E-Way Bill wala bill delete ho to uska number agle bill ko milta hai; E-Way Bill wale bill ka number retire ho jata hai.</p>
             <form id="ac-series" class="grid grid-cols-3 gap-2 items-end">
-              <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Prefix</span><input name="prefix" maxlength="12" class="${PK.cls.input} font-mono uppercase" value="${esc(c.invoice_prefix ?? (PL.initials(c.business_name) + '-'))}"></label>
-              <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Digits</span><select name="pad" class="${PK.cls.input}">${[1, 2, 3, 4, 5, 6].map((n) => `<option ${num(c.invoice_pad || 4) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+              <label class="block col-span-3"><span class="block text-xs font-semibold text-slate-500 mb-1">Agla bill number seedha likho <span class="font-normal">(jaise K/Bag/508 — neeche ke 3 box khud bhar jayenge)</span></span><input name="full" maxlength="20" autocomplete="off" spellcheck="false" class="${PK.cls.input} font-mono" placeholder="K/Bag/508"></label>
+              <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Prefix</span><input name="prefix" maxlength="12" autocomplete="off" spellcheck="false" class="${PK.cls.input} font-mono" value="${esc(c.invoice_prefix ?? (PL.initials(c.business_name) + '-'))}"></label>
+              <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Digits</span><select name="pad" class="${PK.cls.input}">${[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<option ${num(c.invoice_pad || 4) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
               <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Start from</span><input name="start" type="number" min="1" class="${PK.cls.input}" value="${esc(c.invoice_start || 1)}"></label>
               <div class="col-span-3 flex flex-wrap items-center gap-2"><span class="text-sm">Agla bill: <b class="font-mono" data-next>…</b></span><button class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark ml-auto">Save series</button></div>
               <p data-err class="col-span-3 text-sm text-red-700 hidden"></p>
@@ -151,12 +152,26 @@
       const sf = $('#ac-series');
       if (sf && c) {
         const next = $('[data-next]');
-        const preview = async () => { try { const { data } = await PK.sb.rpc('pk_next_invoice', { p_client: String(c.id) }); next.textContent = data ? data.invoice_no : '—'; } catch (e) { next.textContent = '—'; } };
+        let typed = false;   // v21.1: once the shop types, the server preview no longer overwrites the local one
+        const preview = async () => { typed = false; try { const { data } = await PK.sb.rpc('pk_next_invoice', { p_client: String(c.id) }); if (!typed) next.textContent = data ? data.invoice_no : '—'; } catch (e) { if (!typed) next.textContent = '—'; } };
         preview();
+        // v21.1: one box "K/Bag/508" → Prefix K/Bag/ · Digits 3 · Start 508 (letters keep their case)
+        const fe = sf.elements, er0 = sf.querySelector('[data-err]');
+        const local = () => { typed = true; const p = fe.prefix.value.trim(), d = Math.max(1, num(fe.pad.value) || 1), st = Math.max(1, Math.round(num(fe.start.value) || 1)); next.textContent = `${p}${String(st).padStart(d, '0')} (save dabaiye)`; };
+        fe.full.oninput = () => {
+          const v = fe.full.value.trim().replace(/\s+/g, '');
+          const m = v.match(/^(.*?)(\d{1,8})$/);
+          er0.classList.add('hidden');
+          if (!v) return preview();
+          if (!m || !/^[A-Za-z0-9/_.-]{0,12}$/.test(m[1]) || Number(m[2]) < 1) { er0.textContent = 'Number ke end mein digit hone chahiye (jaise K/Bag/508). Prefix 12 akshar tak — sirf letters, numbers, / - _ .'; er0.classList.remove('hidden'); return; }
+          fe.prefix.value = m[1]; fe.pad.value = String(m[2].length); fe.start.value = String(Number(m[2])); local();
+        };
+        [fe.prefix, fe.pad, fe.start].forEach((x) => x.addEventListener('input', () => { fe.full.value = ''; local(); }));
+        fe.pad.addEventListener('change', local);
         sf.onsubmit = async (e) => {
           e.preventDefault();
           const er = sf.querySelector('[data-err]');
-          const { data, error } = await PK.sb.rpc('pk_set_invoice_format', { p_client: String(c.id), p_prefix: sf.elements.prefix.value.trim().toUpperCase(), p_pad: num(sf.elements.pad.value), p_start: Math.max(1, Math.round(num(sf.elements.start.value) || 1)) });
+          const { data, error } = await PK.sb.rpc('pk_set_invoice_format', { p_client: String(c.id), p_prefix: sf.elements.prefix.value.trim(), p_pad: num(sf.elements.pad.value), p_start: Math.max(1, Math.round(num(sf.elements.start.value) || 1)) });
           if (error) { er.textContent = error.message; er.classList.remove('hidden'); return; }
           await PK.loadClients(); PK.renderChrome(); PK.toast(`Series save · agla bill ${data.invoice_no}`); again();
         };
