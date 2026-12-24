@@ -501,7 +501,7 @@
           <div>${d.lines.map((l, li) => lineBlock(d, l, li, idx, gstOn)).join('')}</div>
           ${linesOk ? `<div class="flex justify-between font-bold border-t border-slate-200 pt-1"><span>Kul / Total</span><span>${rs(total)}</span></div>` : ''}
           ${m.status === 'pending' ? `<label class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Bill no.:</span>
-            <input data-billno="${idx}" maxlength="16" autocomplete="off" autocapitalize="off" spellcheck="false" class="h-8 w-40 px-2 rounded-lg border border-slate-300 text-sm font-mono" value="${esc(d.billNo || '')}" placeholder="${esc(d.nextNo ? `${d.nextNo} (apne aap)` : 'Apne aap agla number')}">
+            <input data-billno="${idx}" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false" class="h-8 w-40 px-2 rounded-lg border border-slate-300 text-sm font-mono" value="${esc(d.billNo || '')}" placeholder="${esc(d.nextNo ? `${d.nextNo} (apne aap)` : 'Apne aap agla number')}">
             <span class="text-slate-400">khali chhodo = apne aap</span></label>` : ''}
           <div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Payment:</span>
             ${chip(`data-act="mode" data-m="full" data-i="${idx}"`, `${d.payMode === 'full' ? '● ' : ''}Poora mila`, d.payMode === 'full' ? 'green' : 'gray')}
@@ -790,7 +790,7 @@
         if (m.data.intent === 'payment' && !(num(m.data.amount) > 0)) { PK.toast('Amount likhiye', 'warn'); return; }
         const want0 = m.data && m.data.intent === 'sale' ? String(m.data.billNo || '').trim() : '';
         if (want0) {                                                    // v21: check the custom bill number before saving
-          if (!/^[A-Za-z0-9/-]{1,16}$/.test(want0)) { push({ from: 'bot', text: 'Bill number: 1–16 akshar — sirf letters, 0-9, - aur / (jaise K/Bag/508 ya GT-125).' }); return; }
+          if (want0.length > 30) { push({ from: 'bot', text: 'Bill number 30 akshar tak ho sakta hai.' }); return; }
           const ex = await PK.sb.from('bills').select('invoice_no').eq('client_id', c.id).ilike('invoice_no', want0.replace(/[%_\\]/g, (ch) => `\\${ch}`)).limit(1);
           if (!ex.error && ex.data && ex.data.length) { push({ from: 'bot', text: `Bill number ${want0} pehle se hai — doosra number daaliye ya khali chhodiye.` }); return; }
         }
@@ -1167,7 +1167,7 @@
       msgsEl.addEventListener('input', (e) => {   // v21: custom bill number on the card
         const t = e.target.closest('[data-billno]'); if (!t) return;
         const m = chats[key][Number(t.dataset.billno)]; if (!m || !m.data) return;
-        const v = t.value.replace(/[^A-Za-z0-9/-]/g, '').slice(0, 16);
+        const v = t.value.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 30);   // v22.1: any format the shop writes
         if (v !== t.value) { const p = t.selectionStart; t.value = v; try { t.setSelectionRange(p, p); } catch (x) { /* */ } }
         m.data.billNo = v;
       });

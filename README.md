@@ -239,6 +239,12 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v23 (v19 SQL) — Invoice series in ANY format
+- **Run `supabase/v19-upgrade.sql` once** (after v18): new column `clients.invoice_suffix` (empty for every shop), one line each in `pk_next_invoice` and `pk_edit_bill` (patched in place, only if they match), `pk_set_invoice_format` with a 5th value (suffix).
+- Access → Invoice series: type the next bill number exactly as wanted — `K/Bag/508`, `508/24-25`, `INV 2024 #0012`, `Bill 75 (A)`, `2024-25/0001`. It fills **Number se pehle · Digits · Start from · Number ke baad**. If there are several numbers, chips ask which one counts (longest is picked first).
+- Spaces, symbols, small/capital letters kept, up to 30 characters. If the number is not GST / E-Way Bill style (A-Z 0-9 - /, 16 max), a yellow note shows what the E-Way Bill will carry (the printed bill keeps your number).
+- Sale card Bill no. box and bill edit form take any format too; the series continues from the longest number in it (508/24-25 → 509/24-25).
+
 ## v22 (v18 SQL) — Bill number exactly as typed
 - **Run `supabase/v18-upgrade.sql` once** (after v17).
 - Access → Invoice series: new box **"Agla bill number seedha likho"** — type the next bill number in full (e.g. `K/Bag/508`) and Prefix (`K/Bag/`), Digits (3) and Start from (508) fill in by themselves; Save series. Digits now go up to 8.

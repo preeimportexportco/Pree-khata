@@ -142,7 +142,7 @@
       e.preventDefault(); recalc();
       if (lines.some((l) => l.qty <= 0)) { err.textContent = 'Qty 0 se zyada honi chahiye (item hatana ho to ✕ dabaiye)'; err.classList.remove('hidden'); return; }
       const invIn = f.elements.inv.value.trim();   // v21.1: same number in other case = unchanged (K/Bag/508 stays as it is)
-      const data = { invoice_no: !invIn || invIn.toUpperCase() === String(g.invoice_no || '').toUpperCase() ? null : invIn.toUpperCase(), sale_date: f.elements.date.value || null, party_name: f.elements.party.value.trim(),
+      const data = { invoice_no: !invIn || invIn.toUpperCase() === String(g.invoice_no || '').toUpperCase() ? null : invIn, sale_date: f.elements.date.value || null, party_name: f.elements.party.value.trim(),
         lines: lines.map((l) => (l.item_id ? { item_id: l.item_id, qty: l.qty, rate: l.rate } : { id: l.id, qty: l.qty, rate: l.rate })) };
       if (data.sale_date === dateVal) delete data.sale_date;
       const btn = f.querySelector('button:not([type=button])'); btn.disabled = true;

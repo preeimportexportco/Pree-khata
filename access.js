@@ -70,14 +70,19 @@
           </section>
           <section class="${PK.cls.card} p-4 space-y-3">
             <h2 class="font-head text-lg font-bold">Invoice series</h2>
-            <p class="text-sm text-slate-500">Har naya bill agla number lega — jaise <b class="font-mono">${esc((c.invoice_prefix ?? (PL.initials(c.business_name) + '-')))}${'0'.repeat(Math.max(0, num(c.invoice_pad || 4) - 1))}1</b>, …2, …3. Bina E-Way Bill wala bill delete ho to uska number agle bill ko milta hai; E-Way Bill wale bill ka number retire ho jata hai.</p>
-            <form id="ac-series" class="grid grid-cols-3 gap-2 items-end">
-              <label class="block col-span-3"><span class="block text-xs font-semibold text-slate-500 mb-1">Agla bill number seedha likho <span class="font-normal">(jaise K/Bag/508 — neeche ke 3 box khud bhar jayenge)</span></span><input name="full" maxlength="20" autocomplete="off" spellcheck="false" class="${PK.cls.input} font-mono" placeholder="K/Bag/508"></label>
-              <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Prefix</span><input name="prefix" maxlength="12" autocomplete="off" spellcheck="false" class="${PK.cls.input} font-mono" value="${esc(c.invoice_prefix ?? (PL.initials(c.business_name) + '-'))}"></label>
-              <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Digits</span><select name="pad" class="${PK.cls.input}">${[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<option ${num(c.invoice_pad || 4) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-              <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Start from</span><input name="start" type="number" min="1" class="${PK.cls.input}" value="${esc(c.invoice_start || 1)}"></label>
-              <div class="col-span-3 flex flex-wrap items-center gap-2"><span class="text-sm">Agla bill: <b class="font-mono" data-next>…</b></span><button class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark ml-auto">Save series</button></div>
-              <p data-err class="col-span-3 text-sm text-red-700 hidden"></p>
+            <p class="text-sm text-slate-500">Har naya bill agla number lega — jaise <b class="font-mono">${esc((c.invoice_prefix ?? (PL.initials(c.business_name) + '-')))}${'0'.repeat(Math.max(0, num(c.invoice_pad || 4) - 1))}1${esc(c.invoice_suffix || '')}</b>, …2, …3. Bina E-Way Bill wala bill delete ho to uska number agle bill ko milta hai; E-Way Bill wale bill ka number retire ho jata hai.</p>
+            <form id="ac-series" class="space-y-2">
+              <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Agla bill number jaisa chahiye waisa likho <span class="font-normal">(jaise K/Bag/508 · 508/24-25 · INV 2024 #0012)</span></span><input name="full" maxlength="30" autocomplete="off" spellcheck="false" class="${PK.cls.input} font-mono" placeholder="K/Bag/508"></label>
+              <div data-pick class="hidden flex flex-wrap items-center gap-1.5 text-xs"></div>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+                <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Number se pehle</span><input name="prefix" maxlength="20" autocomplete="off" spellcheck="false" class="${PK.cls.input} font-mono" value="${esc(c.invoice_prefix ?? (PL.initials(c.business_name) + '-'))}"></label>
+                <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Digits</span><select name="pad" class="${PK.cls.input}">${[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<option ${num(c.invoice_pad || 4) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+                <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Start from</span><input name="start" type="number" min="1" class="${PK.cls.input}" value="${esc(c.invoice_start || 1)}"></label>
+                <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Number ke baad</span><input name="suffix" maxlength="20" autocomplete="off" spellcheck="false" class="${PK.cls.input} font-mono" value="${esc(c.invoice_suffix || '')}" placeholder="(kuch nahi)"></label>
+              </div>
+              <div class="flex flex-wrap items-center gap-2"><span class="text-sm">Agla bill: <b class="font-mono whitespace-pre-wrap" data-next>…</b></span><button class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark ml-auto">Save series</button></div>
+              <p data-warn class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 hidden"></p>
+              <p data-err class="text-sm text-red-700 hidden"></p>
             </form>
           </section></div>` : ''}
 
@@ -148,31 +153,50 @@
       $('[data-refresh]') && ($('[data-refresh]').onclick = again);
       $('[data-refresh2]') && ($('[data-refresh2]').onclick = again);
 
-      // invoice series
+      // invoice series — v22.1: ANY format: text before + counting number + text after (K/Bag/508 · 508/24-25 · INV 2024 #0012)
       const sf = $('#ac-series');
       if (sf && c) {
-        const next = $('[data-next]');
-        let typed = false;   // v21.1: once the shop types, the server preview no longer overwrites the local one
-        const preview = async () => { typed = false; try { const { data } = await PK.sb.rpc('pk_next_invoice', { p_client: String(c.id) }); if (!typed) next.textContent = data ? data.invoice_no : '—'; } catch (e) { if (!typed) next.textContent = '—'; } };
-        preview();
-        // v21.1: one box "K/Bag/508" → Prefix K/Bag/ · Digits 3 · Start 508 (letters keep their case)
-        const fe = sf.elements, er0 = sf.querySelector('[data-err]');
-        const local = () => { typed = true; const p = fe.prefix.value.trim(), d = Math.max(1, num(fe.pad.value) || 1), st = Math.max(1, Math.round(num(fe.start.value) || 1)); next.textContent = `${p}${String(st).padStart(d, '0')} (save dabaiye)`; };
-        fe.full.oninput = () => {
-          const v = fe.full.value.trim().replace(/\s+/g, '');
-          const m = v.match(/^(.*?)(\d{1,8})$/);
-          er0.classList.add('hidden');
-          if (!v) return preview();
-          if (!m || !/^[A-Za-z0-9/_.-]{0,12}$/.test(m[1]) || Number(m[2]) < 1) { er0.textContent = 'Number ke end mein digit hone chahiye (jaise K/Bag/508). Prefix 12 akshar tak — sirf letters, numbers, / - _ .'; er0.classList.remove('hidden'); return; }
-          fe.prefix.value = m[1]; fe.pad.value = String(m[2].length); fe.start.value = String(Number(m[2])); local();
+        const next = $('[data-next]'), fe = sf.elements, er0 = sf.querySelector('[data-err]'), wn = sf.querySelector('[data-warn]'), pk = sf.querySelector('[data-pick]');
+        const ewayOf = (v) => v.replace(/[^A-Za-z0-9/-]/g, '').slice(0, 16);
+        const warn = (v) => {   // GST / E-Way Bill allow only A-Z 0-9 - / (16, not starting with 0) — say what the E-Way Bill will carry
+          if (!v || /^[A-Za-z1-9][A-Za-z0-9/-]{0,15}$/.test(v)) return wn.classList.add('hidden');
+          wn.textContent = `⚠ Bill par yahi number chhapega. Par GST / E-Way Bill mein sirf A-Z, 0-9, - aur / (16 akshar tak) maane jaate hain — E-Way Bill par yeh “${ewayOf(v) || '—'}” ban kar jayega.`;
+          wn.classList.remove('hidden');
         };
-        [fe.prefix, fe.pad, fe.start].forEach((x) => x.addEventListener('input', () => { fe.full.value = ''; local(); }));
+        let typed = false;   // once the shop types, the server preview no longer overwrites the local one
+        const preview = async () => { typed = false; try { const { data } = await PK.sb.rpc('pk_next_invoice', { p_client: String(c.id) }); if (!typed) { next.textContent = data ? data.invoice_no : '—'; warn(data && data.invoice_no); } } catch (e) { if (!typed) next.textContent = '—'; } };
+        preview();
+        const local = () => {
+          typed = true;
+          const d = Math.max(1, num(fe.pad.value) || 1), st = Math.max(1, Math.round(num(fe.start.value) || 1));
+          const v = `${fe.prefix.value.replace(/^\s+/, '')}${String(st).padStart(d, '0')}${fe.suffix.value.replace(/\s+$/, '')}`;
+          next.textContent = `${v}  (Save series dabaiye)`; warn(v);
+        };
+        const groups = (v) => { const out = []; const re = /\d+/g; let m; while ((m = re.exec(v))) if (m[0].length <= 8) out.push({ at: m.index, d: m[0] }); return out; };
+        const use = (v, g, x) => {
+          fe.prefix.value = v.slice(0, x.at); fe.pad.value = String(x.d.length); fe.start.value = String(Math.max(1, Number(x.d))); fe.suffix.value = v.slice(x.at + x.d.length);
+          if (g.length > 1) {
+            pk.innerHTML = `<span class="text-slate-500">Kaunsa number aage badhega?</span>${g.map((y, i) => `<button type="button" data-g="${i}" class="font-mono font-semibold rounded-full px-2.5 py-1 border ${y === x ? 'border-blue-300 bg-blue-50 text-wa' : 'border-slate-200 bg-white text-slate-600'}">${y === x ? '● ' : ''}${esc(y.d)}</button>`).join('')}`;
+            pk.classList.remove('hidden');
+            pk.querySelectorAll('[data-g]').forEach((bt) => (bt.onclick = () => use(v, g, g[Number(bt.dataset.g)])));
+          } else pk.classList.add('hidden');
+          local();
+        };
+        fe.full.oninput = () => {
+          const v = fe.full.value.trim();
+          er0.classList.add('hidden');
+          if (!v) { pk.classList.add('hidden'); return preview(); }
+          const g = groups(v);
+          if (!g.length) { pk.classList.add('hidden'); er0.textContent = 'Isme koi number nahi hai — ginti ke liye kahin ek number chahiye (jaise K/Bag/1 ya Bill 1).'; er0.classList.remove('hidden'); return; }
+          use(v, g, g.reduce((b, x) => (!b || x.d.length >= b.d.length ? x : b), null));   // longest number; equal → the last one
+        };
+        [fe.prefix, fe.pad, fe.start, fe.suffix].forEach((x) => x.addEventListener('input', () => { fe.full.value = ''; pk.classList.add('hidden'); local(); }));
         fe.pad.addEventListener('change', local);
         sf.onsubmit = async (e) => {
           e.preventDefault();
-          const er = sf.querySelector('[data-err]');
-          const { data, error } = await PK.sb.rpc('pk_set_invoice_format', { p_client: String(c.id), p_prefix: sf.elements.prefix.value.trim(), p_pad: num(sf.elements.pad.value), p_start: Math.max(1, Math.round(num(sf.elements.start.value) || 1)) });
-          if (error) { er.textContent = error.message; er.classList.remove('hidden'); return; }
+          er0.classList.add('hidden');
+          const { data, error } = await PK.sb.rpc('pk_set_invoice_format', { p_client: String(c.id), p_prefix: fe.prefix.value, p_pad: num(fe.pad.value), p_start: Math.max(1, Math.round(num(fe.start.value) || 1)), p_suffix: fe.suffix.value });
+          if (error) { er0.textContent = error.message; er0.classList.remove('hidden'); return; }
           await PK.loadClients(); PK.renderChrome(); PK.toast(`Series save · agla bill ${data.invoice_no}`); again();
         };
       }
