@@ -102,7 +102,7 @@
                 return `<tr class="border-b border-slate-100 ${big && !active(i) ? 'bg-amber-50' : ''}">
                   <td class="${PK.cls.td} whitespace-nowrap">${esc(PK.u.fmtDate(i.sale_date))}<div class="text-xs text-slate-500 font-mono">${esc(i.invoice_no || '')}</div></td>
                   <td class="${PK.cls.td}"><b>${esc(i.party_name)}</b><div class="text-xs text-slate-500">Bill by: ${esc(i.created_by_name || '—')}</div></td>
-                  <td class="${PK.cls.td}">${i.rows.map((r) => `${nf(r.qty)} × ${esc(r.item_name)}`).join('<br>')}</td>
+                  <td class="${PK.cls.td}">${i.rows.map((r) => `${esc(PK.qtyU(r))} × ${esc(r.item_name)}`).join('<br>')}</td>
                   <td class="${PK.cls.td} text-right font-bold whitespace-nowrap">${rs(i.total)}</td>
                   <td class="${PK.cls.td}">${status}</td>
                   <td class="${PK.cls.td} text-right"><div class="flex justify-end gap-2 flex-wrap">${acts}</div></td></tr>`;
@@ -144,7 +144,7 @@
     const m = PK.modal({ title: 'Generate E-Way Bill', body: `
       <div class="bg-slate-50 rounded-lg p-3 text-sm mb-4">
         <div><b>${esc(inv.party_name)}</b> · ${esc(PK.u.fmtDate(inv.sale_date))} · <span class="font-mono">${esc(inv.invoice_no || '')}</span></div>
-        <div>${inv.rows.map((r) => `${nf(r.qty)} × ${esc(r.item_name)}`).join(', ')}</div>
+        <div>${inv.rows.map((r) => `${esc(PK.qtyU(r))} × ${esc(r.item_name)}`).join(', ')}</div>
         <div class="font-bold mt-1">Invoice value: ${rs(inv.total)}</div>
       </div>
       <form class="space-y-3" novalidate>
@@ -256,7 +256,7 @@
             .map(([k, v]) => `<tr class="border-b border-slate-200"><td class="py-1.5 pr-3 text-slate-500 w-44">${esc(k)}</td><td class="py-1.5 font-semibold">${esc(v)}</td></tr>`).join('')}
         </tbody></table>
         <table class="w-full text-sm"><thead><tr class="bg-slate-100"><th class="p-2 text-left">Item</th><th class="p-2 text-right">Qty</th><th class="p-2 text-right">Value</th></tr></thead>
-          <tbody>${inv.rows.map((r) => `<tr class="border-b border-slate-100"><td class="p-2">${esc(r.item_name)}</td><td class="p-2 text-right">${nf(r.qty)}</td><td class="p-2 text-right">${rs(r.total_amount)}</td></tr>`).join('')}</tbody></table>
+          <tbody>${inv.rows.map((r) => `<tr class="border-b border-slate-100"><td class="p-2">${esc(r.item_name)}</td><td class="p-2 text-right whitespace-nowrap">${esc(PK.qtyU(r))}</td><td class="p-2 text-right">${rs(r.total_amount)}</td></tr>`).join('')}</tbody></table>
       </div>
       <div class="flex gap-2 mt-4 no-print flex-wrap"><button data-print class="${PK.cls.btn} bg-ink text-white hover:bg-slate-700">Print</button>
         ${party.phone ? `<a class="${PK.cls.btn} bg-wa text-white hover:bg-wa-dark" target="_blank" rel="noopener" href="https://wa.me/91${esc(String(party.phone).replace(/\D/g, '').slice(-10))}?text=${encodeURIComponent(`E-Way Bill: ${inv.eway_bill_no}\nVehicle: ${inv.vehicle_no}\nValid upto: ${inv.eway_valid_upto}\n${c.business_name}`)}">Send on WhatsApp</a>` : ''}</div>` });

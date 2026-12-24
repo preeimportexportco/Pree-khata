@@ -55,12 +55,12 @@
       const st = r0.payment_status || (PK.u.isCash(r0.whatsapp_message) ? 'paid' : 'udhaar');
       const ed = rows.find((r) => r.edited_at);
       out.push({ g: 'sale', at: r0.sale_date, icon: '🧾', tone: 'blue', title: `Bill ${g.invoice_no || ''} · ${g.party_name || ''}`,
-        sub: rows.map((r) => `${nf(r.qty)} ${r.item_name}`).join(', '), amount: g.total, party: g.party_name, whs: [...new Set(rows.map((r) => String(r.warehouse_id)))],
+        sub: rows.map((r) => `${PK.qtyU(r)} ${r.item_name}`).join(', '), amount: g.total, party: g.party_name, whs: [...new Set(rows.map((r) => String(r.warehouse_id)))],
         whName: [...new Set(rows.map((r) => r.warehouse_name || PK.whName(r.warehouse_id)))].join(', '), by: g.by,
         badge: st === 'paid' ? ['green', 'Paid'] : st === 'partial' ? ['amber', 'Thoda baaki'] : ['red', 'Udhaar'],
         note: ed ? `✎ Badla: ${PK.u.fmtDate(ed.edited_at)} ${tm(ed.edited_at)}${ed.edited_by_name ? ` · ${ed.edited_by_name}` : ''}` : '',
         text: `${g.invoice_no} ${g.party_name} ${rows.map((r) => r.item_name).join(' ')} ${g.by || ''}`, bill: g });
-      if (ed) out.push({ g: 'change', at: ed.edited_at, icon: '✎', tone: 'amber', title: `Bill ${g.invoice_no || ''} badla · ${g.party_name || ''}`, sub: rows.map((r) => `${nf(r.qty)} ${r.item_name}`).join(', '),
+      if (ed) out.push({ g: 'change', at: ed.edited_at, icon: '✎', tone: 'amber', title: `Bill ${g.invoice_no || ''} badla · ${g.party_name || ''}`, sub: rows.map((r) => `${PK.qtyU(r)} ${r.item_name}`).join(', '),
         amount: g.total, party: g.party_name, whs: [...new Set(rows.map((r) => String(r.warehouse_id)))], whName: '', by: ed.edited_by_name, text: `${g.invoice_no} ${g.party_name} ${ed.edited_by_name || ''}`, bill: g, mirror: true });
     }
     for (const p of D.pays) out.push({ g: 'pay', at: p.created_at, icon: '💰', tone: 'green', title: `Payment mila · ${p.party_name || ''}`, sub: `${String(p.mode || 'cash').toUpperCase()}${p.invoice_no ? ` · bill ${p.invoice_no}` : ''}${p.note ? ` · ${p.note}` : ''}`,

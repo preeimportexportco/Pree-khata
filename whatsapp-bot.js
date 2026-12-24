@@ -20,6 +20,18 @@
   const billsCache = new Map();          // v7: last Live Bills per shop + filter → instant paint, refreshed in the background
   let aiStatus = { cid: null, at: 0 };    // v7: AI / wallet status re-used for 2 minutes
   PK.on('bill:saved', () => billsCache.clear());
+  let nextNoAt = 0, nextNoVal = '';     // v21: next automatic bill number (hint in the Bill no. box)
+  /* v21: unit of a bill line (Pcs, Kg, Ltr…) from its item — "5 Kg" in print, cards, Live Bills, History */
+  PK.unitOf = (r) => {
+    if (!r) return '';
+    if (r.unit) return String(r.unit);
+    const items = (PK.state && PK.state.items) || [];
+    const it = (r.item_ref != null && items.find((i) => String(i.id) === String(r.item_ref)))
+      || items.find((i) => i.name === r.item_name && (r.warehouse_id == null || String(i.warehouse_id) === String(r.warehouse_id)))
+      || items.find((i) => i.name === r.item_name);
+    return it && it.unit ? String(it.unit) : '';
+  };
+  PK.qtyU = (r) => { const u = PK.unitOf(r); return `${nf(r.qty)}${u ? ' ' + u : ''}`; };
   const cacheVer = () => (PK.cache ? PK.cache.ver() : null);
   const refreshAfter = (v0, rows, writes = 1) => (PK.cache && PK.cache.refreshRows ? PK.cache.refreshRows(v0, rows, writes) : PK.loadClientData());
   // v8: one live chat view at a time → module-level voice events reach it
@@ -70,7 +82,7 @@
     const lines = rows.map((b) => { const total = num(b.total_amount), gst = num(b.gst_amount), taxable = r2(total - gst); return { b, total, gst, taxable, pct: taxable > 0 ? Math.round((gst / taxable) * 100) : 0 }; });
     const taxable = r2(lines.reduce((s, l) => s + l.taxable, 0));
     const [tone, label] = statusOf(g);
-    const share = `*${c.business_name || ''}*\nBill: ${b0.invoice_no || PK.u.shortId(b0.id)}\nDate: ${PK.u.fmtDate(b0.sale_date)}\nParty: ${b0.party_name}\n\n${lines.map((l) => `• ${nf(l.b.qty)} × ${l.b.item_name} @ ${rs(l.b.rate)} = ${rs(l.total)}`).join('\n')}\n\n*Total: ${rs(g.total)}*\n\nDhanyavaad!`;
+    const share = `*${c.business_name || ''}*\nBill: ${b0.invoice_no || PK.u.shortId(b0.id)}\nDate: ${PK.u.fmtDate(b0.sale_date)}\nParty: ${b0.party_name}\n\n${lines.map((l) => `• ${PK.qtyU(l.b)} × ${l.b.item_name} @ ${rs(l.b.rate)} = ${rs(l.total)}`).join('\n')}\n\n*Total: ${rs(g.total)}*\n\nDhanyavaad!`;
     const m = PK.modal({ title: 'Bill / Invoice', wide: true, body: `
       <div class="print-area border border-slate-200 rounded-2xl p-4 sm:p-6 text-[15px]">
         <div class="flex flex-wrap justify-between gap-3 border-b-2 border-slate-800 pb-3">
@@ -88,7 +100,7 @@
         <div class="py-3 text-sm"><span class="text-slate-500">Bill To:</span> <b>${esc(b0.party_name)}</b>${party && party.phone ? ' · ' + esc(party.phone) : ''}${party && party.gstin ? ` · <span class="font-mono">${esc(party.gstin)}</span>` : ''}</div>
         <div class="overflow-x-auto"><table class="w-full text-sm">
           <thead><tr class="bg-slate-100"><th class="p-2 text-left">#</th><th class="p-2 text-left">Item</th><th class="p-2 text-right">Qty</th><th class="p-2 text-right">Rate</th><th class="p-2 text-right">Taxable</th><th class="p-2 text-right">GST</th><th class="p-2 text-right">Amount</th></tr></thead>
-          <tbody>${lines.map((l, i) => `<tr class="border-b border-slate-200"><td class="p-2">${i + 1}</td><td class="p-2 font-medium">${esc(l.b.item_name)}</td><td class="p-2 text-right whitespace-nowrap">${nf(l.b.qty)}</td><td class="p-2 text-right whitespace-nowrap">${rs(l.b.rate)}</td><td class="p-2 text-right whitespace-nowrap">${rs(l.taxable)}</td><td class="p-2 text-right whitespace-nowrap">${l.pct}% · ${rs(l.gst)}</td><td class="p-2 text-right font-semibold whitespace-nowrap">${rs(l.total)}</td></tr>`).join('')}</tbody>
+          <tbody>${lines.map((l, i) => `<tr class="border-b border-slate-200"><td class="p-2">${i + 1}</td><td class="p-2 font-medium">${esc(l.b.item_name)}</td><td class="p-2 text-right whitespace-nowrap">${esc(PK.qtyU(l.b))}</td><td class="p-2 text-right whitespace-nowrap">${rs(l.b.rate)}</td><td class="p-2 text-right whitespace-nowrap">${rs(l.taxable)}</td><td class="p-2 text-right whitespace-nowrap">${l.pct}% · ${rs(l.gst)}</td><td class="p-2 text-right font-semibold whitespace-nowrap">${rs(l.total)}</td></tr>`).join('')}</tbody>
         </table></div>
         <div class="flex flex-wrap justify-between gap-4 mt-4">
           <div class="text-sm max-w-sm"><div class="text-slate-500">Amount in words</div><div class="font-semibold">${esc(PK.u.inWords(g.total))}</div>
@@ -193,6 +205,12 @@
     });
     if (error) throw new Error(error.message);
     let writes = 1;
+    nextNoVal = '';
+    const want = String(d.billNo || '').trim().toUpperCase();
+    if (want && want !== String(data.invoice_no).toUpperCase()) {      // v21: the shop's own bill number
+      const { data: rn, error: eR } = await PK.sb.rpc('pk_rename_invoice', { p_client: String(c.id), p_old: data.invoice_no, p_new: want });
+      if (eR) data.renameError = eR.message; else { data.auto_no = data.invoice_no; data.invoice_no = rn.invoice_no; data.next_no = rn.next; data.series = rn.series; writes++; }
+    }
     if (pay === 'pending' && due !== null) {               // paid now = total − udhaar → the rest goes to udhaar automatically
       const paidNow = r2(num(data.total) - due);
       const { error: e2 } = await PK.sb.rpc('pk_record_payment', { p_client: String(c.id), p_invoice: data.invoice_no, p_party_name: data.party_name || partyName, p_amount: Math.max(0, paidNow), p_mode: d.payHint || 'cash', p_note: d.raw || null });
@@ -358,7 +376,7 @@
           <tbody>${list.map((g, i) => { const ps = payState(g); const [tone, label] = statusOf(g); const due = ps.status !== 'paid' && !!g.invoice_no; return `<tr class="border-b border-slate-100 align-top ${g.total > PK.C.EWAY_LIMIT && !g.ewb ? 'bg-amber-50/60' : ''}">
             <td class="${PK.cls.td} whitespace-nowrap"><div class="font-mono text-xs font-semibold">${esc(g.invoice_no || '—')}</div><div class="text-xs text-slate-500">${esc(PK.u.fmtDate(g.sale_date))}</div></td>
             <td class="${PK.cls.td} font-semibold">${esc(g.party_name)}</td>
-            <td class="${PK.cls.td} text-slate-600">${g.rows.map((r) => `${nf(r.qty)} × ${esc(r.item_name)}`).join('<br>')}</td>
+            <td class="${PK.cls.td} text-slate-600">${g.rows.map((r) => `${esc(PK.qtyU(r))} × ${esc(r.item_name)}`).join('<br>')}</td>
             <td class="${PK.cls.td} text-right font-bold whitespace-nowrap">${rs(g.total)}${g.total > PK.C.EWAY_LIMIT ? `<div class="text-[11px] font-semibold ${g.ewb ? 'text-emerald-600' : 'text-amber-700'}">${g.ewb ? 'E-Way ✓' : 'E-Way due'}</div>` : ''}</td>
             <td class="${PK.cls.td}">${PK.badge(tone, label)}</td>
             <td class="${PK.cls.td} text-xs whitespace-nowrap">${esc(g.by || '—')}</td>
@@ -388,6 +406,17 @@
             </div>
           </div>`).join('');
         msgsEl.scrollTop = msgsEl.scrollHeight;
+        fillNextNo();
+      }
+      /* v21: the bill-number box shows which number it gets if left empty */
+      async function fillNextNo() {
+        const boxes = [...msgsEl.querySelectorAll('[data-billno]')]; if (!boxes.length) return;
+        if (!nextNoVal || Date.now() - nextNoAt > 20000) {
+          nextNoAt = Date.now();
+          try { const { data } = await PK.sb.rpc('pk_next_invoice', { p_client: String(c.id) }); nextNoVal = (data && data.invoice_no) || ''; } catch (e) { nextNoVal = ''; }
+        }
+        if (!nextNoVal) return;
+        for (const b of msgsEl.querySelectorAll('[data-billno]')) { const m = chats[key][Number(b.dataset.billno)]; if (m && m.data) m.data.nextNo = nextNoVal; b.placeholder = `${nextNoVal} (apne aap)`; }
       }
       const chip = (attrs, label, tone = 'blue') => `<button type="button" ${attrs} class="text-xs font-semibold rounded-full px-2.5 py-1 border ${tone === 'blue' ? 'border-blue-200 bg-blue-50 text-wa-dark hover:bg-blue-100' : tone === 'green' ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}">${label}</button>`;
 
@@ -471,6 +500,9 @@
           ${m.status === 'pending' && d.lines.filter((l) => l.adding && !l.extra).length > 1 ? `<div class="rounded-xl bg-emerald-100 border border-emerald-300 px-2 py-1.5 text-sm font-semibold">🆕 ${nf(d.lines.filter((l) => l.adding && !l.extra).length)} items stock mein nahi hain — check karke neeche <b>“Sab add + Save”</b> dabaiye ya "Haan" boliye.</div>` : ''}
           <div>${d.lines.map((l, li) => lineBlock(d, l, li, idx, gstOn)).join('')}</div>
           ${linesOk ? `<div class="flex justify-between font-bold border-t border-slate-200 pt-1"><span>Kul / Total</span><span>${rs(total)}</span></div>` : ''}
+          ${m.status === 'pending' ? `<label class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Bill no.:</span>
+            <input data-billno="${idx}" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" class="h-8 w-40 px-2 rounded-lg border border-slate-300 text-sm font-mono uppercase" value="${esc(d.billNo || '')}" placeholder="${esc(d.nextNo ? `${d.nextNo} (apne aap)` : 'Apne aap agla number')}">
+            <span class="text-slate-400">khali chhodo = apne aap</span></label>` : ''}
           <div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Payment:</span>
             ${chip(`data-act="mode" data-m="full" data-i="${idx}"`, `${d.payMode === 'full' ? '● ' : ''}Poora mila`, d.payMode === 'full' ? 'green' : 'gray')}
             ${chip(`data-act="mode" data-m="udhaar" data-i="${idx}"`, `${d.payMode === 'udhaar' ? '● ' : ''}Sab udhaar`, d.payMode === 'udhaar' ? 'blue' : 'gray')}
@@ -756,6 +788,12 @@
         }
         if (!yes) { m.undo = m.undo || null; m.status = 'cancelled'; push({ from: 'bot', text: m.kind === 'confirm' ? 'Theek hai, entry cancel kar di. Galti se hua ho to card par “↩ Wapas lao” dabaiye.' : 'Theek hai, entry cancel kar di.' }); return; }
         if (m.data.intent === 'payment' && !(num(m.data.amount) > 0)) { PK.toast('Amount likhiye', 'warn'); return; }
+        const want0 = m.data && m.data.intent === 'sale' ? String(m.data.billNo || '').trim().toUpperCase() : '';
+        if (want0) {                                                    // v21: check the custom bill number before saving
+          if (!/^[A-Z0-9/-]{1,16}$/.test(want0)) { push({ from: 'bot', text: 'Bill number: 1–16 akshar — sirf A-Z, 0-9, - aur / (jaise GT-125 ya 125/24).' }); return; }
+          const ex = await PK.sb.from('bills').select('invoice_no').eq('client_id', c.id).ilike('invoice_no', want0.replace(/[%_\\]/g, (ch) => `\\${ch}`)).limit(1);
+          if (!ex.error && ex.data && ex.data.length) { push({ from: 'bot', text: `Bill number ${want0} pehle se hai — doosra number daaliye ya khali chhodiye.` }); return; }
+        }
         m.status = 'saving'; drawMsgs();
         try {
           if (m.data.intent === 'payment') {
@@ -764,7 +802,10 @@
             drawKpis(); renderSamples();
           } else {
             const gstOn = !!c.gst_enabled, calc = computeLines(m.data, gstOn);
+            const want = String(m.data.billNo || '').trim().toUpperCase();
             const r = await commitSale(m.data);
+            if (r.series && r.next_no) push({ from: 'bot', text: `🔢 Bill ${r.invoice_no} — agla bill apne aap ${r.next_no} banega.` });
+            if (r.renameError) push({ from: 'bot', text: `⚠ Bill ${r.invoice_no} number se save hua — ${want} nahi laga: ${r.renameError}. Live Bills → Edit se badal sakte hain.` });
             m.status = 'done';
             const bill = { invoice_no: r.invoice_no, party_name: r.party_name, total: Number(r.total), status: r.status, due: r.due, date: new Date().toISOString(),
               lines: calc.map((l) => ({ name: l.item.name, qty: l.qty, unit: l.item.unit, rate: l.rate, amount: l.amountTotal, gstPct: gstOn ? l.gstPct : 0 })) };
@@ -1123,6 +1164,13 @@
         if (t.dataset.pmode !== undefined) { const m = chats[key][Number(t.dataset.pmode)]; if (m && m.data) m.data.mode = t.value; }
       };
       msgsEl.addEventListener('input', onEdit);
+      msgsEl.addEventListener('input', (e) => {   // v21: custom bill number on the card
+        const t = e.target.closest('[data-billno]'); if (!t) return;
+        const m = chats[key][Number(t.dataset.billno)]; if (!m || !m.data) return;
+        const v = t.value.toUpperCase().replace(/[^A-Z0-9/-]/g, '').slice(0, 16);
+        if (v !== t.value) { const p = t.selectionStart; t.value = v; try { t.setSelectionRange(p, p); } catch (x) { /* */ } }
+        m.data.billNo = v;
+      });
       // v12.1: Marg-style list picks
       msgsEl.addEventListener('pk-pick', (e) => {
         const t = e.target, d0 = e.detail || {};
