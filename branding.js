@@ -25,7 +25,7 @@
   PK.brandLogoSrc = () => { const b = PK.state.brand || {}; return okUrl(b.logo_url) ? b.logo_url : PK.BRAND_LOGO; };
   PK.brandLogoHTML = ({ height = 44, maxWidth = 200, frame = false, cls = '' } = {}) => {
     const src = PK.brandLogoSrc(), mine = src === PK.BRAND_LOGO;
-    return `<span class="inline-flex items-center justify-center ${frame ? 'bg-white rounded-2xl border border-slate-200 p-1.5' : ''} ${cls}" style="max-width:${maxWidth}px"><img src="${esc(src)}" ${mine ? `data-pk-fallback="${PNG}" width="${Math.round(height * 450 / 152)}" height="${height}" fetchpriority="high"` : ''} alt="${esc((PK.state.brand && PK.state.brand.brand_name) || 'Pree Bolta Sunta Khata')}" style="height:${height}px;max-width:100%;width:auto;object-fit:contain" class="${frame ? 'rounded-xl' : 'rounded-lg'}"></span>`;
+    return `<span class="inline-flex items-center justify-center ${frame ? 'bg-white rounded-2xl border border-slate-200 p-1.5' : ''} ${cls}" style="max-width:${maxWidth}px"><img src="${esc(src)}" ${mine ? `data-pk-fallback="${PNG}" width="${Math.round(height * 450 / 152)}" height="${height}" fetchpriority="high"` : `width="${Math.round(height * 2.95)}" height="${height}"`} alt="${esc((PK.state.brand && PK.state.brand.brand_name) || 'Pree Bolta Sunta Khata')}" style="height:${height}px;max-width:100%;width:auto;object-fit:contain" class="${frame ? 'rounded-xl' : 'rounded-lg'}"></span>`;
   };
 
   /* ---------- Monogram badge (replaces client logos everywhere) ---------- */
@@ -120,6 +120,7 @@
         const { data } = await PK.sb.from('app_settings').select('*').eq('id', 1).maybeSingle();
         if (data) {
           PK.state.brand = { brand_name: data.brand_name, logo_url: data.logo_url };
+          try { if (okUrl(data.logo_url) && String(data.logo_url).length < 400000) localStorage.setItem('pk.brand.logo', data.logo_url); else localStorage.removeItem('pk.brand.logo'); } catch (e) {}   // v18: first screen shows the right logo at once
           PK.state.appearance = data.appearance || {};
           if (Array.isArray(data.plans)) PK.state.plans = data.plans;
           PK.state.showPlansLogin = !!data.show_plans_login;     // toggle: plans on the Sign-In page

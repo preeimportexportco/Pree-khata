@@ -239,6 +239,10 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v18 — faster first screen (PageSpeed LCP)
+- The first screen (logo + "Loading…") is now plain HTML in index.html, so it paints immediately instead of waiting for ~30 app files and the database. `boot-logo.js` (tiny, runs at once) shows the Super Admin's uploaded logo, remembered on the device (`pk.brand.logo`) since the last visit.
+- Every logo image now has width + height (PageSpeed "explicit width and height").
+
 ## v17 (v15 SQL) — plan validity by days (auto pause) + AI Fee page fix
 - **Run `supabase/v15-upgrade.sql` once** (after v14).
 - Super Admin → clients table → **📅 Days**: give the days the client asked for (7 / 15 / 30 / 60 / 90 / 180 / 365 or any number), or an exact last date. A running plan adds the days after its current end date (or count from today); a paused shop counts from today. Preview shows the exact last day. Also "⏸ Abhi pause karo" and "∞ End date hatao".
