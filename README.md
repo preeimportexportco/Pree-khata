@@ -239,6 +239,10 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v24 — Access page no longer keeps reloading
+- Fix: the Access page refreshes its device list every 30 s. When two loads happened at the same moment, each started its own timer and only one was stopped, so timers doubled every 30 s and the page kept reloading. Now there is exactly one timer; it stops when you leave the page.
+- No refresh while you are typing / changing something on the page, while a pop-up is open, or while the tab is in the background.
+
 ## v23 (v19 SQL) — Invoice series in ANY format
 - **Run `supabase/v19-upgrade.sql` once** (after v18): new column `clients.invoice_suffix` (empty for every shop), one line each in `pk_next_invoice` and `pk_edit_bill` (patched in place, only if they match), `pk_set_invoice_format` with a 5th value (suffix).
 - Access → Invoice series: type the next bill number exactly as wanted — `K/Bag/508`, `508/24-25`, `INV 2024 #0012`, `Bill 75 (A)`, `2024-25/0001`. It fills **Number se pehle · Digits · Start from · Number ke baad**. If there are several numbers, chips ask which one counts (longest is picked first).
