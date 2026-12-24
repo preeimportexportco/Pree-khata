@@ -12,7 +12,7 @@
   /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
      loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
      1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
-  const BUILD = '25';
+  const BUILD = '26';
   if (window.PK_BUILD !== BUILD) {
     try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
   }
@@ -37,12 +37,14 @@
     root.querySelector('[data-reload]').onclick = () => location.reload();
   };
   const A = { q: '', plan: 'all', tab: (() => { try { return sessionStorage.getItem('pk-ad-tab') || 'main'; } catch (e) { return 'main'; } })(), closed: new Set() };
+  PK.adminTab = (id) => { A.tab = id; };   // v26: the bell opens a tab (e.g. AI Setup keys)
   /* v8: 9 sections (tabs) — each with collapsible sub-sections (toggle-into-toggle) */
   const IC = (d) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const TABS = [
     ['main', 'Main', IC('<path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/>')],
     ['plans', 'Subscription Plans', IC('<path d="M12 2 15 8.5 22 9.3l-5.2 4.8 1.4 7-6.2-3.5L5.8 21l1.4-7L2 9.3 9 8.5z"/>')],
     ['ai', 'AI Fee', IC('<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/>')],
+    ['aikeys', 'AI Setup keys', IC('<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3M14.5 8.5l2 2"/><path d="M19 15v6M16 18h6"/>')],
     ['fund', 'Add Fund', IC('<rect x="2" y="6" width="20" height="14" rx="2"/><path d="M16 13h2M2 10h20"/>')],
     ['support', 'Customer Support Card', IC('<path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2zM3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/>')],
     ['passwords', 'Password Manager', IC('<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M17 6l3 3M15 8l2 2"/>')],
@@ -258,7 +260,7 @@
       const panels = {
         main: pMain, plans: pPlans, ai: pAi,
         fund: sub('f-wallet', 'Client wallets', 'Add funds, deduct / adjust, AI rate, speaking charge, ledger', '<div id="ad-fund" class="text-slate-400 py-6 text-center">Loading…</div>'),
-        support: pSupport, passwords: PK.pwManager ? '<div id="ad-passwords"></div>' : `<div class="${PK.cls.card} p-5 text-sm">pw-manager.js load nahi hua — page refresh kariye.</div>`, leads: pLeads, clients: pClients,
+        support: pSupport, aikeys: PK.aiSetup ? '<div id="ad-aikeys"></div>' : `<div class="${PK.cls.card} p-5 text-sm">ai-setup.js load nahi hua — page refresh kariye.</div>`, passwords: PK.pwManager ? '<div id="ad-passwords"></div>' : `<div class="${PK.cls.card} p-5 text-sm">pw-manager.js load nahi hua — page refresh kariye.</div>`, leads: pLeads, clients: pClients,
         ewb: '<section id="ad-ewb" class="rounded-2xl border border-slate-200 bg-white p-3 sm:p-5"></section>',
         admins: pAdmins,
         doctor: PK.doctor ? '<div id="ad-doctor"></div>' : `<div class="${PK.cls.card} p-5 text-sm">doctor.js load nahi hua — index.html aur doctor.js (v9) upload karke page refresh kariye.</div>`,
@@ -286,6 +288,7 @@
         if (id === 'doctor' && PK.doctor) PK.doctor.mount($('#ad-doctor'));
         if (id === 'ai' && PK.aiFee) PK.aiFee.admin($('#ad-aifee'));
         if (id === 'passwords' && PK.pwManager) PK.pwManager.mount($('#ad-passwords'));
+        if (id === 'aikeys' && PK.aiSetup) PK.aiSetup.mount($('#ad-aikeys'));
       };
       const openTab = (id, focus = false) => {
         A.tab = id; try { sessionStorage.setItem('pk-ad-tab', id); } catch (e) { /* ignore */ }

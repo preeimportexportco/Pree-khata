@@ -183,11 +183,11 @@
     const tot = { cost: T.cost, paidEst: simple.reduce((x, r) => x + (r.on ? r.charge * r.a.n : 0), 0) };
     const money = (n) => (Math.abs(n) < 1 ? rs4(n) : rs(n));
     const simpleBox = `<section class="rounded-2xl border-2 border-emerald-200 bg-white p-3 sm:p-5 space-y-3">
-        <div><div class="font-head text-xl font-extrabold">Gemini humse kitna leta hai?</div>
+        <div><div class="font-head text-xl font-extrabold">AI humse kitna leta hai? <span class="text-sm font-semibold text-slate-500">(Gemini / Sarvam / jo bhi chuna hai)</span></div>
           <div class="text-sm text-slate-500">${F.range === 'all' ? 'Ab tak' : F.range === 'custom' ? 'Chuni hui dates' : `Pichhle ${esc(F.range === '1' ? '1' : F.range)} din`} ka average · ${one ? esc(one.business_name) : 'sab clients'}${one ? '' : ' (zyada-tar clients ki setting)'}</div></div>
         <div class="grid gap-2">${simple.map((r) => `<div class="rounded-xl border border-slate-200 p-3 grid gap-2 sm:grid-cols-[1.4fr_1fr_1fr_1fr] items-center">
             <div><div class="font-bold">${r.title}</div><div class="text-xs text-slate-500">${esc(r.hint)} · ${nf(r.a.n)} baar</div></div>
-            <div><div class="text-[11px] font-semibold text-slate-500">Gemini leta hai (aapse)</div><div class="text-lg font-extrabold text-red-700">${r.a.n ? `${money(r.a.cost)}` : '—'}<span class="text-xs font-semibold text-slate-500"> / ${r.unit}</span></div></div>
+            <div><div class="text-[11px] font-semibold text-slate-500">AI leta hai (aapse)</div><div class="text-lg font-extrabold text-red-700">${r.a.n ? `${money(r.a.cost)}` : '—'}<span class="text-xs font-semibold text-slate-500"> / ${r.unit}</span></div></div>
             <div><div class="text-[11px] font-semibold text-slate-500">Client se lete hain</div><div class="text-lg font-extrabold ${r.on ? 'text-slate-800' : 'text-slate-400'}">${r.on ? (r.a.n ? money(r.charge) : '—') : 'Free'}${r.on ? `<span class="text-xs font-semibold text-slate-500"> / ${r.unit} (GST ke saath)</span>` : ''}</div></div>
             <div><div class="text-[11px] font-semibold text-slate-500">Aapki kamai</div><div class="text-lg font-extrabold ${r.earn >= 0 ? 'text-emerald-700' : 'text-red-700'}">${r.a.n ? money(r.earn) : '—'}<span class="text-xs font-semibold text-slate-500"> / ${r.unit}</span></div></div></div>`).join('')}</div>
         <div class="text-sm rounded-xl bg-slate-50 p-3 space-y-1">

@@ -13,8 +13,8 @@ export const geminiKey = () => (process.env.GEMINI_API_KEY || '').trim();
  * Calls generateContent, trying the next model only when a model is not found.
  * @returns {Promise<{model:string, json:object}>}
  */
-export async function geminiGenerate(body, { timeoutMs = 15000, models = geminiModels() } = {}) {
-  const key = geminiKey();
+export async function geminiGenerate(body, { timeoutMs = 15000, models = geminiModels(), key: keyIn = '' } = {}) {
+  const key = String(keyIn || '').trim() || geminiKey();     // v26: a key saved in Super Admin → AI Setup keys wins over GEMINI_API_KEY
   if (!key) { const e = new Error('GEMINI_API_KEY is not set'); e.code = 'NO_AI'; e.status = 501; throw e; }
   let last = 'Gemini did not respond';
   for (const model of models) {

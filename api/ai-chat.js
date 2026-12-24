@@ -8,7 +8,8 @@
 // Scoping: Super Admin must send client_id (the shop being viewed). Shop owners / staff are ALWAYS
 // limited to their own shop — any client_id they send is ignored.
 import { handler, getCaller, serviceClient, HttpError, planPaused, planPausedError } from './_lib/common.js';
-import { geminiGenerate, geminiKey, geminiModels, logUsage, chargeTokens } from './_lib/gemini.js';
+import { geminiGenerate, geminiModels, logUsage, chargeTokens } from './_lib/gemini.js';
+import { loadSetup, jobReady, jobLabel, runJob, openAiChat, geminiModelsFor, costOfProvider, logUsageCost } from './_lib/ai-providers.js';
 
 const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const S = (description, extra = {}) => ({ type: 'STRING', description, ...extra });
@@ -147,17 +148,18 @@ export function sanitizeCall(name, a) {
   return out;
 }
 
-export function callsFrom(json) {
+export function callsFrom(json, raw = null) {
   const parts = (json && json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts) || [];
+  const found = raw ? raw.calls : parts.filter((p) => p.functionCall).map((p) => p.functionCall);   // v26: raw = { calls, text } from an OpenAI-style AI
   const calls = [];
-  for (const p of parts) {
-    if (p.functionCall && NAMES.has(p.functionCall.name)) {
-      const args = sanitizeCall(p.functionCall.name, p.functionCall.args);
-      if (args) calls.push({ name: p.functionCall.name, args });
+  for (const f of found) {
+    if (f && NAMES.has(f.name)) {
+      const args = sanitizeCall(f.name, f.args);
+      if (args) calls.push({ name: f.name, args });
     }
   }
   if (!calls.length) {
-    const txt = parts.filter((p) => !p.thought).map((p) => p.text || '').join(' ').trim();
+    const txt = raw ? String(raw.text || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim() : parts.filter((p) => !p.thought).map((p) => p.text || '').join(' ').trim();
     calls.push({ name: 'reply', args: { text: clip(txt, 600) || 'Maaf kijiye, samajh nahi aaya. Dobara boliye — jaise "Ramesh ko 10 bori cement 380 ka diya".' } });
   }
   return calls.slice(0, 6);
@@ -236,10 +238,13 @@ export default handler(async (req, body) => {
     if (caller.profile.role !== 'admin' || body.client_id) {
       try { const c = await resolveShop(serviceClient(), caller, body); clientAiOff = c.ai_enabled === false; const w = walletOf(caller, c); wallet = w.balance === null ? null : { balance: w.balance, fee: w.fee, empty: w.empty }; } catch (e) { wallet = null; }
     }
-    return { ai: !!geminiKey() && !clientAiOff, ai_client_off: clientAiOff, model: geminiKey() ? geminiModels()[0] : null, wallet };
+    const setup = await loadSetup(serviceClient());
+    const ready = jobReady(setup, 'brain');
+    return { ai: ready && !clientAiOff, ai_client_off: clientAiOff, model: ready ? jobLabel(setup, 'brain') : null, label: ready ? jobLabel(setup, 'brain') : null, wallet };
   }
   if (body.action === 'speak') return speak(caller, body);
-  if (!geminiKey()) { const e = new HttpError(501, 'Gemini AI is not configured — add GEMINI_API_KEY in Vercel and Redeploy'); e.code = 'NO_AI'; throw e; }
+  const setup = await loadSetup(serviceClient());     // v26: which AI is the brain (Super Admin → AI Setup keys)
+  if (!jobReady(setup, 'brain')) { const e = new HttpError(501, 'AI brain set nahi hai — Super Admin → AI Setup keys mein key daaliye (ya Vercel mein GEMINI_API_KEY)'); e.code = 'NO_AI'; throw e; }
 
   const message = clip(body.message, 800);
   if (!message) throw new HttpError(400, 'message required');
@@ -274,16 +279,25 @@ export default handler(async (req, body) => {
   };
 
   try {
-    const { model, json } = await geminiGenerate({
-      systemInstruction: { parts: [{ text: systemPrompt(ctx) }] },
-      contents: [{ role: 'user', parts: [{ text: message }] }],
-      tools: [{ functionDeclarations: TOOLS }],
-      toolConfig: { functionCallingConfig: { mode: 'ANY' } },
-      generationConfig: { temperature: 0 },
+    const system = systemPrompt(ctx);
+    const res = await runJob(sb, setup, 'brain', async (p) => {
+      if (p.kind !== 'gemini') { const r = await openAiChat(p, { system, message, tools: TOOLS }); return { raw: r, model: r.model, tokens: r.tokens }; }
+      const { model, json } = await geminiGenerate({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: 'user', parts: [{ text: message }] }],
+        tools: [{ functionDeclarations: TOOLS }],
+        toolConfig: { functionCallingConfig: { mode: 'ANY' } },
+        generationConfig: { temperature: 0 },
+      }, { key: p.key, models: geminiModelsFor(p, 'brain', geminiModels()) });
+      return { json, model };
     });
-    const calls = callsFrom(json);
+    const model = res.model;
+    const calls = callsFrom(res.json, res.raw);
     const who = `${(caller.profile.display_name || '').trim() || caller.profile.login_id}${caller.profile.role === 'staff' ? ' (staff)' : caller.profile.role === 'admin' ? ' (admin)' : ''}`;
-    const usage = await logUsage(sb, { clientId: client.id, userId: caller.user.id, userName: who, note: message.slice(0, 120), kind: 'chat', model, json, free: !wallet.charged });   // real Gemini cost
+    const note = `${res.backup ? '[Gemini backup] ' : ''}${message}`.slice(0, 120);
+    const usage = res.json
+      ? await logUsage(sb, { clientId: client.id, userId: caller.user.id, userName: who, note, kind: 'chat', model, json: res.json, free: !wallet.charged })   // real Gemini cost
+      : await logUsageCost(sb, { clientId: client.id, userId: caller.user.id, userName: who, note, kind: 'chat', model, free: !wallet.charged, tokens: res.tokens, cost: await costOfProvider(sb, res.provider, { tokens: res.tokens }) });
     let charge = null;
     if (wallet.charged && wallet.v14) {
       charge = await chargeTokens(sb, { client, caller, kind: 'chat', usage, note: `AI: ${message.slice(0, 80)}`, meta: { model, calls: calls.map((c) => c.name) } });
@@ -296,7 +310,9 @@ export default handler(async (req, body) => {
     if (charge && !charge.error) charge = { fee: Number(charge.fee) || 0, balance: charge.balance === undefined ? null : Number(charge.balance) };   // v16: the shop sees only what was charged — never the token / Gemini part
     return { ok: true, model, client_id: client.id, calls, charge };
   } catch (e) {
-    if (e.code === 'AI_KEY') throw Object.assign(new HttpError(502, `Gemini rejected the request: ${e.message} — check GEMINI_API_KEY in Vercel`), { code: 'AI_KEY' });
+    if (e instanceof HttpError) throw e;
+    if (e.code === 'NO_AI') throw Object.assign(new HttpError(501, e.message), { code: 'NO_AI' });
+    if (e.code === 'AI_KEY') throw Object.assign(new HttpError(502, `AI ne key reject ki: ${e.message} — Super Admin → AI Setup keys check kariye`), { code: 'AI_KEY' });
     throw Object.assign(new HttpError(502, `AI busy: ${e.message}`), { code: 'AI_FAIL' });
   }
 });

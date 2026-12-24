@@ -10,7 +10,8 @@
 // being viewed); shop owners and staff are always limited to their own shop.
 import crypto from 'node:crypto';
 import { handler, getCaller, serviceClient, HttpError } from './_lib/common.js';
-import { geminiGenerate, geminiKey, logUsage, chargeTokens } from './_lib/gemini.js';
+import { geminiGenerate, geminiModels, logUsage, chargeTokens } from './_lib/gemini.js';
+import { loadSetup, jobReady, runJob, speechToText, geminiModelsFor, costOfProvider, logUsageCost } from './_lib/ai-providers.js';
 import { resolveShop, walletOf, walletEmptyError, aiOffError } from './ai-chat.js';
 
 const MAX_B64 = 4 * 1024 * 1024;           // ~3 MB of audio; a 20 s clip at 32 kbps is ~110 KB
@@ -125,8 +126,9 @@ export default handler(async (req, body) => {
   const caller = await getCaller(req);
   if (['voice_list', 'voice_get', 'voice_delete'].includes(body.action)) return vnAction(serviceClient(), caller, body);
   if (body.action === 'voice_save') return vnSaveSent(caller, body);
-  if (!geminiKey()) {
-    throw Object.assign(new HttpError(501, 'Voice ke liye Gemini AI chahiye — Super Admin: Vercel → Settings → Environment Variables mein GEMINI_API_KEY daal kar Redeploy kariye. Tab tak likhkar bhejiye.'), { code: 'NO_AI' });
+  const setup = await loadSetup(serviceClient());     // v26: which AI does voice → text (Super Admin → AI Setup keys)
+  if (!jobReady(setup, 'stt')) {
+    throw Object.assign(new HttpError(501, 'Voice ke liye AI set nahi hai — Super Admin → AI Setup keys mein key daaliye (ya Vercel mein GEMINI_API_KEY). Tab tak likhkar bhejiye.'), { code: 'NO_AI' });
   }
 
   const data = String(body.audioBase64 || '').replace(/^data:[^,]*,/, '').replace(/\s/g, '');
@@ -156,36 +158,55 @@ export default handler(async (req, body) => {
   const uniq = (rows, n) => [...new Set((rows || []).map((x) => clip(x.name, n)).filter(Boolean))];
   const ctx = { shop: clip(client.business_name, 80), items: uniq(it.data, 60), parties: uniq(pa.data, 50), warehouses: uniq(wh.data, 40) };
 
-  let json, model;
+  const buf = Buffer.from(data, 'base64');
+  const durMs = Math.max(0, Math.min(120000, Math.round(Number(body.dur_ms) || 0))) || Math.round((buf.length / 4000) * 1000);   // ~32 kbps when the app did not send it
+  const who = `${(caller.profile.display_name || '').trim() || caller.profile.login_id}${caller.profile.role === 'staff' ? ' (staff)' : caller.profile.role === 'admin' ? ' (admin)' : ''}`;
+  const hint = `Hinglish in Roman script, e.g. "Ramesh ko 10 bori cement 380 ka diya". Names: ${[...ctx.items, ...ctx.parties].slice(0, 60).join(', ')}`;
+  const chosen = setup.providers[setup.stt];
+  let res;
   try {
-    ({ json, model } = await geminiGenerate({
-      contents: [{ role: 'user', parts: [{ text: prompt(ctx, lang) }, { inline_data: { mime_type: mime, data } }] }],
-      generationConfig: { temperature: 0, maxOutputTokens: 2048 },     // v11.4: room for any thinking + the full sentence
-    }, { timeoutMs: 25000 }));
-    const who = `${(caller.profile.display_name || '').trim() || caller.profile.login_id}${caller.profile.role === 'staff' ? ' (staff)' : caller.profile.role === 'admin' ? ' (admin)' : ''}`;
-    const usage = await logUsage(serviceClient(), { clientId: client.id, userId: caller.user.id, userName: who, note: 'Voice → text', kind: 'transcribe', model, json, free: caller.profile.role === 'admin' || !vw.charged });
-    if (vw.charged && vw.v14) await chargeTokens(serviceClient(), { client, caller, kind: 'transcribe', usage, note: 'AI voice → text', meta: { model } });
+    res = await runJob(sb, setup, 'stt', async (p) => {
+      if (p.kind !== 'gemini') return speechToText(p, { buf, mime, lang, hint });
+      try {
+        const { json, model } = await geminiGenerate({
+          contents: [{ role: 'user', parts: [{ text: prompt(ctx, lang) }, { inline_data: { mime_type: mime, data } }] }],
+          generationConfig: { temperature: 0, maxOutputTokens: 2048 },     // v11.4: room for any thinking + the full sentence
+        }, { timeoutMs: 25000, key: p.key, models: geminiModelsFor(p, 'stt', geminiModels()) });
+        const cand = json && json.candidates && json.candidates[0];
+        if (!cand && json && json.promptFeedback && json.promptFeedback.blockReason) return { json, model, text: '', blocked: true };
+        return { json, model, text: ((cand && cand.content && cand.content.parts) || []).filter((x) => !x.thought).map((x) => x.text || '').join(' ') };   // v11.4: thought parts are not the transcript
+      } catch (e) {
+        const msg = String(e.message || e);
+        if (e.status === 400 && mime !== 'audio/wav' && !/api key/i.test(msg)) {
+          // Usually an audio format Gemini does not accept → the browser converts to WAV and retries once
+          throw Object.assign(new HttpError(415, `Gemini ne ${mime} audio nahi liya (${msg})`), { code: 'AUDIO_FORMAT', noAlert: true });
+        }
+        throw e;
+      }
+    }, { skipPrimary: !!chosen && chosen.kind === 'sarvam' && durMs > 29500 });     // Sarvam takes up to 30 s per voice note
+    const free = caller.profile.role === 'admin' || !vw.charged;
+    const note = `Voice → text${res.backup ? ' (Gemini backup)' : ''}`;
+    const usage = res.json
+      ? await logUsage(serviceClient(), { clientId: client.id, userId: caller.user.id, userName: who, note, kind: 'transcribe', model: res.model, json: res.json, free })
+      : await logUsageCost(serviceClient(), { clientId: client.id, userId: caller.user.id, userName: who, note: `${note} · ${Math.ceil(durMs / 1000)} s`, kind: 'transcribe', model: res.model, free,
+          tokens: { in: 0, audio: 0, cached: 0, out: 0 }, cost: await costOfProvider(serviceClient(), res.provider, { seconds: durMs / 1000 }) });
+    if (vw.charged && vw.v14) await chargeTokens(serviceClient(), { client, caller, kind: 'transcribe', usage, note: 'AI voice → text', meta: { model: res.model } });
   } catch (e) {
+    if (e.code === 'AUDIO_FORMAT' || e instanceof HttpError) throw e;
     const msg = String(e.message || e);
-    if (/api key|permission|unauthori[sz]ed|forbidden/i.test(msg) || e.status === 401 || e.status === 403) {
-      throw Object.assign(new HttpError(502, `Gemini ne key reject ki: ${msg} — Vercel mein GEMINI_API_KEY check kariye`), { code: 'AI_KEY' });
+    if (e.code === 'AI_KEY' || /api key|permission|unauthori[sz]ed|forbidden/i.test(msg) || e.status === 401 || e.status === 403) {
+      throw Object.assign(new HttpError(502, `AI ne key reject ki: ${msg} — Super Admin → AI Setup keys check kariye`), { code: 'AI_KEY' });
     }
-    if (e.status === 400 && mime !== 'audio/wav') {
-      // Usually an audio format Gemini does not accept → the browser converts to WAV and retries once
-      throw Object.assign(new HttpError(415, `Gemini ne ${mime} audio nahi liya (${msg})`), { code: 'AUDIO_FORMAT' });
-    }
+    if (e.code === 'NO_AI') throw Object.assign(new HttpError(501, msg), { code: 'NO_AI' });
     throw Object.assign(new HttpError(502, `Voice samajhne mein dikkat: ${msg}`), { code: 'AI_FAIL' });
   }
 
-  const cand = json && json.candidates && json.candidates[0];
-  if (!cand && json && json.promptFeedback && json.promptFeedback.blockReason) throw new HttpError(422, 'Yeh recording process nahi ho saki — dobara boliye');
-  // v11.4: thought parts are not the transcript
-  let text = ((cand && cand.content && cand.content.parts) || []).filter((p) => !p.thought).map((p) => p.text || '').join(' ');
-  text = clip(text.replace(/^\s*(transcript|transcription)\s*:\s*/i, '').replace(/^["'“”]+|["'“”]+$/g, ''), 500);
+  if (res.blocked) throw new HttpError(422, 'Yeh recording process nahi ho saki — dobara boliye');
+  let text = clip(String(res.text || '').replace(/^\s*(transcript|transcription)\s*:\s*/i, '').replace(/^["'“”]+|["'“”]+$/g, ''), 500);
   if (!text || text.includes(EMPTY)) text = '';
   if (body.save) {                                    // v10: keep the recording as a voice note (best effort)
-    const note = await vnSave(sb, caller, client, Buffer.from(data, 'base64'), mime === 'audio/mp3' ? 'audio/mpeg' : mime, body, text);
-    return { transcript: text, lang, note };
+    const vnote = await vnSave(sb, caller, client, buf, mime === 'audio/mp3' ? 'audio/mpeg' : mime, body, text);
+    return { transcript: text, lang, note: vnote };
   }
   return { transcript: text, lang };
 });
