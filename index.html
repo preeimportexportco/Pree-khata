@@ -16,7 +16,7 @@
   <meta name="apple-mobile-web-app-title" content="Pree Khata">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <!-- v7 speed: pre-built Tailwind CSS (was the in-browser Tailwind compiler) + early connections -->
-  <link rel="stylesheet" href="app.css?v=17">
+  <link rel="stylesheet" href="app.css?v=18">
   <link rel="preconnect" href="https://qkyznuktlhdsvymxgjua.supabase.co" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -30,7 +30,7 @@
   <!-- v6: per-tab login (always sign in on new tabs / shared links) — must load BEFORE config.js -->
   <script src="session-guard.js" defer></script>
   <!-- v9 security: no inline script blocks (the Content-Security-Policy only allows files from this site) -->
-  <script src="pk-build.js?v=17" defer></script>
+  <script src="pk-build.js?v=18" defer></script>
 
   <style>
     /* ---- Theme layer: every colour comes from theme.js variables ---- */
@@ -98,7 +98,13 @@
 </head>
 <body>
   <!-- Login screen (auth.js) -->
-  <div id="auth-screen" class="hidden"></div>
+  <!-- v18 speed: a first screen in plain HTML (logo + Loading…) paints at once; the real login / app replaces it -->
+  <div id="auth-screen"><div class="pk-login-bg min-h-[100dvh] grid place-items-center px-3 py-3">
+    <div class="w-full max-w-[480px] bg-white rounded-3xl shadow-2xl border-2 border-blue-200 px-6 py-8 flex flex-col items-center gap-3">
+      <img id="pk-splash-logo" src="brand/pree-bolta-sunta-khata-450.webp" width="154" height="52" fetchpriority="high" decoding="async" alt="Pree Bolta Sunta Khata" class="rounded-lg" style="height:52px;width:auto;max-width:210px;object-fit:contain">
+      <p class="text-sm text-slate-400" role="status">Loading…</p>
+    </div></div></div>
+  <script src="boot-logo.js"></script>
 
   <!-- App (shown after login) -->
   <div id="app-shell" class="hidden min-h-screen lg:pl-64">
@@ -197,10 +203,10 @@
   <script src="access.js" defer></script>
   <script src="shop-tools.js" defer></script>
   <script src="plan-days.js" defer></script>
-  <script src="doctor.js?v=17" defer></script>
-  <script src="pwa.js?v=17" defer></script>
-  <script src="voicenote.js?v=17" defer></script>
+  <script src="doctor.js?v=18" defer></script>
+  <script src="pwa.js?v=18" defer></script>
+  <script src="voicenote.js?v=18" defer></script>
   <!-- admin-portal.js is loaded by config.js ONLY after an admin logs in -->
-  <script src="pk-boot.js?v=17" defer></script>
+  <script src="pk-boot.js?v=18" defer></script>
 </body>
 </html>
