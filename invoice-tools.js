@@ -94,7 +94,7 @@
     const m = PK.modal({ title: `Edit bill ${g.invoice_no || ''}`, wide: true, body: `
       <form class="space-y-3">
         <div class="grid sm:grid-cols-3 gap-3">
-          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Invoice No.</span><input name="inv" maxlength="30" autocapitalize="characters" class="${PK.cls.input} font-mono uppercase" value="${esc(g.invoice_no || '')}" placeholder="${g.invoice_no ? '' : 'e.g. GT-0012'}"></label>
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Invoice No.</span><input name="inv" maxlength="30" autocapitalize="characters" class="${PK.cls.input} font-mono" value="${esc(g.invoice_no || '')}" placeholder="${g.invoice_no ? '' : 'e.g. GT-0012'}"></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Date</span><input name="date" type="date" class="${PK.cls.input}" value="${esc(dateVal)}"></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Party</span><div class="relative" data-ta-host><input name="party" data-ta="party" autocomplete="off" class="${PK.cls.input}" value="${esc(g.party_name)}"></div></label>
         </div>
@@ -141,7 +141,8 @@
     f.onsubmit = async (e) => {
       e.preventDefault(); recalc();
       if (lines.some((l) => l.qty <= 0)) { err.textContent = 'Qty 0 se zyada honi chahiye (item hatana ho to ✕ dabaiye)'; err.classList.remove('hidden'); return; }
-      const data = { invoice_no: f.elements.inv.value.trim().toUpperCase() || null, sale_date: f.elements.date.value || null, party_name: f.elements.party.value.trim(),
+      const invIn = f.elements.inv.value.trim();   // v21.1: same number in other case = unchanged (K/Bag/508 stays as it is)
+      const data = { invoice_no: !invIn || invIn.toUpperCase() === String(g.invoice_no || '').toUpperCase() ? null : invIn.toUpperCase(), sale_date: f.elements.date.value || null, party_name: f.elements.party.value.trim(),
         lines: lines.map((l) => (l.item_id ? { item_id: l.item_id, qty: l.qty, rate: l.rate } : { id: l.id, qty: l.qty, rate: l.rate })) };
       if (data.sale_date === dateVal) delete data.sale_date;
       const btn = f.querySelector('button:not([type=button])'); btn.disabled = true;
