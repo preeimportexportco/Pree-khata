@@ -3,6 +3,7 @@
 // Admin + Shop Owner (own shop only): users, sessions, revoke, revoke_user, block, unblock, blocked, label, perm_set, set_password
 // Super Admin only: status, protected_list / protected_add / protected_remove, trusted_list / trusted_remove, log, test_email
 import crypto from 'node:crypto';
+import { vaultPut, byOf, open as vaultOpen, newPassword } from './_lib/vault.js';
 import { handler, getCaller, serviceClient, HttpError, checkPassword, bannedMap, deviceText, EMAIL_RE } from './_lib/common.js';
 import { twoStepActive, protectedEmails, createOtp, verifyOtp, requireApproval, alertOwners, logEvent, sha, maskEmail } from './_lib/guard.js';
 import { mailerInfo, sendMail, mailHtml } from './_lib/mailer.js';
@@ -227,6 +228,7 @@ export default handler(async (req, body) => {
       if (target.role === 'admin') await requireApproval(sb, caller, body, `Super Admin password change — ${target.login_id}`);
       const { error } = await sb.auth.admin.updateUserById(target.user_id, { password: pw });
       if (error) throw new HttpError(400, error.message);
+      if (target.role !== 'admin') await vaultPut(sb, { userId: target.user_id, password: pw, role: target.role, clientId: target.client_id, loginId: target.login_id, by: byOf(caller) });
       await logEvent(sb, caller, 'set_password', `${target.login_id} (${target.role})`);
       return { ok: true, login_id: target.login_id };
     }

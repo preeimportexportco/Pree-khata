@@ -3,6 +3,7 @@
 // • Shop Owner logins (create / reset password / change ID / disable / enable / delete)
 // • Admin Accounts (add admin, reset password, change ID/name — including your own, delete other admins)
 // • Per-client E-Way Bill API credentials (stored server-side, never sent back)
+import { vaultPut, byOf, open as vaultOpen, newPassword } from './_lib/vault.js';
 import { handler, requireAdmin, serviceClient, HttpError, checkLoginId, checkAdminId, checkPassword, cleanName, bannedMap, createLogin, renameLogin, loginTaken } from './_lib/common.js';
 import { loadEwbConfig, readEwbSettings, EWB_FIELDS, testAuth } from './_lib/nic-ewb.js';
 import { requireApproval } from './_lib/guard.js';
@@ -80,6 +81,40 @@ export default handler(async (req, body) => {
       return { ok: true, removed };
     }
 
+    /* ---------- v19 Password Manager: every owner + staff login with its locked password copy ---------- */
+    case 'vault_list': {
+      const [{ data: profiles, error }, { data: clients }, vR] = await Promise.all([
+        sb.from('profiles').select('user_id,role,client_id,login_id,display_name,approval,created_at').in('role', ['client', 'staff']),
+        sb.from('clients').select('id,business_name,owner_name'),
+        sb.from('pk_pw_vault').select('user_id,set_at,set_by,viewed_at,viewed_by,views'),
+      ]);
+      if (error) throw new HttpError(500, error.message);
+      if (vR.error) throw new HttpError(/pk_pw_vault|does not exist|schema cache/i.test(vR.error.message) ? 409 : 500, /pk_pw_vault|does not exist|schema cache/i.test(vR.error.message) ? 'Password Manager ke liye Supabase mein supabase/v16-upgrade.sql chalaiye.' : vR.error.message);
+      const banned = await bannedMap(sb), V = Object.fromEntries((vR.data || []).map((v) => [v.user_id, v])), C = Object.fromEntries((clients || []).map((c) => [String(c.id), c]));
+      return { logins: profiles.map((p) => { const v = V[p.user_id], c = C[String(p.client_id)] || {}; return { user_id: p.user_id, role: p.role, login_id: p.login_id, display_name: p.display_name, client_id: p.client_id,
+        business_name: c.business_name || '', owner_name: c.owner_name || '', disabled: !!banned[p.user_id], approval: p.approval || 'approved', created_at: p.created_at,
+        saved: !!v, set_at: v ? v.set_at : null, set_by: v ? v.set_by : null, viewed_at: v ? v.viewed_at : null, viewed_by: v ? v.viewed_by : null, views: v ? v.views : 0 }; }) };
+    }
+    case 'vault_reveal': {
+      const pf = await sb.from('profiles').select('role,login_id').eq('user_id', body.user_id).maybeSingle();
+      if (!pf.data || !['client', 'staff'].includes(pf.data.role)) throw new HttpError(404, 'Login not found');
+      const { data: v } = await sb.from('pk_pw_vault').select('enc,views').eq('user_id', body.user_id).maybeSingle();
+      if (!v) throw new HttpError(404, 'Is login ka password save nahi hai — "Naya password banao" dabaiye');
+      let password;
+      try { password = vaultOpen(v.enc); } catch (e) { throw new HttpError(500, 'Saved password khul nahi raha (server key badli?) — naya password banaiye'); }
+      await sb.from('pk_pw_vault').update({ viewed_at: new Date().toISOString(), viewed_by: byOf(me), views: (Number(v.views) || 0) + 1 }).eq('user_id', body.user_id);
+      return { login_id: pf.data.login_id, password };
+    }
+    case 'vault_reset': {
+      const { data: p } = await sb.from('profiles').select('role,login_id,client_id').eq('user_id', body.user_id).maybeSingle();
+      if (!p || !['client', 'staff'].includes(p.role)) throw new HttpError(404, 'Login not found');
+      const password = body.password ? checkPassword(String(body.password)) : newPassword();
+      const { error } = await A.updateUserById(body.user_id, { password });
+      if (error) throw new HttpError(400, error.message);
+      const ok = await vaultPut(sb, { userId: body.user_id, password, role: p.role, clientId: p.client_id, loginId: p.login_id, by: byOf(me) });
+      return { login_id: p.login_id, password, saved: ok };
+    }
+
     /* ---------- Shop Owner logins ---------- */
     case 'logins_list': {
       const { data: profiles, error } = await sb.from('profiles').select('*').in('role', ['client', 'staff']);
@@ -101,9 +136,10 @@ export default handler(async (req, body) => {
       return { ok: true, user_id: userId, login_id: loginId };
     }
     case 'login_password': {
-      await profileOf(sb, body.user_id, 'client');
+      const pf = await profileOf(sb, body.user_id, 'client');
       const { error } = await A.updateUserById(body.user_id, { password: checkPassword(body.password) });
       if (error) throw new HttpError(400, error.message);
+      await vaultPut(sb, { userId: body.user_id, password: body.password, role: 'client', clientId: pf && pf.client_id, loginId: pf && pf.login_id, by: byOf(me) });
       return { ok: true };
     }
     case 'login_rename': {

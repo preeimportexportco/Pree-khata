@@ -1,4 +1,5 @@
 // Shared helpers for Vercel API functions (files in /api/_lib are not routes).
+import { vaultPut } from './vault.js';
 import { createClient } from '@supabase/supabase-js';
 
 export const LOGIN_DOMAIN = (process.env.LOGIN_EMAIL_DOMAIN || 'login.preekhata.app').toLowerCase();
@@ -257,12 +258,13 @@ export async function loginTaken(sb, loginId, exceptUserId) {
 }
 
 /** Creates an auth user + profile; rolls back the auth user if the profile insert fails. */
-export async function createLogin(sb, { loginId, password, role, clientId = null, displayName = null, meta = {} }) {
+export async function createLogin(sb, { loginId, password, role, clientId = null, displayName = null, meta = {}, by = null }) {
   if (await loginTaken(sb, loginId)) throw new HttpError(409, 'This User ID is already used — choose another');
   const { data, error } = await sb.auth.admin.createUser({ email: loginToEmail(loginId), password, email_confirm: true, user_metadata: { login_id: loginId, role, ...meta } });
   if (error) throw new HttpError(400, error.message);
   const { error: pErr } = await sb.from('profiles').insert({ user_id: data.user.id, role, client_id: clientId, login_id: loginId, display_name: displayName });
   if (pErr) { await sb.auth.admin.deleteUser(data.user.id); throw new HttpError(500, pErr.message); }
+  await vaultPut(sb, { userId: data.user.id, password, role, clientId, loginId, by });   // v19: Password Manager copy (owner / staff only)
   return data.user.id;
 }
 
