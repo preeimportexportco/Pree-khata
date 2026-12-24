@@ -239,6 +239,11 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v20 — AI Fee made simple
+- Top of Super Admin → AI Fee: one box **"Gemini humse kitna leta hai?"** — for 💬 AI chat and 🎤 mic (voice → text): Gemini's cost per use, what the client pays per use (GST included), your earning per use; plain-language "kaise lagta hai" and the 1 Jan 2027 price-double warning. Client + days pickers.
+- The detailed report (client table, every call, CSV/JSON, Google price list) is folded under "📊 Poori report dekho".
+- Calls saved before the per-model price list are priced on screen with the official rate of their day (saved records are not changed).
+
 ## v19 (v16 SQL) — Password Manager (Super Admin)
 - **Run `supabase/v16-upgrade.sql` once** (after v15): table `pk_pw_vault`, closed to every browser (only the server reads it).
 - Super Admin → **Password Manager** tab (after Customer Support Card): every shop owner + staff login — shop, name, role, User ID (copy), password (👁 show for 1 minute, copy), when / who set it, how many times viewed.

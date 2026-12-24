@@ -118,6 +118,19 @@
     if (err && noTbl(err)) { box.innerHTML = NEED; return; }
     if (err) { box.innerHTML = `<p class="text-sm text-red-700">${esc(err)}</p>`; return; }
     const usdInr = num(cost.usd_inr) || 86;
+    const istDay = (v) => new Date(new Date(v).getTime() + 330 * 60000).toISOString().slice(0, 10);
+    const priceOn = (model, day) => {
+      const m = String(model || '').toLowerCase();
+      const names = [...new Set(prices.map((r) => String(r.model).toLowerCase()))].filter((n) => m === n || m.startsWith(`${n}-`)).sort((a, b) => b.length - a.length);
+      return names.length ? prices.filter((r) => String(r.model).toLowerCase() === names[0] && String(r.from_date).slice(0, 10) <= day).sort((a, b) => String(b.from_date).localeCompare(String(a.from_date)))[0] || null : null;
+    };
+    const usdFor = (u, p) => (num(u.in_tokens) * num(p.in_usd) + num(u.audio_tokens) * num(p.audio_usd) + num(u.cached_tokens) * num(p.cache_usd) + num(u.out_tokens) * num(p.out_usd)) / 1e6;
+    for (const u of usage) {   // v20: calls logged before the per-model price list → priced now with the official rate of that day (screen only)
+      if (num(u.cost_usd) > 0 || !(num(u.in_tokens) + num(u.audio_tokens) + num(u.out_tokens))) continue;
+      const p = priceOn(u.model, istDay(u.created_at)); if (!p) continue;
+      const d = usdFor(u, p);
+      Object.assign(u, { cost_usd: d, cost_inr: d * usdInr, rate_in: num(p.in_usd), rate_audio: num(p.audio_usd), rate_out: num(p.out_usd), rate_cache: num(p.cache_usd), usd_inr: usdInr, _old: true });
+    }
     const q = F.q.trim().toLowerCase();
     const list = usage.filter((u) => (F.client === 'all' || String(u.client_id) === F.client) && (F.kind === 'all' || u.kind === F.kind)
       && (F.charged === 'all' || (F.charged === 'charged' ? u.charged : !u.charged))
@@ -156,7 +169,41 @@
         </div></div>`;
     };
 
+    // v20: the simple answer first — "Gemini humse kitna leta hai, hum client se kitna lete hain"
+    const one = clients.find((c) => String(c.id) === F.client) || null;
+    const base = one || (() => { const k = {}; let best = null; for (const c of clients) { const key = JSON.stringify(sw(c)); k[key] = (k[key] || 0) + 1; if (!best || k[key] > k[best]) best = key; } return best ? JSON.parse(best) : sw(null); })();
+    const S0 = one ? sw(one) : base;
+    const avgOf = (kind) => { const a = list.filter((u) => u.kind === kind); return a.length ? { n: a.length, cost: a.reduce((x, u) => x + num(u.cost_inr), 0) / a.length, u: a } : { n: 0, cost: 0, u: [] }; };
+    const simple = [['chat', '💬 AI chat message', 'likh kar ya bol kar diya hua kaam', 'message'], ['transcribe', '🎤 Mic se bolna', 'voice → text (bol kar likhwana)', 'baar']].map(([kind, title, hint, unit]) => {
+      const a = avgOf(kind), on = kind === 'transcribe' ? S0.voice : S0.chat;
+      const pre = on ? (S0.token ? a.cost : 0) + (S0.service ? S0.rate : 0) : 0, charge = pre * (1 + S0.gst / 100), earn = pre - a.cost;
+      const p27 = a.u.length ? a.u.reduce((x, u) => { const p = priceOn(u.model, '2027-01-01'); return x + (p ? usdFor(u, p) * usdInr : num(u.cost_inr)); }, 0) / a.u.length : 0;
+      return { kind, title, hint, unit, a, on, charge, earn, p27 };
+    });
+    const tot = { cost: T.cost, paidEst: simple.reduce((x, r) => x + (r.on ? r.charge * r.a.n : 0), 0) };
+    const money = (n) => (Math.abs(n) < 1 ? rs4(n) : rs(n));
+    const simpleBox = `<section class="rounded-2xl border-2 border-emerald-200 bg-white p-3 sm:p-5 space-y-3">
+        <div><div class="font-head text-xl font-extrabold">Gemini humse kitna leta hai?</div>
+          <div class="text-sm text-slate-500">${F.range === 'all' ? 'Ab tak' : F.range === 'custom' ? 'Chuni hui dates' : `Pichhle ${esc(F.range === '1' ? '1' : F.range)} din`} ka average · ${one ? esc(one.business_name) : 'sab clients'}${one ? '' : ' (zyada-tar clients ki setting)'}</div></div>
+        <div class="grid gap-2">${simple.map((r) => `<div class="rounded-xl border border-slate-200 p-3 grid gap-2 sm:grid-cols-[1.4fr_1fr_1fr_1fr] items-center">
+            <div><div class="font-bold">${r.title}</div><div class="text-xs text-slate-500">${esc(r.hint)} · ${nf(r.a.n)} baar</div></div>
+            <div><div class="text-[11px] font-semibold text-slate-500">Gemini leta hai (aapse)</div><div class="text-lg font-extrabold text-red-700">${r.a.n ? `${money(r.a.cost)}` : '—'}<span class="text-xs font-semibold text-slate-500"> / ${r.unit}</span></div></div>
+            <div><div class="text-[11px] font-semibold text-slate-500">Client se lete hain</div><div class="text-lg font-extrabold ${r.on ? 'text-slate-800' : 'text-slate-400'}">${r.on ? (r.a.n ? money(r.charge) : '—') : 'Free'}${r.on ? `<span class="text-xs font-semibold text-slate-500"> / ${r.unit} (GST ke saath)</span>` : ''}</div></div>
+            <div><div class="text-[11px] font-semibold text-slate-500">Aapki kamai</div><div class="text-lg font-extrabold ${r.earn >= 0 ? 'text-emerald-700' : 'text-red-700'}">${r.a.n ? money(r.earn) : '—'}<span class="text-xs font-semibold text-slate-500"> / ${r.unit}</span></div></div></div>`).join('')}</div>
+        <div class="text-sm rounded-xl bg-slate-50 p-3 space-y-1">
+          <div><b>Kaise lagta hai:</b> Gemini har kaam ke <b>size</b> ke hisaab se paisa leta hai — chhota message kam, lamba message ya lamba jawab zyada. Mic se bolna (voice) chat se sasta hai.</div>
+          ${simple.some((r) => r.a.n && r.p27 > r.a.cost * 1.2) ? `<div>⚠ <b>1 Jan 2027 se Google ka rate double</b> ho raha hai: ${simple.filter((r) => r.a.n).map((r) => `${r.kind === 'chat' ? 'chat' : 'voice'} ≈ ${money(r.p27)} / ${r.unit}`).join(' · ')}. Token cost ON hai to client ka charge apne aap badh jayega.</div>` : ''}
+          ${usage.some((u) => u._old) ? '<div class="text-xs text-slate-500">23 Dec ke purane calls us waqt fixed rate se charge hue the — yahan unka Gemini kharcha official rate se dikhaya gaya hai.</div>' : ''}
+        </div>
+        <div class="flex flex-wrap gap-2 items-center">
+          <select data-af="client" class="${PK.cls.input} !h-10 !w-auto"><option value="all">Sab clients</option>${clients.map((c) => `<option value="${esc(c.id)}" ${String(c.id) === F.client ? 'selected' : ''}>${esc(c.business_name)}</option>`).join('')}</select>
+          <select data-af="range" class="${PK.cls.input} !h-10 !w-auto">${[['7', '7 din'], ['30', '30 din'], ['90', '90 din'], ['all', 'Ab tak']].map(([v, l]) => `<option value="${v}" ${F.range === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          ${one ? `<button type="button" data-afedit="${esc(one.id)}" class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark">Is client ka charge badlo</button>` : '<span class="text-xs text-slate-500 self-center">Client ka charge badalne ke liye upar "Sab clients" mein client chuniye, ya neeche poori report mein Edit dabaiye.</span>'}</div>
+      </section>`;
     box.innerHTML = `<div class="space-y-4">
+      ${simpleBox}
+      <details class="rounded-2xl border border-slate-200 bg-slate-50/50" data-af-more ${F.more ? 'open' : ''}><summary class="cursor-pointer select-none px-4 py-3 font-semibold min-h-[48px] flex items-center">📊 Poori report dekho — har client, har call ka hisaab, Google price list</summary>
+      <div class="space-y-4 p-3 sm:p-4 pt-0">
       <section class="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
         <div class="font-head text-lg font-bold">Customer-wise AI usage report</div>
         <div class="text-sm text-slate-600 mt-1">${nf(T.n)} AI calls match the current filter · chat ${nf(T.chat)} · voice ${nf(T.voice)} · <b>${rs(T.paid)}</b> billed (GST ₹${esc(r2(T.gst))}) · admin cost <b class="text-red-700">${rs(T.cost)}</b> (${usd(T.usd)})</div>
@@ -212,8 +259,10 @@
           <span class="text-xs text-slate-500">Naye calls par lagega · purane calls apna rate saath rakhte hain</span>
         </div>
       </form>
-      <p class="text-xs text-slate-500">Client ke "AI Fee" page par sirf charge + GST dikhta hai — tokens, aapka Gemini kharcha aur margin nahi.</p>
+      </div></details>
+      <p class="text-xs text-slate-500">Client ke "AI Fee" page par sirf charge + GST dikhta hai — Gemini ka kharcha aur aapki kamai nahi.</p>
     </div>`;
+    box.querySelector('[data-af-more]').addEventListener('toggle', (e) => { F.more = e.target.open; });
 
     const set = (k, v) => { F[k] = v; again(); };
     box.querySelector('[data-af="q"]').oninput = PK.u.debounce((e) => set('q', e.target.value), 400);
