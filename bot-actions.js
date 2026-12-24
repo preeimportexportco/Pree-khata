@@ -536,7 +536,7 @@
         d.listTitle = due.length ? 'In bills ka E-Way Bill baaki hai (₹50,000+)' : 'Haal ke bills';
       }
       d.invs = invs.sort((x, y) => new Date(y.sale_date) - new Date(x.sale_date)).slice(0, a.invoice_no || a.party_name ? 3 : 5)
-        .map((g) => ({ invoice_no: g.invoice_no, party_name: g.party_name, sale_date: g.sale_date, total: g.total, items: g.rows.map((r) => `${nf(r.qty)} × ${r.item_name}`).join(', '), ewb: ewbActive(g) ? g.eway_bill_no : null }));
+        .map((g) => ({ invoice_no: g.invoice_no, party_name: g.party_name, sale_date: g.sale_date, total: g.total, items: g.rows.map((r) => `${PK.qtyU(r)} × ${r.item_name}`).join(', '), ewb: ewbActive(g) ? g.eway_bill_no : null }));
     },
     html(d, idx, env) {
       const note = '<p class="text-[11px] text-slate-500">Govt portal mein auto-fill ki suvidha nahi hai — “Portal + copy” bill ki details copy karke portal kholta hai, wahan paste kariye. “Generate” seedha app se E-Way Bill banata hai (E-Way API setup ke saath).</p>';
@@ -636,7 +636,7 @@
       const label = ps.status === 'paid' ? 'Paid' : ps.status === 'partial' ? 'Partial' : ps.status === 'pending' ? 'Payment pending' : 'Udhaar';
       const ewb = g.rows.find((r) => r.eway_bill_no);
       const lines = g.rows.map((r) => { const tx = r2(num(r.total_amount) - num(r.gst_amount)); const pct = tx > 0 ? Math.round((num(r.gst_amount) / tx) * 100) : 0;
-        return row(`${nf(r.qty)} ${esc(r.item_name)} × ${rs(r.rate)}${pct ? ` <span class="text-[11px] text-slate-500">+${pct}% GST</span>` : ''}`, `<b>${rs(r.total_amount)}</b>`); });
+        return row(`${esc(PK.qtyU(r))} ${esc(r.item_name)} × ${rs(r.rate)}${pct ? ` <span class="text-[11px] text-slate-500">+${pct}% GST</span>` : ''}`, `<b>${rs(r.total_amount)}</b>`); });
       return `<div class="space-y-1.5 min-w-[250px]">
         <div class="flex items-center justify-between gap-2"><div class="font-semibold">🧾 Bill <span class="font-mono text-sm">${esc(g.invoice_no)}</span></div>${PK.badge(tone, label)}</div>
         ${d.ai ? '<div class="text-[10px] font-bold text-violet-600 -mt-1">AI se samjha</div>' : ''}

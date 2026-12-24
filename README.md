@@ -239,6 +239,13 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v21 (v17 SQL) — Own bill number + units in print
+- **Run `supabase/v17-upgrade.sql` once** (after v16): adds `pk_rename_invoice`, and long numbers are no longer cut (pad 3 at 1000 → "1000", not "100").
+- Sale card has a **Bill no.** box. Leave it empty → the automatic number (shown as a hint). Type your own (1–16: A-Z, 0-9, - and /) → the bill is saved with it. A number already used is refused before saving.
+- **The series continues** from a typed number that ends in digits: GT-125 → next bill GT-126; INV/24/050 → INV/24/051 (the shop's prefix/digits/start are updated). A number without digits at the end (e.g. "ABC") changes only that bill.
+- Only for a bill just saved (same person, within 10 minutes, no E-Way Bill). Older bills: Live Bills → Edit (unchanged).
+- Units (Pcs, Kg, Ltr, Bori…) now show with the quantity in the print, bill cards, Live Bills, History, E-Way screens and the bill edit form (the PDF already had them).
+
 ## v20 — AI Fee made simple
 - Top of Super Admin → AI Fee: one box **"Gemini humse kitna leta hai?"** — for 💬 AI chat and 🎤 mic (voice → text): Gemini's cost per use, what the client pays per use (GST included), your earning per use; plain-language "kaise lagta hai" and the 1 Jan 2027 price-double warning. Client + days pickers.
 - The detailed report (client table, every call, CSV/JSON, Google price list) is folded under "📊 Poori report dekho".

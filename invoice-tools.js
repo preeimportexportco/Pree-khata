@@ -89,7 +89,7 @@
     const S = PK.state, c = PK.client() || {}, gstOn = !!c.gst_enabled;
     const paid = (() => { const r0 = g.rows[0]; const st = r0.payment_status; return st === 'paid' && !num(r0.paid_amount) ? g.total : num(r0.paid_amount); })();
     const dateVal = PK.u.dayKey(g.sale_date);
-    const lines = g.rows.map((r) => { const tx = num(r.total_amount) - num(r.gst_amount); return { id: String(r.id), name: r.item_name, unit: '', qty: num(r.qty), rate: num(r.rate), pct: tx > 0 ? (num(r.gst_amount) / tx) * 100 : 0 }; });
+    const lines = g.rows.map((r) => { const tx = num(r.total_amount) - num(r.gst_amount); return { id: String(r.id), name: r.item_name, unit: PK.unitOf ? PK.unitOf(r) : '', qty: num(r.qty), rate: num(r.rate), pct: tx > 0 ? (num(r.gst_amount) / tx) * 100 : 0 }; });
     const itemOpts = S.items.map((i) => `<option value="${esc(i.id)}">${esc(i.name)} · ${esc(PK.whName(i.warehouse_id))} · stock ${nf(i.stock)} ${esc(i.unit || '')}</option>`).join('');
     const m = PK.modal({ title: `Edit bill ${g.invoice_no || ''}`, wide: true, body: `
       <form class="space-y-3">
@@ -113,7 +113,7 @@
     const draw = () => {
       body.innerHTML = lines.map((l, i) => `<tr class="border-b border-slate-100" data-i="${i}">
         <td class="${PK.cls.td} font-semibold">${esc(l.name)}${l.item_id ? ' <span class="text-[10px] font-bold text-emerald-700">NEW</span>' : ''}<div class="text-xs text-slate-500">GST ${Math.round(l.pct)}%</div></td>
-        <td class="${PK.cls.td}"><input data-q type="number" min="0" step="any" class="w-24 h-10 px-2 rounded-lg border border-slate-300 bg-white" value="${esc(l.qty)}" aria-label="Qty ${esc(l.name)}"></td>
+        <td class="${PK.cls.td}"><input data-q type="number" min="0" step="any" class="w-24 h-10 px-2 rounded-lg border border-slate-300 bg-white" value="${esc(l.qty)}" aria-label="Qty ${esc(l.name)}">${l.unit ? ` <span class="text-xs text-slate-500">${esc(l.unit)}</span>` : ''}</td>
         <td class="${PK.cls.td}"><input data-r type="number" min="0" step="any" class="w-28 h-10 px-2 rounded-lg border border-slate-300 bg-white" value="${esc(l.rate)}" aria-label="Rate ${esc(l.name)}"></td>
         <td class="${PK.cls.td} text-right font-semibold" data-t></td>
         <td class="${PK.cls.td} text-right"><button type="button" data-rm="${i}" class="w-9 h-9 rounded-lg text-red-600 hover:bg-red-50 text-lg" aria-label="Remove ${esc(l.name)}" ${lines.length <= 1 ? 'disabled title="Kam se kam ek item"' : ''}>✕</button></td></tr>`).join('');
@@ -134,7 +134,7 @@
       const id = m.el.querySelector('[data-additem]').value; if (!id) return;
       const it = S.items.find((x) => String(x.id) === id); if (!it) return;
       recalc();
-      lines.push({ item_id: String(it.id), name: it.name, qty: 1, rate: num(it.rate), pct: gstOn ? num(it.gst_percent) : 0 });
+      lines.push({ item_id: String(it.id), name: it.name, unit: it.unit || '', qty: 1, rate: num(it.rate), pct: gstOn ? num(it.gst_percent) : 0 });
       m.el.querySelector('[data-additem]').value = ''; draw();
     };
     draw();
@@ -190,7 +190,7 @@
     const numberNote = !g.invoice_no ? ''
       : hasEwb ? `<div class="mt-3 rounded-xl bg-red-50 border border-red-200 p-3">🔒 Is bill ka E-Way Bill${active ? ` (<b class="font-mono">${esc((g.rows.find((r) => r.eway_bill_no) || {}).eway_bill_no)}</b>, ACTIVE)` : ''} bana tha — invoice number <b class="font-mono">${esc(g.invoice_no)}</b> <b>retire</b> ho jayega; agla bill agla number lega.${active ? '<br><b>Dhyan dein:</b> govt portal par E-Way Bill apne aap cancel nahi hoga — 24 ghante ke andar E-Way Bills page se cancel kariye.' : ''}</div>`
       : `<div class="mt-3 rounded-xl bg-blue-50 border border-blue-200 p-3">Invoice number <b class="font-mono">${esc(g.invoice_no)}</b> free ho jayega — agla naya bill yahi number lega (series mein gap nahi rahega).</div>`;
-    const ok = await PK.confirm({ title: `Delete bill ${g.invoice_no || ''}?`, html: `<b>${esc(g.party_name)}</b> · ${rs(g.total)}<br>${g.rows.map((r) => `${nf(r.qty)} × ${esc(r.item_name)}`).join(', ')}<br><br>Stock wapas jud jayega${st === 'udhaar' || st === 'partial' ? `, party ka ${rs(due)} udhaar hat jayega` : ''}${paid > 0 ? ` aur ${rs(paid)} ki payment entry bhi hat jayegi` : ''}. Yeh wapas nahi hoga.${numberNote}` });
+    const ok = await PK.confirm({ title: `Delete bill ${g.invoice_no || ''}?`, html: `<b>${esc(g.party_name)}</b> · ${rs(g.total)}<br>${g.rows.map((r) => `${esc(PK.qtyU(r))} × ${esc(r.item_name)}`).join(', ')}<br><br>Stock wapas jud jayega${st === 'udhaar' || st === 'partial' ? `, party ka ${rs(due)} udhaar hat jayega` : ''}${paid > 0 ? ` aur ${rs(paid)} ki payment entry bhi hat jayegi` : ''}. Yeh wapas nahi hoga.${numberNote}` });
     if (!ok) return;
     const { data, error } = await PK.sb.rpc('pk_delete_invoice', { p_client: String(PK.state.clientId), p_invoice: g.invoice_no || null, p_bill_id: g.invoice_no ? null : String(g.rows[0].id) });
     if (error) return PK.toast(error.message, 'error');
