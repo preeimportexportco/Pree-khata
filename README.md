@@ -239,6 +239,10 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v25 — Faster mobile score again (LCP)
+- PageSpeed mobile showed LCP 4.3 s: the small note under the plan cards ("Plan par tap kariye…", 11,600 px²) was larger than the 154×52 first-screen logo, so the note — painted only after the app files and plans load — became the LCP.
+- The plain-HTML first-screen logo is now 240×81 (19,400 px²) → it stays the largest paint (≈0.2 s locally); the login screen itself is unchanged.
+
 ## v24 — Access page no longer keeps reloading
 - Fix: the Access page refreshes its device list every 30 s. When two loads happened at the same moment, each started its own timer and only one was stopped, so timers doubled every 30 s and the page kept reloading. Now there is exactly one timer; it stops when you leave the page.
 - No refresh while you are typing / changing something on the page, while a pop-up is open, or while the tab is in the background.
