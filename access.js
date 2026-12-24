@@ -10,6 +10,7 @@
    ===================================================================== */
 (function (PK) {
   'use strict';
+  let acTimer = null, acBusy = false;   // v23.1: the single 30-second refresh of the Access page
   const { esc, rs, nf, num } = PK.u;
   const AC = { shop: '' };
   const ago = (t) => { const s = Math.max(0, (Date.now() - new Date(t)) / 1000); return s < 90 ? 'abhi' : s < 3600 ? `${Math.round(s / 60)} min pehle` : s < 86400 ? `${Math.round(s / 3600)} ghante pehle` : PK.u.fmtDate(t); };
@@ -245,8 +246,19 @@
       root.querySelectorAll('[data-untrust]').forEach((b) => (b.onclick = async () => { try { await PK.api('security', { action: 'trusted_remove', id: b.dataset.untrust }); PK.toast('Trusted device hata diya'); again(); } catch (e) { PK.toast(e.message, 'error'); } }));
 
       // live: refresh the device list every 30 s while this page is open
-      const t = setInterval(() => { if (PK.state.view === 'access' && !document.querySelector('.modal-wrap')) again(); }, 30000);
-      PK.onLeave(() => clearInterval(t));
+      // v23.1: ONE timer only. Before, two renders at the same moment each started a timer and only one was
+      // stopped → timers doubled every 30 s and the page kept reloading. Also: no refresh while you type.
+      clearInterval(acTimer);
+      let dirty = false;
+      root.addEventListener('input', () => { dirty = true; });
+      acTimer = setInterval(() => {
+        if (!root.isConnected || (!embed && PK.state.view !== 'access')) { clearInterval(acTimer); acTimer = null; return; }
+        const f = document.activeElement;
+        if (acBusy || dirty || document.querySelector('.modal-wrap') || document.visibilityState !== 'visible' || (f && root.contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName))) return;
+        acBusy = true;
+        Promise.resolve(again()).catch(() => {}).finally(() => { acBusy = false; });
+      }, 30000);
+      if (!embed) PK.onLeave(() => { clearInterval(acTimer); acTimer = null; });
     },
   });
 
