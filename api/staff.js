@@ -4,6 +4,7 @@
 // body: { action: 'list'|'create'|'update'|'password'|'rename'|'disable'|'enable'|'delete', client_id?, user_id?, login_id?, password?, display_name? }
 // v11: staff made by a shop owner start BLOCKED with approval 'pending' — only the Super Admin can approve / reject
 //      ('approvals' | 'approve' | 'reject', Super Admin only). Staff made by the Super Admin are approved at once.
+import { vaultPut, byOf, open as vaultOpen, newPassword } from './_lib/vault.js';
 import { handler, getCaller, serviceClient, HttpError, planPaused, planPausedError, checkLoginId, checkPassword, cleanName, bannedMap, createLogin, renameLogin } from './_lib/common.js';
 
 async function scope(req, body) {
@@ -78,7 +79,7 @@ export default handler(async (req, body) => {
         const { error: e } = await sb.from('profiles').select('approval').limit(1);
         if (e) { if (noV11(e)) throw V11(); throw new HttpError(500, e.message); }
       }
-      const userId = await createLogin(sb, { loginId, password, role: 'staff', clientId: client.id, displayName: cleanName(body.display_name), meta: { shop: client.business_name } });
+      const userId = await createLogin(sb, { loginId, password, role: 'staff', clientId: client.id, displayName: cleanName(body.display_name), meta: { shop: client.business_name }, by: byOf(caller) });
       if (owner) {
         const { error: bErr } = await A.updateUserById(userId, { ban_duration: BAN });
         const { error: pErr } = bErr ? { error: bErr } : await sb.from('profiles').update({ approval: 'pending', requested_at: new Date().toISOString() }).eq('user_id', userId);
@@ -94,9 +95,10 @@ export default handler(async (req, body) => {
       return { ok: true };
     }
     case 'password': {
-      await staffOf(sb, client, body.user_id);
+      const sf = await staffOf(sb, client, body.user_id);
       const { error } = await A.updateUserById(body.user_id, { password: checkPassword(body.password) });
       if (error) throw new HttpError(400, error.message);
+      await vaultPut(sb, { userId: body.user_id, password: body.password, role: 'staff', clientId: client.id, loginId: sf && sf.login_id, by: byOf(caller) });
       return { ok: true };
     }
     case 'rename': {

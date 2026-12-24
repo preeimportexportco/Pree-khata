@@ -239,6 +239,13 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v19 (v16 SQL) — Password Manager (Super Admin)
+- **Run `supabase/v16-upgrade.sql` once** (after v15): table `pk_pw_vault`, closed to every browser (only the server reads it).
+- Super Admin → **Password Manager** tab (after Customer Support Card): every shop owner + staff login — shop, name, role, User ID (copy), password (👁 show for 1 minute, copy), when / who set it, how many times viewed.
+- Every password set from now on (new client login, new staff, owner changes staff password, "Create New Password" pop-up, Super Admin reset) is also kept as a locked copy (AES-256-GCM; key on the server: `PK_VAULT_KEY`, else derived from the service-role key — changing it makes saved copies unreadable).
+- Logins made before v19: Supabase keeps only a one-way hash, so they show "Purana — save nahi" → **🔄 Naya password banao** (auto, e.g. `Sona-4827-Kp`, or your own) sets a new one, shows it with copy / "Dono copy karo", and saves it.
+- Super Admin passwords are never kept. Only Super Admin accounts with the 2-step check can open the tab's API.
+
 ## v18 — faster first screen (PageSpeed LCP)
 - The first screen (logo + "Loading…") is now plain HTML in index.html, so it paints immediately instead of waiting for ~30 app files and the database. `boot-logo.js` (tiny, runs at once) shows the Super Admin's uploaded logo, remembered on the device (`pk.brand.logo`) since the last visit.
 - Every logo image now has width + height (PageSpeed "explicit width and height").

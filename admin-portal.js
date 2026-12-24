@@ -12,7 +12,7 @@
   /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
      loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
      1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
-  const BUILD = '18';
+  const BUILD = '19';
   if (window.PK_BUILD !== BUILD) {
     try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
   }
@@ -45,6 +45,7 @@
     ['ai', 'AI Fee', IC('<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/>')],
     ['fund', 'Add Fund', IC('<rect x="2" y="6" width="20" height="14" rx="2"/><path d="M16 13h2M2 10h20"/>')],
     ['support', 'Customer Support Card', IC('<path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2zM3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/>')],
+    ['passwords', 'Password Manager', IC('<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M17 6l3 3M15 8l2 2"/>')],
     ['leads', 'Sign Up Leads', IC('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>')],
     ['clients', 'Client Management', IC('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/>')],
     ['ewb', 'E-Way Bill API Config', IC('<path d="M1 6h13v10H1zM14 9h4l3 3v4h-7"/><circle cx="5.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>')],
@@ -257,7 +258,7 @@
       const panels = {
         main: pMain, plans: pPlans, ai: pAi,
         fund: sub('f-wallet', 'Client wallets', 'Add funds, deduct / adjust, AI rate, speaking charge, ledger', '<div id="ad-fund" class="text-slate-400 py-6 text-center">Loading…</div>'),
-        support: pSupport, leads: pLeads, clients: pClients,
+        support: pSupport, passwords: PK.pwManager ? '<div id="ad-passwords"></div>' : `<div class="${PK.cls.card} p-5 text-sm">pw-manager.js load nahi hua — page refresh kariye.</div>`, leads: pLeads, clients: pClients,
         ewb: '<section id="ad-ewb" class="rounded-2xl border border-slate-200 bg-white p-3 sm:p-5"></section>',
         admins: pAdmins,
         doctor: PK.doctor ? '<div id="ad-doctor"></div>' : `<div class="${PK.cls.card} p-5 text-sm">doctor.js load nahi hua — index.html aur doctor.js (v9) upload karke page refresh kariye.</div>`,
@@ -284,6 +285,7 @@
         if (id === 'admins' && PK.views.access) { const box = $('#ad-access'); PK.views.access.render(box, { embed: true }); }
         if (id === 'doctor' && PK.doctor) PK.doctor.mount($('#ad-doctor'));
         if (id === 'ai' && PK.aiFee) PK.aiFee.admin($('#ad-aifee'));
+        if (id === 'passwords' && PK.pwManager) PK.pwManager.mount($('#ad-passwords'));
       };
       const openTab = (id, focus = false) => {
         A.tab = id; try { sessionStorage.setItem('pk-ad-tab', id); } catch (e) { /* ignore */ }
