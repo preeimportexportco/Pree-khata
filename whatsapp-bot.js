@@ -16,7 +16,7 @@
   let savedLang = 'hi-IN'; try { savedLang = localStorage.getItem('pk-mic-lang') === 'en-IN' ? 'en-IN' : 'hi-IN'; } catch (e) { /* storage blocked */ }
   const ui = { warehouse: null, billsFilter: 'today', billsSearch: '', lang: savedLang };
   const chats = {};
-  let aiOff = false, aiChecked = false, walletEmpty = false, walletMsg = '';
+  let aiOff = false, aiChecked = false, walletEmpty = false, walletMsg = '', aiLabel = 'Gemini AI';
   const billsCache = new Map();          // v7: last Live Bills per shop + filter → instant paint, refreshed in the background
   let aiStatus = { cid: null, at: 0 };    // v7: AI / wallet status re-used for 2 minutes
   PK.on('bill:saved', () => billsCache.clear());
@@ -827,8 +827,8 @@
       function setAiBadge(state) {
         const b = $('#wb-ai'); if (!b) return;
         if (walletEmpty && state !== 'off') state = 'wallet';
-        b.textContent = state === 'ai' ? 'Gemini AI' : state === 'wallet' ? 'AI wallet khatam' : 'Offline parser';
-        b.title = state === 'ai' ? 'Gemini samajh raha hai (server par)' : state === 'wallet' ? 'Wallet recharge hone tak offline parser' : 'GEMINI_API_KEY nahi hai — offline parser';
+        b.textContent = state === 'ai' ? (/^Google Gemini$/.test(aiLabel) ? 'Gemini AI' : aiLabel.replace(/\s*\(.*\)$/, '')) : state === 'wallet' ? 'AI wallet khatam' : 'Offline parser';
+        b.title = state === 'ai' ? `${aiLabel} samajh raha hai (server par)` : state === 'wallet' ? 'Wallet recharge hone tak offline parser' : 'GEMINI_API_KEY nahi hai — offline parser';
         b.className = `text-[11px] font-bold px-2 py-1 rounded-full ${state === 'ai' ? 'bg-violet-100 text-violet-700' : state === 'wallet' ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-500'}`;
       }
       async function think(text) {
@@ -1397,7 +1397,7 @@
         if (PK.vnote && !now2) { draft = note; setMode('draft'); }        // ■ Stop → preview first
         else setMode('busy');
         try {
-          const r = await transcribe(blob);
+          const r = await transcribe(blob, took);
           if (my !== job) return;                                       // deleted / cancelled while waiting
           note.transcript = r.text; note.status = r.text ? 'ready' : 'empty';
           if (!r.text) note.err = 'Kuch saaf sunai nahi diya — 🗑 delete karke dobara boliye';
@@ -1436,8 +1436,8 @@
         fr.readAsDataURL(blob);
       });
       const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('Server ne time par jawab nahi diya — internet check karke dobara boliye')), ms))]);
-      async function transcribe(blob) {
-        const body = (b64, mimeType) => ({ audioBase64: b64, mimeType, lang: ui.lang, client_id: String(c.id) });
+      async function transcribe(blob, durMs) {
+        const body = (b64, mimeType) => ({ audioBase64: b64, mimeType, lang: ui.lang, client_id: String(c.id), dur_ms: Math.round(Number(durMs) || 0) });   // v26: length → per-second voice providers
         const mimeType = String(blob.type || 'audio/webm').split(';')[0];
         let r;
         try { r = await withTimeout(PK.api('transcribe', body(await toB64(blob), mimeType)), 35000); }
@@ -1490,6 +1490,7 @@
           aiStatus = { cid: key, at: Date.now() };
           aiOff = !r.ai; walletEmpty = !!(r.wallet && r.wallet.empty);
           if (walletEmpty) walletMsg = `AI wallet mein balance khatam (₹${Number(r.wallet.balance || 0).toFixed(2)}). Pree Khata team se recharge karaiye — tab tak likhkar bhejiye.`;
+          aiLabel = r.label || 'Gemini AI';
           setAiBadge(r.ai ? 'ai' : 'off');
         }).catch((e) => { if (e.status === 404 || e.status === 501) { aiOff = true; setAiBadge('off'); } });
       }

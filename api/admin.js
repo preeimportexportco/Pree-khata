@@ -7,6 +7,9 @@ import { vaultPut, byOf, open as vaultOpen, newPassword } from './_lib/vault.js'
 import { handler, requireAdmin, serviceClient, HttpError, checkLoginId, checkAdminId, checkPassword, cleanName, bannedMap, createLogin, renameLogin, loginTaken } from './_lib/common.js';
 import { loadEwbConfig, readEwbSettings, EWB_FIELDS, testAuth } from './_lib/nic-ewb.js';
 import { requireApproval } from './_lib/guard.js';
+import { loadSetup, publicView, saveProvider, usable, resetAiSetup, openAiChat, speechToText, silentWav, geminiModelsFor, CATALOG } from './_lib/ai-providers.js';
+import { geminiGenerate, geminiModels } from './_lib/gemini.js';
+import { TOOLS, callsFrom } from './ai-chat.js';
 
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 /** 'Gupta Traders' → 'GT' (first letter of each word, max 3) */
@@ -253,6 +256,97 @@ export default handler(async (req, body) => {
       const { data: cred } = await sb.from('client_ewb_credentials').select('*').eq('client_id', body.client_id).maybeSingle();
       if (!cred || !cred.ewb_username || !cred.ewb_password || !cred.ewb_gstin) throw new HttpError(422, 'Is client ka E-Way API username/password/GSTIN save nahi hai');
       return await testAuth(sb, cred, cfg);
+    }
+    /* ---------- v26 AI Setup keys (which AI does voice → text / the brain, for all shops) ---------- */
+    case 'ai_setup_get': {
+      const setup = await loadSetup(sb, { fresh: true });
+      let alerts = [];
+      try { const { data } = await sb.from('pk_ai_alerts').select('*').order('at', { ascending: false }).limit(30); alerts = data || []; } catch (e) { alerts = []; }
+      return { ...publicView(setup), alerts };
+    }
+    case 'ai_setup_save': {
+      try { return await saveProvider(sb, body, byOf(me)); }
+      catch (e) { throw new HttpError(e.status || 500, e.message); }
+    }
+    case 'ai_setup_delete': {
+      const id = String(body.provider || '');
+      if (!/^c_[a-z0-9]{4,12}$/.test(id)) throw new HttpError(400, 'Sirf aapke jode hue provider hata sakte hain');
+      const { data: st } = await sb.from('pk_ai_setup').select('*').eq('id', 1).maybeSingle();
+      if (st && (st.stt_provider === id || st.brain_provider === id)) {
+        await sb.from('pk_ai_setup').update({ stt_provider: st.stt_provider === id ? 'gemini' : st.stt_provider, brain_provider: st.brain_provider === id ? 'gemini' : st.brain_provider, updated_at: new Date().toISOString(), updated_by: byOf(me) }).eq('id', 1);
+      }
+      const { error } = await sb.from('pk_ai_keys').delete().eq('provider', id);
+      if (error) throw new HttpError(500, error.message);
+      resetAiSetup();
+      return { ok: true };
+    }
+    case 'ai_setup_choose': {
+      const setup = await loadSetup(sb, { fresh: true });
+      if (!setup.ready) throw new HttpError(501, 'Pehle supabase/v20-upgrade.sql chalaiye');
+      const row = { updated_at: new Date().toISOString(), updated_by: byOf(me) };
+      for (const job of ['stt', 'brain']) {
+        if (!(job in body)) continue;
+        const id = String(body[job] || ''), p = setup.providers[id];
+        if (id === setup[job]) continue;            // unchanged → no check (e.g. voice stays on Gemini while only the brain changes)
+        if (!p) throw new HttpError(400, `${job === 'stt' ? 'Voice → text' : 'AI brain'}: provider nahi mila`);
+        if (!usable(p, job)) throw new HttpError(400, `${p.label}: ${!p.enabled ? 'Enabled OFF hai' : !p.key ? 'pehle API key save kariye' : `${job === 'stt' ? 'voice' : 'brain'} model / Base URL daaliye`}`);
+        row[job === 'stt' ? 'stt_provider' : 'brain_provider'] = id;
+      }
+      if ('backup' in body) row.backup_gemini = body.backup !== false;
+      const { error } = await sb.from('pk_ai_setup').update(row).eq('id', 1);
+      if (error) throw new HttpError(500, error.message);
+      resetAiSetup();
+      return { ok: true };
+    }
+    case 'ai_setup_test': {   // a real, tiny call with the saved key → proves key + model work
+      const setup = await loadSetup(sb, { fresh: true });
+      const job = body.job === 'stt' ? 'stt' : 'brain', p = setup.providers[String(body.provider || '')];
+      if (!p) throw new HttpError(404, 'Provider nahi mila — pehle Save kariye');
+      if (!p.key) throw new HttpError(400, 'Pehle API key save kariye');
+      if (p.kind === 'openai' && !(job === 'stt' ? p.stt_model : p.brain_model)) throw new HttpError(400, `${job === 'stt' ? 'Voice' : 'Brain'} model ka naam daaliye`);
+      const t0 = Date.now();
+      try {
+        if (job === 'stt') {
+          const wav = silentWav(1000);
+          if (p.kind === 'gemini') {
+            const { model } = await geminiGenerate({ contents: [{ role: 'user', parts: [{ text: 'Transcribe this audio. If silent, output [[EMPTY]].' }, { inline_data: { mime_type: 'audio/wav', data: wav.toString('base64') } }] }], generationConfig: { temperature: 0, maxOutputTokens: 64 } }, { timeoutMs: 20000, key: p.key, models: geminiModelsFor(p, 'stt', geminiModels()) });
+            return { ok: true, ms: Date.now() - t0, model, detail: 'Key sahi hai — voice → text chal raha hai' };
+          }
+          const r = await speechToText(p, { buf: wav, mime: 'audio/wav', lang: 'hi-IN' });
+          return { ok: true, ms: Date.now() - t0, model: r.model, detail: 'Key sahi hai — voice → text chal raha hai (1 second khamoshi bheji)' };
+        }
+        const system = 'You are the billing assistant of the Indian shop "Test Shop". ALWAYS answer by calling functions. SHOP ITEMS (name | unit | rate | godown | stock): ["Cement | Bori | 380 | Main | 100"] KNOWN PARTIES: ["Ramesh"] GODOWNS: ["Main"]';
+        const message = 'Ramesh ko 2 bori cement 380 ka diya';
+        let calls, model;
+        if (p.kind === 'gemini') {
+          const r = await geminiGenerate({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: message }] }], tools: [{ functionDeclarations: TOOLS }], toolConfig: { functionCallingConfig: { mode: 'ANY' } }, generationConfig: { temperature: 0 } }, { key: p.key, models: geminiModelsFor(p, 'brain', geminiModels()) });
+          calls = callsFrom(r.json); model = r.model;
+        } else { const r = await openAiChat(p, { system, message, tools: TOOLS }); calls = callsFrom(null, r); model = r.model; }
+        const sale = calls.find((c) => c.name === 'create_sale');
+        const line = sale && sale.args.items && sale.args.items[0];
+        const good = !!(sale && /ramesh/i.test(sale.args.party_name || '') && line && /cement/i.test(line.item_name) && Number(line.qty) === 2 && Number(line.rate) === 380);
+        return { ok: true, ms: Date.now() - t0, model, good,
+          detail: good ? `Sahi samjha ✓ — "${message}" → bill: ${sale.args.party_name}, ${line.qty} ${line.unit || ''} ${line.item_name} @ ₹${line.rate}`
+            : `Key chal rahi hai, par jawab poora sahi nahi: ${calls.map((c) => `${c.name} ${JSON.stringify(c.args).slice(0, 120)}`).join(' · ') || '(kuch nahi)'}` };
+      } catch (e) {
+        const msg = String(e.message || e).slice(0, 300);
+        try { await sb.from('pk_ai_keys').update({ last_error: msg, last_error_at: new Date().toISOString() }).eq('provider', p.id); } catch (x) { /* ignore */ }
+        resetAiSetup();
+        return { ok: false, ms: Date.now() - t0, error: msg };
+      }
+    }
+    case 'ai_alerts': {      // bell: unseen AI failures of the last 3 days
+      try {
+        if (body.seen) { await sb.from('pk_ai_alerts').update({ seen: true }).eq('seen', false); return { ok: true }; }
+        const since = new Date(Date.now() - 3 * 864e5).toISOString();
+        const { data, error } = await sb.from('pk_ai_alerts').select('provider,job,error,at,backup_used').eq('seen', false).gte('at', since).order('at', { ascending: false }).limit(50);
+        if (error) return { alerts: [], count: 0 };
+        const label = (id) => (CATALOG[id] ? CATALOG[id].label : id);
+        const setup = await loadSetup(sb);
+        const g = {};
+        for (const a of data || []) { const k = `${a.provider}|${a.job}`; (g[k] = g[k] || { provider: a.provider, label: (setup.providers[a.provider] || {}).label || label(a.provider), job: a.job, count: 0, last: a }).count++; }
+        return { count: (data || []).length, alerts: Object.values(g) };
+      } catch (e) { return { alerts: [], count: 0 }; }
     }
     default:
       throw new HttpError(400, 'Unknown action');

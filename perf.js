@@ -47,7 +47,7 @@
   const origApi = PK.api;
   PK.api = async (name, body) => {
     try { return await origApi(name, body); }
-    finally { if (!READ_API.has(name)) dirty(`api ${name}`); }
+    finally { if (!READ_API.has(name) && !(name === 'admin' && body && /^ai_/.test(String(body.action || '')))) dirty(`api ${name}`); }   // v26: AI Setup keys never change shop data
   };
 
   /* ---------- 2. Cached loadClientData ---------- */

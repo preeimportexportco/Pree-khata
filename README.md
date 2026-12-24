@@ -239,6 +239,13 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v26 (v20 SQL) — AI Setup keys (choose the AI for each job)
+- **Run `supabase/v20-upgrade.sql` once** (after v19): `pk_ai_keys` (keys sealed AES-256-GCM, closed to browsers), `pk_ai_setup` (one choice for all shops), `pk_ai_alerts`.
+- Super Admin → **AI Setup keys** tab (after AI Fee): 🎤 Speech-to-Text and 🧠 AI brain, each with its own provider — **Google Gemini**, **Sarvam AI** (Saaras voice → text, Sarvam 105B brain) or any **OpenAI-compatible** service you add (OpenAI, Groq, DeepSeek …: Base URL + key + model). Per provider: masked key (only last 4 shown), model, Sarvam text style (Roman Hinglish / Devanagari / code-mix), ₹ rates for the AI Fee report, Enabled, Save, **Test** (one tiny real call — the brain test checks it understands "Ramesh ko 2 bori cement 380 ka diya").
+- Gemini key: one saved in the panel wins; else `GEMINI_API_KEY` from Vercel as before. Until you change anything, everything stays on Gemini.
+- If the chosen AI fails: 🔔 bell note + email to the protected emails (max once an hour per provider/job), red box in the panel, and — if "Fail ho to Gemini se kaam chalao" is ON — Gemini does the job so the shop is not stuck. Sarvam voice notes over 30 s go to Gemini automatically (Sarvam limit).
+- Costs of non-Gemini calls are logged in ₹ (tokens × your rate, or seconds × ₹/min) and charged to shops the same way (token cost + service + GST).
+
 ## v25 — Faster mobile score again (LCP)
 - PageSpeed mobile showed LCP 4.3 s: the small note under the plan cards ("Plan par tap kariye…", 11,600 px²) was larger than the 154×52 first-screen logo, so the note — painted only after the app files and plans load — became the LCP.
 - The plain-HTML first-screen logo is now 240×81 (19,400 px²) → it stays the largest paint (≈0.2 s locally); the login screen itself is unchanged.

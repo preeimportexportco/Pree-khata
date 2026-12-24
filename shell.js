@@ -119,6 +119,12 @@
       if (due.length) out.push({ tone: 'amber', title: `${due.length} client ka payment due`, sub: due.slice(0, 3).map((x) => x.business_name).join(', '), go: 'admin' });
       if (!S.clients.length) out.push({ tone: 'blue', title: 'Pehla client add kariye', sub: 'Super Admin Panel → + Add Client', go: 'admin' });
     }
+    if (PK.isAdmin()) {       // v26: AI failures (Super Admin → AI Setup keys)
+      try {
+        const r = await PK.api('admin', { action: 'ai_alerts' });
+        for (const a of (r.alerts || []).slice(0, 3)) out.unshift({ tone: 'red', title: `AI fail: ${a.label} — ${a.job === 'stt' ? 'voice → text' : 'AI brain'} (${a.count}×)`, sub: `${a.last.backup_used ? 'Gemini backup se kaam chala · ' : ''}${a.last.error || ''}`.slice(0, 120), go: 'admin', tab: 'aikeys' });
+      } catch (e) { /* before v20 SQL / offline */ }
+    }
     notes = out;
     const cnt = $('bell-count');
     if (cnt) { cnt.textContent = String(out.length); cnt.classList.toggle('hidden', !out.length); cnt.style.display = out.length ? 'grid' : ''; }
@@ -139,7 +145,7 @@
       return;
     }
     const n = e.target.closest('[data-note]');
-    if (n) { const note = notes[Number(n.dataset.note)]; closeBell(); if (note && note.go) PK.show(note.go); return; }
+    if (n) { const note = notes[Number(n.dataset.note)]; closeBell(); if (note && note.tab) { try { sessionStorage.setItem('pk-ad-tab', note.tab); } catch (x) { /* ignore */ } if (PK.adminTab) PK.adminTab(note.tab); } if (note && note.go) PK.show(note.go); return; }
     if (!p.contains(e.target)) closeBell();
   });
 })(window.PK);
