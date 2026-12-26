@@ -9,7 +9,7 @@ import { loadEwbConfig, readEwbSettings, EWB_FIELDS, testAuth } from './_lib/nic
 import { requireApproval } from './_lib/guard.js';
 import { loadSetup, publicView, saveProvider, usable, resetAiSetup, openAiChat, speechToText, silentWav, geminiModelsFor, CATALOG } from './_lib/ai-providers.js';
 import { geminiGenerate, geminiModels } from './_lib/gemini.js';
-import { TOOLS, callsFrom, systemPrompt } from './ai-chat.js';
+import { TOOLS, callsFrom, fixSale, systemPrompt } from './ai-chat.js';
 
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 /** 'Gupta Traders' → 'GT' (first letter of each word, max 3) */
@@ -320,8 +320,8 @@ export default handler(async (req, body) => {
         let calls, model;
         if (p.kind === 'gemini') {
           const r = await geminiGenerate({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: message }] }], tools: [{ functionDeclarations: TOOLS }], toolConfig: { functionCallingConfig: { mode: 'ANY' } }, generationConfig: { temperature: 0 } }, { key: p.key, models: geminiModelsFor(p, 'brain', geminiModels()) });
-          calls = callsFrom(r.json); model = r.model;
-        } else { const r = await openAiChat(p, { system, message, tools: TOOLS }); calls = callsFrom(null, r); model = r.model; }
+          calls = fixSale(callsFrom(r.json), message); model = r.model;
+        } else { const r = await openAiChat(p, { system, message, tools: TOOLS }); calls = fixSale(callsFrom(null, r), message); model = r.model; }
         const sale = calls.find((c) => c.name === 'create_sale');
         const line = sale && sale.args.items && sale.args.items[0];
         const good = !!(sale && /ramesh/i.test(sale.args.party_name || '') && line && /cement/i.test(line.item_name) && Number(line.qty) === 2 && Number(line.rate) === 380);

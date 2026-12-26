@@ -83,7 +83,9 @@ Rules:
 - Ignore filler words (aaj, kal, maine, humne, ko, ka, ke, ki, diya, diye, bheja, becha, bill banao, bhai, ji, rupaye, rs).
 - "X ko ... diya / becha / bill" = create_sale for party X. "X ne ... diye / jama / mile" with only money = record_payment.
 - payment_mode: udhaar/baaki/credit → udhaar; cash/nakad → cash; UPI/GPay/PhonePe/Paytm/online/bank → online; "X ne 2000 diye baaki udhaar" inside a sale → partial with amount_paid 2000; not said → unspecified.
-- Never invent rates, phone numbers, GSTIN, passwords or quantities that were not said — leave them out.
+- Never invent rates, phone numbers, GSTIN, passwords or quantities that were not said — leave them out. A number said right BEFORE a product is that product's qty, never the rate of the product before it ("5 Boat charger 6 Realme earphone" = qty 5 and qty 6, no rates).
+- "party X ko ..." / "X ko 5 ... diye" → party_name is X ("humne party Sachin Accessories ko ..." → "Sachin Accessories").
+- Item names: brand + product only, drop the joining words ke / ka / ki ("Boat ke charger" → "Boat Charger", "Realme ke wired earphone" → "Realme Wired Earphone"). Each spoken product appears ONCE.
 - Several requests in one message → call several functions in order.
 - A bill with several goods → ONE create_sale with one entry in items PER product, even when they are not joined by "aur" / "and" / comma ("10 bori cement 380 ka 5 box tiles 450 ka" = 2 items). Never drop or merge a product.
 - A product that is NOT in SHOP ITEMS stays a separate item with its spoken name — never swap it for a different shop item just because the names look a little alike (the app asks the user to add it as a new item).
@@ -163,6 +165,59 @@ export function callsFrom(json, raw = null) {
     calls.push({ name: 'reply', args: { text: clip(txt, 600) || 'Maaf kijiye, samajh nahi aaya. Dobara boliye — jaise "Ramesh ko 10 bori cement 380 ka diya".' } });
   }
   return calls.slice(0, 6);
+}
+
+/* v32: clean up a sale the AI understood, using the user's own words —
+   one bill per message, no repeated product, no "ke" inside names, no rate that is really the next qty,
+   and the party from "party X ko" / "X ko 5 ..." when the AI left it out. */
+const JOIN = new Set(['ke', 'ka', 'ki', 'wala', 'wale', 'wali']);
+const LEAD = new Set(['hum', 'humne', 'hamne', 'humhumne', 'maine', 'mene', 'aaj', 'abhi', 'ne', 'party', 'customer', 'grahak', 'bhai', 'ji', 'sir', 'is', 'iss', 'ek', 'ye', 'yeh', 'wo', 'woh', 'mai', 'main', 'hamare', 'humare', 'apne', 'aapne', 'ab', 'phir', 'fir', 'aur', 'and']);
+const title = (w) => w.charAt(0).toUpperCase() + w.slice(1);
+export function cleanItemName(name) {
+  const w = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (w.length < 3) return w.join(' ');
+  return w.filter((x, i) => !(i > 0 && i < w.length - 1 && JOIN.has(x.toLowerCase()))).join(' ');
+}
+export function partyFromText(text) {
+  const t = String(text || '').replace(/[,.!?।]+/g, ' ').replace(/\s+/g, ' ').trim();
+  let m = t.match(/\b(?:party|customer|grahak)\s+(?:ka naam\s+|name\s+)?([A-Za-z][\w&'-]*(?:\s+[A-Za-z][\w&'-]*){0,3}?)\s+(?:ko|ka|ke|ki|se|ne)\b/i);
+  if (!m) m = t.match(/(?:^|\s)((?:[A-Za-z][\w&'-]*\s+){0,3}?[A-Za-z][\w&'-]*)\s+ko\s+\d/i);
+  if (!m) return '';
+  const w = m[1].split(' ').filter(Boolean);
+  while (w.length && LEAD.has(w[0].toLowerCase())) w.shift();
+  if (!w.length || w.length > 4) return '';
+  return w.map((x) => (/^[a-z]/.test(x) ? title(x) : x)).join(' ');
+}
+export function fixSale(calls, text) {
+  const t = ` ${String(text || '').toLowerCase().replace(/,/g, ' ')} `;
+  const nums = (t.match(/\d+(?:\.\d+)?/g) || []).map(Number);
+  const esc = (r) => String(r).replace('.', '\\.');
+  const marked = (r) => new RegExp(`(₹|rs\\.?|rupa\\w*|rate|price|@|bhav\\w*|daam)\\s*${esc(r)}(?![\\d.])|(?<![\\d.])${esc(r)}\\s*(ka|ke|ki|rs|rupa\\w*|₹|/-|wala|wale|wali|per|each|pe|par|me|mein|rupee\\w*)(?![a-z])`).test(t);
+  const out = []; let sale = null;
+  for (const c of calls) {
+    if (c.name !== 'create_sale') { out.push(c); continue; }
+    if (!sale) { sale = c; out.push(c); continue; }
+    // a second create_sale in the same message (same or no party) → one bill
+    if (!c.args.party_name || !sale.args.party_name || c.args.party_name.toLowerCase() === sale.args.party_name.toLowerCase()) {
+      sale.args.items = (sale.args.items || []).concat(c.args.items || []);
+      if (!sale.args.party_name) sale.args.party_name = c.args.party_name;
+    } else out.push(c);
+  }
+  for (const c of out) {
+    if (c.name !== 'create_sale') continue;
+    const a = c.args, seen = new Set();
+    a.items = (a.items || []).map((l) => ({ ...l, item_name: cleanItemName(l.item_name) })).filter((l) => {
+      const k = `${l.item_name.toLowerCase().replace(/[^a-z0-9]/g, '')}|${l.qty}`;
+      if (seen.has(k)) return false; seen.add(k); return true;
+    });
+    a.items.forEach((l, i) => {
+      if (!l.rate) return;
+      const asQty = a.items.some((o, j) => j !== i && o.qty === l.rate);
+      if (!nums.includes(l.rate) || (asQty && !marked(l.rate))) delete l.rate;
+    });
+    if (!a.party_name) { const p = partyFromText(text); if (p) a.party_name = p; }
+  }
+  return out;
 }
 
 /** Which shop may this caller act on? */
@@ -292,7 +347,7 @@ export default handler(async (req, body) => {
       return { json, model };
     });
     const model = res.model;
-    const calls = callsFrom(res.json, res.raw);
+    const calls = fixSale(callsFrom(res.json, res.raw), message);
     const who = `${(caller.profile.display_name || '').trim() || caller.profile.login_id}${caller.profile.role === 'staff' ? ' (staff)' : caller.profile.role === 'admin' ? ' (admin)' : ''}`;
     const note = `${res.backup ? '[Gemini backup] ' : ''}${message}`.slice(0, 120);
     const usage = res.json

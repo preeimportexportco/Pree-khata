@@ -873,9 +873,21 @@
             try {
               const off = P().parse(text || '', ctx());
               if (off.intent === 'sale' && off.lines.length > res.lines.length) {
+                // v32: only a product the AI really left out — a known stock item, or words the AI's items don't
+                // share. (Before, the word-splitter's pieces like "Charger Realme" were added → items doubled.)
                 const have = new Set(res.lines.map(lineKey));
-                for (const l of off.lines) if (!have.has(lineKey(l)) && (l.item || l.qty > 1 || l.amount)) { res.lines.push(l); have.add(lineKey(l)); }
+                const STOP = new Set(['ke', 'ka', 'ki', 'ko', 'aur', 'and', 'diye', 'diya', 'di', 'hai', 'iska', 'iske', 'bill', 'banaiye', 'banao', 'humne', 'maine', 'party', 'piece', 'pcs', 'box']);
+                const words = (v) => String(v || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !STOP.has(w) && !/^\d+$/.test(w));
+                const aiWords = new Set(res.lines.flatMap((x) => words(x.spoken).concat(x.item ? words(x.item.name) : [])));
+                for (const l of off.lines) {
+                  if (have.has(lineKey(l))) continue;
+                  const w = words(l.spoken).concat(l.item ? words(l.item.name) : []);
+                  if (!w.length || w.some((x) => aiWords.has(x))) continue;
+                  if (l.item || l.amount) { res.lines.push(l); have.add(lineKey(l)); }
+                }
               }
+              // v32: the AI missed the party but the sentence names it ("party Sachin Accessories ko ...")
+              if ((!res.party || !res.party.spoken) && off.party && off.party.spoken) res.party = off.party;
               res.phone = a.phone || off.phone || null;
             } catch (e) { res.phone = a.phone || null; }
             prepNew(res);
