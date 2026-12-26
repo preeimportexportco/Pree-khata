@@ -83,7 +83,7 @@
   /* ------------------------------------------------------------------
      Super Admin → "AI Fee" tab
      ------------------------------------------------------------------ */
-  const F = { q: '', client: 'all', kind: 'all', charged: 'all', range: '30', from: '', to: '', rows: 50, open: new Set() };
+  const F = { q: '', client: 'all', kind: 'all', charged: 'all', range: '30', from: '', to: '', rows: 50, open: new Set(), tokOpen: new Set() };
   /** admin cost lines of one call (exact tokens × the rate stored with the call) */
   function costLines(u) {
     const ri = num(u.rate_in), ra = num(u.rate_audio), rc = num(u.rate_cache), ro = num(u.rate_out);
@@ -200,8 +200,82 @@
           <select data-af="range" class="${PK.cls.input} !h-10 !w-auto">${[['7', '7 din'], ['30', '30 din'], ['90', '90 din'], ['all', 'Ab tak']].map(([v, l]) => `<option value="${v}" ${F.range === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
           ${one ? `<button type="button" data-afedit="${esc(one.id)}" class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark">Is client ka charge badlo</button>` : '<span class="text-xs text-slate-500 self-center">Client ka charge badalne ke liye upar "Sab clients" mein client chuniye, ya neeche poori report mein Edit dabaiye.</span>'}</div>
       </section>`;
+    // v33: token usage — total, per AI (Gemini / Sarvam / other), per shop and per login · cards, no sideways scroll
+    const provOf = (u) => { const m = String(u.model || '').toLowerCase(); return /gemini/.test(m) ? 'Gemini' : /sarvam|saaras|saarika|bulbul/.test(m) ? 'Sarvam' : (u.model ? String(u.model).split(/[\s/:]/)[0] : 'Other'); };
+    const secOf = (u) => { const m = String(u.note || '').match(/·\s*(\d+)\s*s\s*$/); return m ? num(m[1]) : 0; };
+    const preOf = (u) => (u.charged ? num(u.charge_total_inr) / (1 + num(u.charge_gst_pct) / 100) : 0);
+    const blank = () => ({ n: 0, chat: 0, voice: 0, tin: 0, tout: 0, taud: 0, sec: 0, cost: 0, tcost: 0, vcost: 0, pre: 0, paid: 0, prov: {} });
+    const add = (o, u) => {
+      const pv = provOf(u);
+      o.n++; o[u.kind === 'transcribe' ? 'voice' : 'chat']++;
+      o.tin += num(u.in_tokens) + num(u.cached_tokens); o.tout += num(u.out_tokens); o.taud += num(u.audio_tokens);
+      const tks = num(u.in_tokens) + num(u.cached_tokens) + num(u.out_tokens) + num(u.audio_tokens);
+      if (tks) o.tcost += num(u.cost_inr);
+      else if (u.kind === 'transcribe' && secOf(u)) { o.sec += secOf(u); o.vcost += num(u.cost_inr); }
+      o.cost += num(u.cost_inr); o.pre += preOf(u); o.paid += u.charged ? num(u.charge_total_inr) : 0;
+      o.prov[pv] = (o.prov[pv] || 0) + 1;
+    };
+    const ALL = blank(), PROV = {}, SHOP = {};
+    for (const u of list) {
+      add(ALL, u);
+      const pv = provOf(u); add((PROV[pv] = PROV[pv] || blank()), u);
+      const sid = u.client_id === null || u.client_id === undefined || u.client_id === '' ? '_admin' : String(u.client_id);
+      const sh = (SHOP[sid] = SHOP[sid] || { ...blank(), users: {} }); add(sh, u);
+      const uk = u.user_id || u.user_name || '—';
+      const us = (sh.users[uk] = sh.users[uk] || { ...blank(), name: u.user_name || 'Unknown login', ai: {} }); add(us, u);
+      if (u.user_name && us.name === 'Unknown login') us.name = u.user_name;
+      add((us.ai[pv] = us.ai[pv] || blank()), u);
+    }
+    const tk = (n) => nf(Math.round(num(n)));
+    const per1k = (o) => { const t = o.tin + o.tout + o.taud; return t ? (o.tcost / t) * 1000 : 0; };
+    const PC = { Gemini: 'text-blue-700 bg-blue-50 border-blue-200', Sarvam: 'text-orange-700 bg-orange-50 border-orange-200' };
+    const pBadge = (pv, n) => `<span class="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full border ${PC[pv] || 'text-slate-700 bg-slate-50 border-slate-200'}">${esc(pv)}${n !== undefined ? ` · ${nf(n)}` : ''}</span>`;
+    const cell = (label, v, sub = '', tone = '') => `<div class="min-w-0"><div class="text-[11px] font-semibold text-slate-500">${label}</div><div class="font-extrabold ${tone}">${v}</div>${sub ? `<div class="text-[11px] text-slate-500">${sub}</div>` : ''}</div>`;
+    const stats = (o, big = false) => `<div class="grid gap-x-4 gap-y-2 grid-cols-2 sm:grid-cols-4 ${big ? 'lg:grid-cols-7' : 'xl:grid-cols-7'} text-sm">
+        ${cell('AI calls', nf(o.n), `chat ${nf(o.chat)} · voice ${nf(o.voice)}`)}
+        ${cell('Input tokens', tk(o.tin), 'jo hum AI ko bhejte hain')}
+        ${cell('Output tokens', tk(o.tout), 'jo AI jawab deta hai')}
+        ${cell('Voice', o.taud || o.sec ? [o.taud ? `${tk(o.taud)} tokens` : '', o.sec ? `${nf(o.sec)} sec` : ''].filter(Boolean).join(' · ') : '—', o.sec && o.taud ? 'Gemini: tokens · Sarvam: seconds' : o.sec ? 'Sarvam voice: per second' : 'Gemini voice: audio tokens')}
+        ${cell('AI ka kharcha', money(o.cost), o.n ? `≈ ${money(o.cost / o.n)} / call` : '', 'text-red-700')}
+        ${cell('Client se liya', money(o.pre), `bina GST · GST ke saath ${money(o.paid)}`)}
+        ${cell('Aapki kamai', money(o.pre - o.cost), o.pre ? `${Math.round(((o.pre - o.cost) / Math.max(o.pre, 1e-9)) * 100)}% margin` : 'free calls', o.pre - o.cost >= 0 ? 'text-emerald-700' : 'text-red-700')}
+      </div>`;
+    const provCards = Object.entries(PROV).sort((a, b) => b[1].cost - a[1].cost).map(([pv, o]) => `<div class="rounded-xl border ${PC[pv] ? PC[pv].split(' ').slice(2).join(' ') : 'border-slate-200'} p-3 space-y-2">
+        <div class="flex flex-wrap items-center gap-2">${pBadge(pv)}<span class="text-xs text-slate-500">${per1k(o) ? `≈ ${rs4(per1k(o))} per 1,000 tokens` : ''}${o.sec ? ` · ≈ ${rs4((o.vcost / o.sec) * 60)} per voice minute` : ''}</span></div>
+        ${stats(o)}</div>`).join('');
+    const shopName = (sid) => (sid === '_admin' ? 'Super Admin (test / AI Setup)' : (byId[sid] || {}).business_name || `Shop ${sid}`);
+    const shopCards = Object.entries(SHOP).sort((a, b) => b[1].cost - a[1].cost || b[1].n - a[1].n).map(([sid, o]) => {
+      const users = Object.values(o.users).sort((a, b) => b.cost - a.cost || b.n - a.n);
+      return `<details class="rounded-xl border border-slate-200 bg-white" ${F.client !== 'all' || F.tokOpen.has(sid) ? 'open' : ''} data-tokshop="${esc(sid)}">
+        <summary class="cursor-pointer select-none p-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span class="font-bold">${esc(shopName(sid))}</span>
+          <span class="text-xs text-slate-500">${nf(users.length)} login · ${nf(o.n)} calls · ${tk(o.tin + o.tout + o.taud)} tokens${o.sec ? ` · ${nf(o.sec)} sec voice` : ''}</span>
+          <span class="flex flex-wrap gap-1">${Object.entries(o.prov).map(([pv, n]) => pBadge(pv, n)).join('')}</span>
+          <span class="ml-auto text-sm whitespace-nowrap"><b class="text-red-700">${money(o.cost)}</b> kharcha · <b class="${o.pre - o.cost >= 0 ? 'text-emerald-700' : 'text-red-700'}">${money(o.pre - o.cost)}</b> kamai</span>
+        </summary>
+        <div class="px-3 pb-3 space-y-3">
+          ${stats(o)}
+          <div class="space-y-2">${users.map((us) => `<div class="rounded-lg bg-slate-50 border border-slate-100 p-2.5 space-y-2">
+            <div class="flex flex-wrap items-center gap-2"><span class="font-semibold">👤 ${esc(us.name)}</span>${Object.entries(us.ai).map(([pv, a]) => pBadge(pv, a.n)).join('')}</div>
+            ${stats(us)}
+            ${Object.keys(us.ai).length > 1 ? `<div class="grid gap-1 sm:grid-cols-2">${Object.entries(us.ai).map(([pv, a]) => `<div class="text-[12px] text-slate-600">${pBadge(pv)} ${nf(a.n)} calls · in ${tk(a.tin)} · out ${tk(a.tout)}${a.taud ? ` · audio ${tk(a.taud)}` : ''}${a.sec ? ` · ${nf(a.sec)} sec` : ''} · <b class="text-red-700">${money(a.cost)}</b></div>`).join('')}</div>` : ''}
+          </div>`).join('')}</div>
+        </div></details>`;
+    }).join('');
+    const tokenBox = `<section class="rounded-2xl border-2 border-violet-200 bg-white p-3 sm:p-5 space-y-3" data-tokreport>
+        <div class="flex flex-wrap items-start gap-2">
+          <div class="flex-1 min-w-[220px]"><div class="font-head text-xl font-extrabold">🔢 Token usage — kaun kitna use kar raha hai</div>
+            <div class="text-sm text-slate-500">${F.range === 'all' ? 'Ab tak' : F.range === 'custom' ? 'Chuni hui dates' : F.range === '1' ? 'Aaj (24 ghante)' : `Pichhle ${esc(F.range)} din`} · ${one ? esc(one.business_name) : 'sab clients'} · Gemini / Sarvam ka asli kharcha har call ke tokens × us din ke official rate se</div></div>
+          <button type="button" data-tok-csv class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">⬇ Excel (CSV)</button>
+        </div>
+        ${list.length ? `<div class="rounded-xl border border-slate-200 p-3 space-y-2 bg-slate-50/60"><div class="font-bold">Sab milake (total)</div>${stats(ALL, true)}</div>
+        <div class="space-y-2"><div class="font-bold">AI ke hisaab se</div>${provCards}</div>
+        <div class="space-y-2"><div class="font-bold">Shop aur login ke hisaab se <span class="text-xs font-semibold text-slate-500">(shop par dabaiye → har login)</span></div>${shopCards}</div>`
+        : '<p class="text-sm text-slate-500 py-4 text-center">Is time mein koi AI call nahi hua.</p>'}
+      </section>`;
     box.innerHTML = `<div class="space-y-4">
       ${simpleBox}
+      ${tokenBox}
       <details class="rounded-2xl border border-slate-200 bg-slate-50/50" data-af-more ${F.more ? 'open' : ''}><summary class="cursor-pointer select-none px-4 py-3 font-semibold min-h-[48px] flex items-center">📊 Poori report dekho — har client, har call ka hisaab, Google price list</summary>
       <div class="space-y-4 p-3 sm:p-4 pt-0">
       <section class="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
@@ -263,6 +337,18 @@
       <p class="text-xs text-slate-500">Client ke "AI Fee" page par sirf charge + GST dikhta hai — Gemini ka kharcha aur aapki kamai nahi.</p>
     </div>`;
     box.querySelector('[data-af-more]').addEventListener('toggle', (e) => { F.more = e.target.open; });
+    box.querySelectorAll('[data-tokshop]').forEach((d) => d.addEventListener('toggle', () => { if (d.open) F.tokOpen.add(d.dataset.tokshop); else F.tokOpen.delete(d.dataset.tokshop); }));
+    { const tb = box.querySelector('[data-tok-csv]'); if (tb) tb.onclick = () => {
+      const out = [];
+      const put = (level, shop, login, ai, o) => out.push({ level, shop, login, ai, calls: o.n, chat: o.chat, voice: o.voice, input_tokens: Math.round(o.tin), output_tokens: Math.round(o.tout), audio_tokens: Math.round(o.taud), voice_seconds: o.sec, ai_cost_inr: r2(o.cost * 100) / 100, charged_bina_gst_inr: r2(o.pre), charged_with_gst_inr: r2(o.paid), margin_inr: r2(o.pre - o.cost) });
+      put('TOTAL', 'Sab', '', 'All', ALL);
+      for (const [pv, o] of Object.entries(PROV)) put('AI', 'Sab', '', pv, o);
+      for (const [sid, o] of Object.entries(SHOP)) {
+        put('SHOP', shopName(sid), '', Object.keys(o.prov).join(' + '), o);
+        for (const us of Object.values(o.users)) for (const [pv, a] of Object.entries(us.ai)) put('LOGIN', shopName(sid), us.name, pv, a);
+      }
+      PK.u.downloadCSV(`ai-token-usage-${tag}.csv`, Object.keys(out[0]).map((k) => ({ label: k, csv: (r) => r[k] })), out);
+    }; }
 
     const set = (k, v) => { F[k] = v; again(); };
     box.querySelector('[data-af="q"]').oninput = PK.u.debounce((e) => set('q', e.target.value), 400);

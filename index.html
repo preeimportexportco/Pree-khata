@@ -16,7 +16,7 @@
   <meta name="apple-mobile-web-app-title" content="Pree Khata">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <!-- v7 speed: pre-built Tailwind CSS (was the in-browser Tailwind compiler) + early connections -->
-  <link rel="stylesheet" href="app.css?v=32">
+  <link rel="stylesheet" href="app.css?v=33">
   <link rel="preconnect" href="https://qkyznuktlhdsvymxgjua.supabase.co" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -30,7 +30,7 @@
   <!-- v6: per-tab login (always sign in on new tabs / shared links) — must load BEFORE config.js -->
   <script src="session-guard.js" defer></script>
   <!-- v9 security: no inline script blocks (the Content-Security-Policy only allows files from this site) -->
-  <script src="pk-build.js?v=32" defer></script>
+  <script src="pk-build.js?v=33" defer></script>
 
   <style>
     /* ---- Theme layer: every colour comes from theme.js variables ---- */
@@ -61,11 +61,11 @@
       #sidebar { transition: width .2s ease, box-shadow .2s ease, transform .2s; }
       html.pk-rail #app-shell { padding-left: 4.5rem; }
       html.pk-rail #sidebar { width: 4.5rem; overflow: hidden; }
-      html.pk-rail #sidebar:hover, html.pk-rail #sidebar:focus-within { width: 16rem; box-shadow: 0 24px 60px rgb(15 23 42 / .22); }
+      html.pk-rail #sidebar:hover, html.pk-rail #sidebar:has(:focus-visible) { width: 16rem; box-shadow: 0 24px 60px rgb(15 23 42 / .22); }
       html.pk-rail #sidebar nav { overflow-x: hidden; }
       html.pk-rail #sidebar .nav-item { white-space: nowrap; overflow: hidden; }
-      html.pk-rail #sidebar:not(:hover):not(:focus-within) .pk-brand-full, html.pk-rail #sidebar:not(:hover):not(:focus-within) #side-shop { display: none; }
-      html.pk-rail #sidebar:not(:hover):not(:focus-within) #side-icon { display: block; }
+      html.pk-rail #sidebar:not(:hover):not(:has(:focus-visible)) .pk-brand-full, html.pk-rail #sidebar:not(:hover):not(:has(:focus-visible)) #side-shop { display: none; }
+      html.pk-rail #sidebar:not(:hover):not(:has(:focus-visible)) #side-icon { display: block; }
     }
     .hero { background: radial-gradient(120% 140% at 100% 0%, rgb(var(--pk-primary-light)) 0%, rgb(var(--pk-primary-light) / 0) 55%), linear-gradient(135deg, rgb(var(--pk-primary-dark)) 0%, rgb(var(--pk-primary)) 60%, rgb(var(--pk-primary-light) / .9) 100%); color: var(--pk-on-primary); }
     /* dark themes */
@@ -221,10 +221,10 @@
   <script src="plan-days.js" defer></script>
   <script src="pw-manager.js" defer></script>
   <script src="ai-setup.js" defer></script>
-  <script src="doctor.js?v=32" defer></script>
-  <script src="pwa.js?v=32" defer></script>
-  <script src="voicenote.js?v=32" defer></script>
+  <script src="doctor.js?v=33" defer></script>
+  <script src="pwa.js?v=33" defer></script>
+  <script src="voicenote.js?v=33" defer></script>
   <!-- admin-portal.js is loaded by config.js ONLY after an admin logs in -->
-  <script src="pk-boot.js?v=32" defer></script>
+  <script src="pk-boot.js?v=33" defer></script>
 </body>
 </html>
