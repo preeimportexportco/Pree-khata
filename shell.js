@@ -22,6 +22,26 @@
   });
   PK.on('nav:click', () => setDrawer(false));
 
+  /* ---------- v29: computer sidebar rail (icons only, opens on hover) ---------- */
+  const RAIL = 'pk.side.rail';
+  const railSaved = () => { try { return localStorage.getItem(RAIL) !== '0'; } catch (e) { return true; } };   // default: rail
+  function applyRail(on) {
+    document.documentElement.classList.toggle('pk-rail', on);
+    const b = $('side-pin'); if (!b) return;
+    b.setAttribute('aria-pressed', String(!on));
+    b.title = on ? 'Menu hamesha khula rakhein' : 'Menu chhota karke sirf icons dikhayein';
+    const t = b.querySelector('.pk-side-text'); if (t) t.textContent = on ? 'Menu khula rakho' : 'Menu chhota karo';
+    const ic = b.querySelector('svg'); if (ic) ic.style.transform = on ? 'rotate(180deg)' : '';
+  }
+  applyRail(railSaved());
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('#side-pin'); if (!b) return;
+    const on = !document.documentElement.classList.contains('pk-rail');
+    try { localStorage.setItem(RAIL, on ? '1' : '0'); } catch (x) { /* storage blocked */ }
+    applyRail(on);
+    b.blur();
+  });
+
   /* ---------- Global search ---------- */
   const PAGES = [['bot', 'Dashboard'], ['stock', 'Stock & Warehouses'], ['parties', 'Parties / Udhaar'], ['reports', 'Reports'], ['history', 'History · kya kab add hua'], ['eway', 'E-Way Bills'], ['access', 'Access · devices · permissions'], ['staff', 'Staff Logins'], ['aifee', 'AI Fee'], ['wallet', 'Wallet'], ['admin', 'Super Admin Panel']];
   let seq = 0;
