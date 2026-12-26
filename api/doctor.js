@@ -8,7 +8,7 @@ import { verifyMailer } from './_lib/mailer.js';
 import { loadEwbConfig } from './_lib/nic-ewb.js';
 import { twoStepActive, logEvent } from './_lib/guard.js';
 
-export const API_BUILD = '28';
+export const API_BUILD = '29';
 const DB_FIXES = ['reload_schema', 'enable_rls', 'drop_open_policies', 'revoke_anon_writes', 'fix_search_path', 'lock_money_functions',
   'expire_idle_sessions', 'purge_expired', 'analyze', 'clear_errors'];
 const FIX_LABEL = {
