@@ -5,3 +5,4 @@ tailwind.config.cjs
 tailwind.in.css
 .env
 .env.*
+tools/

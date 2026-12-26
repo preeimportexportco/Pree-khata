@@ -239,6 +239,12 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v28 — App opens instantly (service worker) + store screenshots
+- `sw.js` now keeps THIS build's app files on the phone (45 files: index, all scripts, app.css, icons, logo): the second open loads 0 app files from the internet, and the app opens even with no signal. Data (/api, Supabase) is never stored.
+- A new build = a new sw.js → the whole new set downloads in the background, the old set is deleted; the "naya version" banner reloads into it. Not stored: /api, /.well-known, sw.js, no-store requests (update check, Doctor), other sites, admin files (stored only for admins who open them).
+- **After every build bump run `python3 tools/gen-sw.py`** — it rewrites sw.js from index.html (`tools/` is not published).
+- manifest: phone + desktop screenshots (login screen) for PWABuilder / Play Store.
+
 ## v27 — Sarvam fills the party name
 - First real Sarvam test: key OK, item/qty/rate right, but `party_name` left empty (it is optional for cash sales; Gemini fills it anyway). The sale action now says to ALWAYS fill the buyer when one is named, and the panel's brain Test uses the same full instructions real messages get.
 
