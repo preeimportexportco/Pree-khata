@@ -9,7 +9,7 @@ import { loadEwbConfig, readEwbSettings, EWB_FIELDS, testAuth } from './_lib/nic
 import { requireApproval } from './_lib/guard.js';
 import { loadSetup, publicView, saveProvider, usable, resetAiSetup, openAiChat, speechToText, silentWav, geminiModelsFor, CATALOG } from './_lib/ai-providers.js';
 import { geminiGenerate, geminiModels } from './_lib/gemini.js';
-import { TOOLS, callsFrom } from './ai-chat.js';
+import { TOOLS, callsFrom, systemPrompt } from './ai-chat.js';
 
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 /** 'Gupta Traders' → 'GT' (first letter of each word, max 3) */
@@ -315,7 +315,7 @@ export default handler(async (req, body) => {
           const r = await speechToText(p, { buf: wav, mime: 'audio/wav', lang: 'hi-IN' });
           return { ok: true, ms: Date.now() - t0, model: r.model, detail: 'Key sahi hai — voice → text chal raha hai (1 second khamoshi bheji)' };
         }
-        const system = 'You are the billing assistant of the Indian shop "Test Shop". ALWAYS answer by calling functions. SHOP ITEMS (name | unit | rate | godown | stock): ["Cement | Bori | 380 | Main | 100"] KNOWN PARTIES: ["Ramesh"] GODOWNS: ["Main"]';
+        const system = systemPrompt({ shop: 'Test Shop', role: 'client', history: '', pending: '', items: ['Cement | Bori | 380 | Main | 100', 'Sugar | Kg | 45 | Main | 200'], parties: ['Ramesh', 'Gupta Traders'], warehouses: ['Main'], bills: [] });   // v26.1: the same instructions real messages get
         const message = 'Ramesh ko 2 bori cement 380 ka diya';
         let calls, model;
         if (p.kind === 'gemini') {

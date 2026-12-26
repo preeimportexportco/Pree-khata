@@ -18,7 +18,7 @@ const N = (description) => ({ type: 'NUMBER', description });
 export const TOOLS = [
   { name: 'create_sale', description: 'Make a sale bill / invoice: goods sold to a party (customer). Deducts stock and updates udhaar.',
     parameters: { type: 'OBJECT', properties: {
-      party_name: S('Buyer / customer name. Use the exact KNOWN PARTIES name when it clearly refers to one.'),
+      party_name: S('Buyer / customer name — ALWAYS fill it when the message names one ("Ramesh ko 2 bori…" → "Ramesh"; "Gupta ji ko" → "Gupta ji"). Use the exact KNOWN PARTIES name when it clearly refers to one. Leave empty only when no buyer is named (a cash counter sale).'),
       items: { type: 'ARRAY', description: 'Goods sold', items: { type: 'OBJECT', properties: {
         item_name: S('Product. Use the exact SHOP ITEMS name when it clearly refers to one, else the spoken name.'),
         qty: N('Quantity sold'), unit: S('Unit spoken (bori, carton, kg, piece...)'),
@@ -72,7 +72,7 @@ export const TOOLS = [
 ];
 const NAMES = new Set(TOOLS.map((t) => t.name));
 
-function systemPrompt(ctx) {
+export function systemPrompt(ctx) {
   const today = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' });
   return `You are the billing assistant inside the WhatsApp-style chat of the Indian shop "${ctx.shop}". Today is ${today}.
 The user is ${ctx.role === 'staff' ? 'a staff member' : 'the shop owner (or Pree Khata support acting for the owner)'}. Messages are short, often voice-typed in Hindi (Devanagari), Hinglish or English, with typos and missing words.
