@@ -239,6 +239,9 @@ Supabase → SQL Editor → run **`supabase/v9-upgrade.sql`** once (safe to run 
    - Without `v10-upgrade.sql` the bubble still works on that phone (✓ instead of ✓✓) until the page is refreshed.
 3. Doctor: checks that the voice-note bucket is private and that v10 is installed; the app worker is recognised (not flagged as an "old offline worker").
 
+## v27 — Sarvam fills the party name
+- First real Sarvam test: key OK, item/qty/rate right, but `party_name` left empty (it is optional for cash sales; Gemini fills it anyway). The sale action now says to ALWAYS fill the buyer when one is named, and the panel's brain Test uses the same full instructions real messages get.
+
 ## v26 (v20 SQL) — AI Setup keys (choose the AI for each job)
 - **Run `supabase/v20-upgrade.sql` once** (after v19): `pk_ai_keys` (keys sealed AES-256-GCM, closed to browsers), `pk_ai_setup` (one choice for all shops), `pk_ai_alerts`.
 - Super Admin → **AI Setup keys** tab (after AI Fee): 🎤 Speech-to-Text and 🧠 AI brain, each with its own provider — **Google Gemini**, **Sarvam AI** (Saaras voice → text, Sarvam 105B brain) or any **OpenAI-compatible** service you add (OpenAI, Groq, DeepSeek …: Base URL + key + model). Per provider: masked key (only last 4 shown), model, Sarvam text style (Roman Hinglish / Devanagari / code-mix), ₹ rates for the AI Fee report, Enabled, Save, **Test** (one tiny real call — the brain test checks it understands "Ramesh ko 2 bori cement 380 ka diya").
