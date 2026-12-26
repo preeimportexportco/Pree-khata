@@ -65,8 +65,14 @@
     if (error) return missingV6(error) ? { v6: false } : { error: error.message };
     return { v6: true, ...data };
   };
+  /** v30: tell the server this login is "Remember me" (no 12-hour idle logout). Old database → ignored. */
+  S.markRemember = async () => {
+    const on = !!(window.PK_REMEMBER && window.PK_REMEMBER.get());
+    try { await PK.sb.rpc('pk_session_remember', { p_on: on }); } catch (e) { /* not run yet */ }
+  };
   S.startHeartbeat = () => {
     clearInterval(pingTimer);
+    S.markRemember();
     const beat = async () => {
       if (!PK.state.profile) return;
       const r = await S.ping();
@@ -76,6 +82,7 @@
       if (r.v6 && r.exists === false) {
         let reg = null;
         try { reg = await S.register(); } catch (e) { return; /* next beat retries */ }
+        S.markRemember();
         if (reg && reg.role === 'admin' && !reg.mfa_ok) {     // Super Admin still needs 2-step on this device
           let ok = false; try { ok = await S.adminCheck(); } catch (e) { ok = false; }
           if (ok) PK.rerender(); else S.kicked('kicked');
