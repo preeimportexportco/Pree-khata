@@ -12,7 +12,7 @@
   /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
      loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
      1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
-  const BUILD = '29';
+  const BUILD = '30';
   if (window.PK_BUILD !== BUILD) {
     try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
   }
@@ -219,29 +219,32 @@
           <select id="ad-plan" class="h-10 border border-slate-300 rounded-lg px-2 bg-white"><option value="all">All plans</option>${PK.C.PLANS.map((p) => `<option>${esc(p)}</option>`).join('')}</select>
           <button id="ad-add" class="${PK.cls.btn} bg-wa text-white hover:bg-wa-dark ml-auto">+ Add Client</button>
         </div>
-        <div class="overflow-x-auto">
-        ${list.length ? `<table class="w-full text-sm min-w-[1260px]"><thead><tr class="border-b border-slate-200">
-          <th class="${PK.cls.th}">Business</th><th class="${PK.cls.th}">Plan Status</th><th class="${PK.cls.th}">GST</th><th class="${PK.cls.th}">AI / Speak</th><th class="${PK.cls.th}">Owner Login</th><th class="${PK.cls.th} text-right">Staff</th><th class="${PK.cls.th}">Plan</th><th class="${PK.cls.th} text-right">Wallet</th><th class="${PK.cls.th} text-right">Bills (30d)</th><th class="${PK.cls.th} text-right">Today</th><th></th></tr></thead>
-          <tbody>${list.map((c) => { const s = stats[c.id] || { b30: 0, bToday: 0, sToday: 0 }; const qt = PK.plans.quote(c, usersOf(c)); const aiC = ai.by[String(c.id)] || { msgs: 0 }; return `
-            <tr class="border-b border-slate-100">
-              <td class="${PK.cls.td} min-w-[190px]"><div class="flex items-center gap-3">${PK.logoHTML(c, 40)}<div><div class="font-semibold">${esc(c.business_name)}</div><div class="text-xs text-slate-500">${esc(c.owner_name || '—')}</div></div></div></td>
-              <td class="${PK.cls.td}"><select data-plan="${esc(c.id)}" class="h-9 border border-slate-300 rounded-lg px-2 bg-white text-sm">${PK.C.PLANS.concat(PK.C.PLANS.includes(c.plan_status) || !c.plan_status ? [] : [c.plan_status]).map((p) => `<option ${p === c.plan_status ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select><div class="mt-1">${PK.planBadge(c.plan_status)}</div>${PK.planDays ? PK.planDays.cellHTML(c) : ''}</td>
-              <td class="${PK.cls.td}"><button data-gst="${esc(c.id)}" role="switch" aria-checked="${!!c.gst_enabled}" class="w-14 h-8 rounded-full relative ${c.gst_enabled ? 'bg-wa' : 'bg-slate-300'}" aria-label="GST for ${esc(c.business_name)}"><span class="absolute top-1 w-6 h-6 rounded-full bg-white shadow transition-all ${c.gst_enabled ? 'left-7' : 'left-1'}"></span></button><div class="text-xs text-slate-500 mt-1">${c.gst_enabled ? 'ON' : 'OFF'}</div></td>
-              <td class="${PK.cls.td}"><div class="flex flex-col gap-1.5 text-[11px] text-slate-500"><span class="flex items-center gap-1.5">${swBtn('', c.ai_enabled !== false, `AI chat ${c.business_name}`, `data-cai="${esc(c.id)}" ${v8 ? '' : 'disabled'}`)}AI</span><span class="flex items-center gap-1.5">${swBtn('', c.speak_enabled !== false, `AI Speaking ${c.business_name}`, `data-cspk="${esc(c.id)}" ${v8 ? '' : 'disabled'}`)}Speak</span></div></td>
-              <td class="${PK.cls.td}">${(() => { const l = logins[String(c.id)]; return l
-                ? `<div class="font-mono text-sm">${esc(l.login_id)}</div>${l.disabled ? PK.badge('red', 'Disabled') : PK.badge('green', 'Active')} <button data-login="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 mt-1">Manage</button>`
-                : `<button data-login="${esc(c.id)}" ${loginErr ? 'disabled' : ''} class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 hover:bg-emerald-100 whitespace-nowrap">+ Create login</button>`; })()}</td>
-              <td class="${PK.cls.td} text-right"><button data-staff="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 whitespace-nowrap">${nf(staffCount[c.id] || staffCount[String(c.id)] || 0)} staff</button></td>
-              <td class="${PK.cls.td} whitespace-nowrap">${qt ? `<div class="font-semibold">${esc(qt.plan.name)}${c.plan_tier ? '' : ' <span class="text-[10px] text-slate-400">auto</span>'}</div><div class="text-xs text-slate-500">${nf(qt.users)} user · ${rs(qt.total)}/mo</div>` : '—'}</td>
-              <td class="${PK.cls.td} text-right whitespace-nowrap"><button data-wallet="${esc(c.id)}" class="font-bold ${num(c.wallet_balance) < PK.plans.aiFee(c) * 20 ? 'text-red-600' : 'text-emerald-700'} hover:underline">${rs(c.wallet_balance)}</button><div class="text-[11px] text-slate-500">${nf(aiC.msgs)} AI msg · ₹${PK.plans.aiFee(c)}/msg</div></td>
-              <td class="${PK.cls.td} text-right font-semibold">${nf(s.b30)}</td>
-              <td class="${PK.cls.td} text-right whitespace-nowrap">${nf(s.bToday)} · ${rs(s.sToday)}</td>
-              <td class="${PK.cls.td} text-right"><div class="flex justify-end gap-2 flex-wrap">
-                <button data-edit="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button>
-                <button data-viewas="${esc(c.id)}" class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark whitespace-nowrap">Login as Client</button>
-                <button data-cdel="${esc(c.id)}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100">Delete</button>
-              </div></td>
-            </tr>`; }).join('')}</tbody></table>`
+        <div class="pk-clist">
+        ${list.length ? `<div class="space-y-3">${list.map((c) => { const s = stats[c.id] || { b30: 0, bToday: 0, sToday: 0 }; const qt = PK.plans.quote(c, usersOf(c)); const aiC = ai.by[String(c.id)] || { msgs: 0 };
+            const cell = (label, body, extra = '') => `<div class="min-w-0 ${extra}"><div class="text-[11px] font-bold uppercase tracking-wide text-slate-400 mb-1">${label}</div>${body}</div>`;
+            return `
+            <article class="pk-crow border border-slate-200 rounded-2xl p-3 sm:p-4 bg-white">
+              <div class="flex flex-wrap items-center gap-3">
+                <div class="flex items-center gap-3 min-w-0 flex-1 basis-full sm:basis-56">${PK.logoHTML(c, 40)}<div class="min-w-0"><div class="font-semibold truncate">${esc(c.business_name)}</div><div class="text-xs text-slate-500 truncate">${esc(c.owner_name || '—')}</div></div></div>
+                <div class="flex flex-wrap gap-2 ml-auto">
+                  <button data-viewas="${esc(c.id)}" class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark whitespace-nowrap">Login as Client</button>
+                  <button data-edit="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button>
+                  <button data-cdel="${esc(c.id)}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100">Delete</button>
+                </div>
+              </div>
+              <div class="mt-3 pt-3 border-t border-slate-100 grid gap-x-4 gap-y-3 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-8 text-sm">
+                ${cell('Plan Status', `<select data-plan="${esc(c.id)}" class="h-9 w-full max-w-[160px] border border-slate-300 rounded-lg px-2 bg-white text-sm">${PK.C.PLANS.concat(PK.C.PLANS.includes(c.plan_status) || !c.plan_status ? [] : [c.plan_status]).map((p) => `<option ${p === c.plan_status ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select><div class="mt-1">${PK.planBadge(c.plan_status)}</div>${PK.planDays ? PK.planDays.cellHTML(c) : ''}`)}
+                ${cell('GST', `<div class="flex items-center gap-2"><button data-gst="${esc(c.id)}" role="switch" aria-checked="${!!c.gst_enabled}" class="w-14 h-8 rounded-full relative flex-none ${c.gst_enabled ? 'bg-wa' : 'bg-slate-300'}" aria-label="GST for ${esc(c.business_name)}"><span class="absolute top-1 w-6 h-6 rounded-full bg-white shadow transition-all ${c.gst_enabled ? 'left-7' : 'left-1'}"></span></button><span class="text-xs text-slate-500">${c.gst_enabled ? 'ON' : 'OFF'}</span></div>`)}
+                ${cell('AI / Speak', `<div class="flex flex-col gap-1.5 text-[11px] text-slate-500"><span class="flex items-center gap-1.5">${swBtn('', c.ai_enabled !== false, `AI chat ${c.business_name}`, `data-cai="${esc(c.id)}" ${v8 ? '' : 'disabled'}`)}AI</span><span class="flex items-center gap-1.5">${swBtn('', c.speak_enabled !== false, `AI Speaking ${c.business_name}`, `data-cspk="${esc(c.id)}" ${v8 ? '' : 'disabled'}`)}Speak</span></div>`)}
+                ${cell('Owner Login', (() => { const l = logins[String(c.id)]; return l
+                  ? `<div class="font-mono text-sm truncate">${esc(l.login_id)}</div><div class="flex flex-wrap items-center gap-1.5 mt-1">${l.disabled ? PK.badge('red', 'Disabled') : PK.badge('green', 'Active')}<button data-login="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Manage</button></div>`
+                  : `<button data-login="${esc(c.id)}" ${loginErr ? 'disabled' : ''} class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 hover:bg-emerald-100 whitespace-nowrap">+ Create login</button>`; })())}
+                ${cell('Staff', `<button data-staff="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 whitespace-nowrap">${nf(staffCount[c.id] || staffCount[String(c.id)] || 0)} staff</button>`)}
+                ${cell('Plan', qt ? `<div class="font-semibold">${esc(qt.plan.name)}${c.plan_tier ? '' : ' <span class="text-[10px] text-slate-400">auto</span>'}</div><div class="text-xs text-slate-500">${nf(qt.users)} user · ${rs(qt.total)}/mo</div>` : '—')}
+                ${cell('Wallet', `<button data-wallet="${esc(c.id)}" class="font-bold ${num(c.wallet_balance) < PK.plans.aiFee(c) * 20 ? 'text-red-600' : 'text-emerald-700'} hover:underline">${rs(c.wallet_balance)}</button><div class="text-[11px] text-slate-500">${nf(aiC.msgs)} AI msg · ₹${PK.plans.aiFee(c)}/msg</div>`)}
+                ${cell('Bills · Today', `<div><b>${nf(s.b30)}</b> <span class="text-xs text-slate-500">in 30 din</span></div><div class="text-xs text-slate-500">Aaj ${nf(s.bToday)} · ${rs(s.sToday)}</div>`)}
+              </div>
+            </article>`; }).join('')}</div>`
         : `<p class="text-slate-500 py-10 text-center">${clients.length ? 'Is filter mein koi client nahi.' : 'Abhi koi client nahi — "+ Add Client" dabaiye.'}</p>`}
         </div>`);
 
