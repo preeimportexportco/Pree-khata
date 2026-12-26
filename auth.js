@@ -38,11 +38,16 @@
   const devField = (id) => `<details class="text-sm"><summary class="cursor-pointer text-slate-500 font-semibold min-h-[32px]">Is device ka naam (optional)</summary>
       <input name="devlabel" id="${id}" maxlength="60" class="${PK.cls.input} mt-1" placeholder="e.g. Kunika's Dell Laptop / Nick's Redmi 12 5G" value="${esc(PK.sec ? PK.sec.getLabel() : '')}">
       <span class="block text-xs text-slate-400 mt-1">Access panel mein isi naam se yeh device dikhega.</span></details>`;
+  // v30: "Remember me" — stay logged in on this device (refresh / window closed) until Logout.
+  const remField = (id) => `<label for="${id}" class="flex items-start gap-2.5 text-sm cursor-pointer select-none min-h-[32px]">
+      <input type="checkbox" name="remember" id="${id}" class="mt-0.5 w-5 h-5 flex-none accent-[rgb(var(--pk-primary))]" ${window.PK_REMEMBER && window.PK_REMEMBER.get() ? 'checked' : ''}>
+      <span><span class="font-semibold text-slate-700">Remember me</span><span class="block text-xs text-slate-400">Is device par login yaad rahega — refresh ya window band karne par bhi. Logout dabane tak. Sirf apne phone / computer par tick kariye.</span></span></label>`;
   const formHTML = (mode) => mode === 'admin'
     ? `<form id="admin-form" class="space-y-4" autocomplete="on" aria-label="Admin login">
         <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Admin ID</span>
           <input name="login" required autocomplete="username" autocapitalize="none" spellcheck="false" class="${PK.cls.input}" placeholder="email ya admin username"></label>
         <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Password</span>${pwField('password', 'pw-admin')}</label>
+        ${remField('rem-admin')}
         ${devField('dev-admin')}
         <div data-err class="text-sm text-red-700 hidden" role="alert"></div>
         <button type="submit" class="${PK.cls.btn} w-full bg-ink text-white hover:bg-slate-700 text-lg">Admin Login</button>
@@ -51,10 +56,11 @@
         <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">User ID</span>
           <input name="login" required autocomplete="username" autocapitalize="none" spellcheck="false" class="${PK.cls.input}" placeholder="e.g. sharma.hardware"></label>
         <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Password</span>${pwField('password', 'pw-user')}</label>
+        ${remField('rem-user')}
         ${devField('dev-user')}
         <div data-err class="text-sm text-red-700 hidden" role="alert"></div>
         <button type="submit" class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark text-lg">Login</button>
-        <p class="text-xs text-center text-slate-400">User ID aur password aapke shop owner / Pree Khata team deti hai. Har naye tab par dobara login karna hota hai.</p>
+        <p class="text-xs text-center text-slate-400">User ID aur password aapke shop owner / Pree Khata team deti hai. "Remember me" tick na ho to har naye tab par dobara login karna hota hai.</p>
       </form>`;
 
   /** Opens the compact Sign-In pop-up (Client / Staff or Admin). */
@@ -107,6 +113,8 @@
     const pw = form.elements.password.value;
     if (!id || !pw) return;
     if (PK.sec && form.elements.devlabel) PK.sec.setLabel(form.elements.devlabel.value.trim());
+    const remember = !!(form.elements.remember && form.elements.remember.checked);
+    if (window.PK_REMEMBER) window.PK_REMEMBER.set(remember);     // must be set before sign-in saves the login
     const btn = form.querySelector('button[type=submit]'), label = btn.textContent;
     btn.disabled = true; btn.textContent = 'Login ho raha hai…'; err.classList.add('hidden');
     const done = () => { btn.disabled = false; btn.textContent = label; };
@@ -128,6 +136,7 @@
       return showErr(err, 'Admin ke liye "Login as Admin" use kariye.');
     }
     PK.state.session = data.session;
+    PK.state.remember = remember;
     done();
     if (modal) modal.close();
     await PK.startApp();          // device check + Super Admin 2-step happen here (login screen stays behind the pop-up)

@@ -23,13 +23,27 @@
   const key = () => `pk-auth-${tab}`;
   window.PK_TAB = tab;
 
-  // 3. Supabase client → per-tab storage.
+  // v30 "Remember me": a ticked login is kept in this browser (all tabs, after closing) until Logout.
+  const REM = 'pk.remember', RKEY = 'pk-auth-remember';
+  const remembered = () => { try { return localStorage.getItem(REM) === '1'; } catch (e) { return false; } };
+  const store = {
+    getItem(k) { try { return remembered() ? localStorage.getItem(RKEY) : sessionStorage.getItem(k); } catch (e) { return null; } },
+    setItem(k, v) { try { if (remembered()) { localStorage.setItem(RKEY, v); sessionStorage.removeItem(k); } else sessionStorage.setItem(k, v); } catch (e) { /* storage full / blocked */ } },
+    removeItem(k) { try { sessionStorage.removeItem(k); localStorage.removeItem(RKEY); } catch (e) { /* ignore */ } },
+  };
+  window.PK_REMEMBER = {
+    get: remembered,
+    /** Call BEFORE signing in: on = keep the login after the window closes. */
+    set(on) { try { if (on) localStorage.setItem(REM, '1'); else { localStorage.removeItem(REM); localStorage.removeItem(RKEY); } } catch (e) { /* ignore */ } },
+  };
+
+  // 3. Supabase client → per-tab storage (or the remembered login).
   const lib = window.supabase;
   if (lib && typeof lib.createClient === 'function' && !lib.__pkGuard) {
     const orig = lib.createClient.bind(lib);
     lib.createClient = (url, k, opts = {}) => orig(url, k, {
       ...opts,
-      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, ...(opts.auth || {}), storage: window.sessionStorage, storageKey: key() },
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, ...(opts.auth || {}), storage: store, storageKey: remembered() ? RKEY : key() },
     });
     lib.__pkGuard = true;
   }

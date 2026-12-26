@@ -41,7 +41,10 @@ function scopeOf(caller, body) {
   throw new HttpError(403, 'Staff Access panel nahi khol sakta');
 }
 async function expireIdle(sb) {
-  await sb.from('pk_sessions').update({ revoked_at: new Date().toISOString(), revoke_reason: 'idle', revoked_by: 'system' })
+  const { error } = await sb.from('pk_sessions').update({ revoked_at: new Date().toISOString(), revoke_reason: 'idle', revoked_by: 'system' })
+    .eq('remember', false).is('revoked_at', null).is('ended_at', null).lt('last_seen', new Date(Date.now() - IDLE_MS).toISOString());
+  // v30: "Remember me" logins are never expired for being idle (filter only works once v21 SQL is run).
+  if (error && /remember/i.test(error.message)) await sb.from('pk_sessions').update({ revoked_at: new Date().toISOString(), revoke_reason: 'idle', revoked_by: 'system' })
     .is('revoked_at', null).is('ended_at', null).lt('last_seen', new Date(Date.now() - IDLE_MS).toISOString());
 }
 async function revokeRows(sb, caller, rows, reason) {
