@@ -220,7 +220,7 @@
     if (pay === 'paid') data.status = 'paid';
     data.handled = pay !== 'pending' || due !== null;
     await refreshAfter(v0, { items: lines.map((l) => l.item.id), parties: [partyName, data && data.party_name] }, writes);   // only the sold items + party
-    PK.emit('bill:saved');
+    PK.emit('bill:saved', data);   // v37: push.js tells the owner when staff made it
     return data;
   }
   async function commitPayment(d) {
