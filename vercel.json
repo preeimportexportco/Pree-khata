@@ -188,5 +188,15 @@
       "destination": "https://khata.preetech.in/$1",
       "permanent": false
     }
+  ],
+  "rewrites": [
+    {
+      "source": "/privacy",
+      "destination": "/privacy.html"
+    },
+    {
+      "source": "/delete-account",
+      "destination": "/privacy.html"
+    }
   ]
 }
