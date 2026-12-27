@@ -333,10 +333,10 @@
     const a = Number(line.amount);
     let kind = line.kindOverride || (line.kindStrong ? line.amountKind : null), guessed = false;
     if (!kind) {
-      guessed = qty !== 1;
-      if (qty === 1) kind = 'rate';
-      else if (stockRate > 0) kind = Math.abs(a - stockRate) <= Math.abs(a / qty - stockRate) ? 'rate' : 'total';
-      else kind = line.amountKind || 'rate';
+      // v38: the price the shop SAYS is the rate (any price — not pulled towards the stock rate).
+      // Only when it is clearly the whole amount ("10 bori 3800" with stock ₹380) is it split per unit.
+      kind = line.amountKind || 'rate';
+      if (kind === 'rate' && qty > 1 && stockRate > 0 && a >= stockRate * 3 && Math.abs(a / qty - stockRate) <= stockRate * 0.5) { kind = 'total'; guessed = true; }
     }
     return { rate: kind === 'total' ? Math.round((a / qty) * 100) / 100 : a, kind, guessed };
   };

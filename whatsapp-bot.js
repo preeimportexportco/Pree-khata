@@ -468,13 +468,15 @@
         }
         const it = l.item, rr = P().resolveRate(l, it);
         const taxable = r2(l.qty * rr.rate), tax = gstOn ? r2((taxable * num(it.gst_percent)) / 100) : 0;
+        const canEdit = chats[key][idx] && chats[key][idx].status === 'pending';   // v38: rate can be changed before saving
+        const rateHTML = `<input data-lrate="${idx}-${li}" type="number" min="0" step="any" inputmode="decimal" value="${esc(String(rr.rate))}" aria-label="${esc(it.name)} ka rate" title="Rate badal sakte hain" class="w-20 h-7 px-1.5 border border-slate-300 rounded-md text-sm font-semibold bg-white align-middle">`;
         const short = num(it.stock) < l.qty;
         const toggle = l.amount !== null && l.amount !== undefined && Number(l.qty) !== 1
           ? `<div class="flex flex-wrap items-center gap-1.5 mt-1 ${rr.guessed ? 'p-1.5 rounded-lg bg-blue-50' : ''}">${rr.guessed ? '<span class="text-[11px] text-wa-dark font-semibold">₹' + nf(l.amount) + ' =</span>' : ''}
               ${chip(`data-act="kind" data-k="rate" data-i="${idx}" data-l="${li}"`, `${rr.kind === 'rate' ? '● ' : ''}per ${esc(it.unit || 'unit')}`, rr.kind === 'rate' ? 'blue' : 'gray')}
               ${chip(`data-act="kind" data-k="total" data-i="${idx}" data-l="${li}"`, `${rr.kind === 'total' ? '● ' : ''}poora total`, rr.kind === 'total' ? 'blue' : 'gray')}</div>` : '';
         return `<div class="text-sm py-1 border-b border-slate-100 last:border-0">
-          <div class="flex justify-between gap-2"><span><b>${nf(l.qty)} ${esc(it.unit || '')}</b> ${esc(it.name)} × ${rs(rr.rate)}${gstOn ? ` + ${num(it.gst_percent)}% GST` : ''}</span><b class="whitespace-nowrap">${rs(taxable + tax)}</b></div>
+          <div class="flex justify-between gap-2"><span><b>${nf(l.qty)} ${esc(it.unit || '')}</b> ${esc(it.name)} × ${canEdit ? `₹${rateHTML}` : rs(rr.rate)}${gstOn ? ` + ${num(it.gst_percent)}% GST` : ''}</span><b class="whitespace-nowrap">${rs(taxable + tax)}</b></div>
           <div class="text-[11px] text-slate-500">${esc(PK.whName(it.warehouse_id))} · stock ${nf(it.stock)}${l.score && l.score < 0.97 ? ` · match ${Math.round(l.score * 100)}%` : ''} ${chip(`data-act="item-change" data-i="${idx}" data-l="${li}"`, 'badlo', 'gray')} ${chip(`data-act="item-drop" data-i="${idx}" data-l="${li}" aria-label="${esc(it.name)} bill se hatao"`, '✕ hatao', 'gray')}</div>
           ${short ? `<div class="text-xs font-semibold text-red-600">Stock kam hai — sirf ${nf(it.stock)} ${esc(it.unit || '')}</div>` : ''}${toggle}</div>`;
       }
@@ -1199,6 +1201,15 @@
         }
       });
       msgsEl.addEventListener('change', onEdit);
+      msgsEl.addEventListener('change', (e) => {   // v38: rate typed on the bill card → that line uses it
+        const t = e.target.closest('[data-lrate]'); if (!t) return;
+        const [mi, li] = t.dataset.lrate.split('-').map(Number), m = chats[key][mi], l = m && m.data.lines[li];
+        if (!l || m.status !== 'pending') return;
+        const v = num(t.value);
+        if (!(v >= 0) || t.value === '') { drawMsgs(); return; }
+        l.amount = v; l.kindOverride = 'rate'; drawMsgs();
+      });
+      msgsEl.addEventListener('keydown', (e) => { const t = e.target.closest('[data-lrate]'); if (t && e.key === 'Enter') { e.preventDefault(); t.blur(); } });
 
       /* ---- Voice: Gemini-style bar ----
          Mic → recording bar: live waveform · timer · ✕ Cancel · ■ Stop · ↑ Send
