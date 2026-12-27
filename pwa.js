@@ -23,7 +23,9 @@
   P.ios26 = P.ios && (Number(sv) >= 26 || Number(ov) >= 26);
 
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-    window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {}); });
+    // v34: register straight away (not after every image/script has loaded) — store checkers like PWABuilder
+    // look only for a few seconds. Cheap: the worker re-uses files the page already downloaded.
+    navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
   }
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); P.prompt = e; refresh(); });
   window.addEventListener('appinstalled', () => { P.prompt = null; if (PK.toast) PK.toast('✓ App install ho gaya — home screen par "Pree Khata" icon dekhiye'); refresh(); });
