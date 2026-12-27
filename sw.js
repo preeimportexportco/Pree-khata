@@ -9,19 +9,19 @@
      Doctor), other websites (Supabase, Google Fonts). Admin files are stored only for admins
      who open them, never put on shop phones in advance.
    ===================================================================== */
-const BUILD = '33';
+const BUILD = '34';
 const CACHE = `pk-app-${BUILD}`;
 const SHELL = [
   './',
   'icons/favicon-64.png',
   'manifest.webmanifest',
   'icons/apple-touch-icon.png',
-  'app.css?v=33',
+  'app.css?v=34',
   'brand/pree-bolta-sunta-khata-450.webp',
   'theme.js',
   'vendor/supabase-2.120.0.js',
   'session-guard.js',
-  'pk-build.js?v=33',
+  'pk-build.js?v=34',
   'boot-logo.js',
   'icons/icon-192.png',
   'config.js',
@@ -49,10 +49,10 @@ const SHELL = [
   'plan-days.js',
   'pw-manager.js',
   'ai-setup.js',
-  'doctor.js?v=33',
-  'pwa.js?v=33',
-  'voicenote.js?v=33',
-  'pk-boot.js?v=33',
+  'doctor.js?v=34',
+  'pwa.js?v=34',
+  'voicenote.js?v=34',
+  'pk-boot.js?v=34',
   'offline.html',
   'icons/icon-512.png',
   'icons/icon-maskable-192.png',
@@ -67,7 +67,8 @@ const storable = (u) => u.origin === self.location.origin
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE)
-    .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+    // ?v=N files never change → take the copy the page just downloaded; others → quick re-check with the server
+    .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: /\?v=\d+$/.test(u) ? 'default' : 'no-cache' }))))
     .then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {

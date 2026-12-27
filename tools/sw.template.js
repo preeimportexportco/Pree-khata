@@ -23,7 +23,8 @@ const storable = (u) => u.origin === self.location.origin
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE)
-    .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+    // ?v=N files never change → take the copy the page just downloaded; others → quick re-check with the server
+    .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: /\?v=\d+$/.test(u) ? 'default' : 'no-cache' }))))
     .then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
