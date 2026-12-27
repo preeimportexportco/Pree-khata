@@ -1,8 +1,26 @@
-[{
-      "relation": ["delegate_permission/common.handle_all_urls"],
-      "target": {
-        "namespace": "android_app",
-        "package_name": "com.preeimport.khata",
-        "sha256_cert_fingerprints": ["E3:DF:5F:84:FA:0A:C0:81:6E:79:71:E1:52:CC:39:43:1A:18:74:5F:3B:FA:DC:8B:17:DA:D3:6A:6C:66:13:6C"]
-      }
-    }]
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "in.preetech.khata",
+      "sha256_cert_fingerprints": [
+        "94:A6:B4:B1:F0:35:5E:A8:9E:90:6D:58:56:1D:85:13:0B:04:61:31:12:79:D5:AB:6A:0E:70:E9:98:FF:79:AB"
+      ]
+    }
+  },
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.preeimport.khata",
+      "sha256_cert_fingerprints": [
+        "E3:DF:5F:84:FA:0A:C0:81:6E:79:71:E1:52:CC:39:43:1A:18:74:5F:3B:FA:DC:8B:17:DA:D3:6A:6C:66:13:6C"
+      ]
+    }
+  }
+]
