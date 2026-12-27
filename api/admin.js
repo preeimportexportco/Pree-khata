@@ -7,6 +7,7 @@ import { vaultPut, byOf, open as vaultOpen, newPassword } from './_lib/vault.js'
 import { handler, requireAdmin, serviceClient, HttpError, checkLoginId, checkAdminId, checkPassword, cleanName, bannedMap, createLogin, renameLogin, loginTaken } from './_lib/common.js';
 import { loadEwbConfig, readEwbSettings, EWB_FIELDS, testAuth } from './_lib/nic-ewb.js';
 import { requireApproval } from './_lib/guard.js';
+import { sendPush, pushConf, vapidKeys, resetPushCache, NO_SQL as PUSH_NO_SQL } from './_lib/push.js';
 import { loadSetup, publicView, saveProvider, usable, resetAiSetup, openAiChat, speechToText, silentWav, geminiModelsFor, CATALOG } from './_lib/ai-providers.js';
 import { geminiGenerate, geminiModels } from './_lib/gemini.js';
 import { TOOLS, callsFrom, fixSale, systemPrompt } from './ai-chat.js';
@@ -334,6 +335,45 @@ export default handler(async (req, body) => {
         resetAiSetup();
         return { ok: false, ms: Date.now() - t0, error: msg };
       }
+    }
+    /* ---------------- v37: phone notifications ---------------- */
+    case 'push_overview': {
+      const c = await pushConf(sb, true);
+      if (!c) return { ready: false, error: PUSH_NO_SQL };
+      try { await vapidKeys(sb); } catch (e) { return { ready: false, error: e.message }; }
+      const [{ data: subs }, { data: log }] = await Promise.all([
+        sb.from('pk_push_subs').select('client_id,role,user_name,device,created_at,last_ok').order('created_at', { ascending: false }).limit(5000),
+        sb.from('pk_push_log').select('kind,client_id,title,body,sent,failed,by_name,created_at').order('created_at', { ascending: false }).limit(60),
+      ]);
+      const byShop = {};
+      for (const x of subs || []) { const k = x.client_id || '_admin'; const o = (byShop[k] = byShop[k] || { devices: 0, owners: 0, staff: 0, people: {} }); o.devices++; if (x.role === 'client') o.owners++; if (x.role === 'staff') o.staff++; o.people[x.user_name || '—'] = (o.people[x.user_name || '—'] || 0) + 1; }
+      return { ready: true, auto: { update: c.auto_update !== false, wallet: c.auto_wallet !== false, plan: c.auto_plan !== false, staff_bill: c.auto_staff_bill !== false },
+        devices: (subs || []).length, by_shop: byShop, log: log || [], last_build: c.last_build, last_update_at: c.last_update_at };
+    }
+    case 'push_settings': {
+      const c = await pushConf(sb, true);
+      if (!c) throw new HttpError(501, PUSH_NO_SQL);
+      const row = { updated_at: new Date().toISOString() };
+      for (const [k, col] of [['update', 'auto_update'], ['wallet', 'auto_wallet'], ['plan', 'auto_plan'], ['staff_bill', 'auto_staff_bill']]) if (typeof body[k] === 'boolean') row[col] = body[k];
+      const { error } = await sb.from('pk_push_conf').update(row).eq('id', 1);
+      if (error) throw new HttpError(500, error.message);
+      resetPushCache();
+      return { ok: true };
+    }
+    case 'push_send': {
+      const title = String(body.title || '').trim(), text = String(body.body || '').trim();
+      if (!title || title.length > 80) throw new HttpError(400, 'Title chahiye (80 akshar tak)');
+      if (text.length > 240) throw new HttpError(400, 'Message 240 akshar tak');
+      const who = body.who === 'owners' ? ['client'] : null;
+      let to;
+      if (body.client_id && body.client_id !== 'all') to = { clientIds: [String(body.client_id)], ...(who ? { roles: who } : {}) };
+      else if (who) { const { data: shops } = await sb.from('clients').select('id').limit(5000); to = { clientIds: (shops || []).map((x) => String(x.id)), roles: who }; }
+      else to = { all: true };
+      const allowed = ['/', '/#bot', '/#stock', '/#parties', '/#reports', '/#history', '/#wallet'];
+      try {
+        return await sendPush(sb, { to, title, body: text, url: allowed.includes(body.url) ? body.url : '/', kind: 'custom', tag: `custom-${Date.now()}`,
+          clientId: body.client_id && body.client_id !== 'all' ? String(body.client_id) : null, by: byOf(me) });
+      } catch (e) { throw new HttpError(e.status || 500, e.message); }
     }
     case 'ai_alerts': {      // bell: unseen AI failures of the last 3 days
       try {

@@ -7,6 +7,8 @@ import { vaultPut, byOf, open as vaultOpen, newPassword } from './_lib/vault.js'
 import { handler, getCaller, serviceClient, HttpError, checkPassword, bannedMap, deviceText, EMAIL_RE } from './_lib/common.js';
 import { twoStepActive, protectedEmails, createOtp, verifyOtp, requireApproval, alertOwners, logEvent, sha, maskEmail } from './_lib/guard.js';
 import { mailerInfo, sendMail, mailHtml } from './_lib/mailer.js';
+import { vapidKeys, saveSub, sendPush, pushTick, staffBill, NO_SQL as PUSH_NO_SQL } from './_lib/push.js';
+import { API_BUILD } from './doctor.js';
 
 const TRUST_DAYS = 30;
 const ONLINE_MS = 3 * 60e3;
@@ -288,6 +290,39 @@ export default handler(async (req, body) => {
       const to = (await protectedEmails(sb)).map((x) => x.email);
       await sendMail({ to, subject: 'Test — Pree Bolta Sunta Khata security emails kaam kar rahe hain', text: 'Yeh test email hai.', html: mailHtml('Test email', 'Security emails sahi set hain. 2-step codes isi tarah aayenge.', [['Sent by', nameOf(caller.profile)], ['Device', deviceText(caller.session)]]) });
       return { ok: true, sent_to: to.map(maskEmail) };
+    }
+    /* ---------------- v37: phone notifications (everyone, own phone only) ---------------- */
+    case 'push_key': {
+      try { const k = await vapidKeys(sb); return { public_key: k.publicKey }; }
+      catch (e) { throw Object.assign(new HttpError(e.code === 'NO_PUSH_SQL' ? 501 : 500, e.message), { code: e.code || 'PUSH' }); }
+    }
+    case 'push_subscribe': {
+      try { const id = await saveSub(sb, caller, body.sub, body.device); return { ok: true, id }; }
+      catch (e) { throw new HttpError(e.status || 500, e.message); }
+    }
+    case 'push_unsubscribe': {
+      if (body.endpoint) await sb.from('pk_push_subs').delete().eq('endpoint', String(body.endpoint)).eq('user_id', caller.user.id);
+      return { ok: true };
+    }
+    case 'push_test': {
+      const r = await sendPush(sb, { to: { userIds: [caller.user.id] }, kind: 'test', clientId: caller.profile.client_id ?? null, by: nameOf(caller.profile), url: '/',
+        title: '🔔 Notifications chalu hain', body: 'Is phone par ab bill, plan aur update ki khabar aayegi.' });
+      return r;
+    }
+    case 'push_tick': {          // the app was opened → automatic checks (cheap, at most every 10 min per server)
+      try { return await pushTick(sb, API_BUILD); } catch (e) { return { ran: false }; }
+    }
+    case 'push_bill': {          // a staff member just saved a bill → tell the shop owner
+      if (role !== 'staff' || !caller.profile.client_id) return { skipped: true };
+      const inv = String(body.invoice_no || '').slice(0, 40);
+      if (!inv) throw new HttpError(400, 'invoice_no chahiye');
+      const { data: rows, error } = await sb.from('bills').select('invoice_no,party_name,total_amount,created_by_user_id')
+        .eq('client_id', caller.profile.client_id).eq('invoice_no', inv).limit(200);
+      if (error) throw new HttpError(500, error.message);
+      if (!rows || !rows.length || !rows.some((r) => r.created_by_user_id === caller.user.id)) return { skipped: true };   // only your own bill
+      const total = rows.reduce((a, r) => a + (Number(r.total_amount) || 0), 0);
+      try { return await staffBill(sb, caller, { invoice_no: inv, party_name: rows[0].party_name, total }); }
+      catch (e) { return { skipped: true, error: e.message === PUSH_NO_SQL ? 'no_sql' : 'send' }; }
     }
     default:
       throw new HttpError(400, 'Unknown action');
