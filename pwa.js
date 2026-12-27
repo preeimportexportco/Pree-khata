@@ -27,6 +27,13 @@
     // look only for a few seconds. Cheap: the worker re-uses files the page already downloaded.
     navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
   }
+  // v36: app shortcuts (long-press the icon) while the app is already open → switch page in the same
+  // window, no reload, so a bill being typed is not lost (manifest launch_handler: focus-existing)
+  if ('launchQueue' in window && window.launchQueue.setConsumer) {
+    window.launchQueue.setConsumer((p) => {
+      try { const u = new URL(p.targetURL); if (u.hash && u.hash !== location.hash) location.hash = u.hash; } catch (e) { /* ignore */ }
+    });
+  }
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); P.prompt = e; refresh(); });
   window.addEventListener('appinstalled', () => { P.prompt = null; if (PK.toast) PK.toast('✓ App install ho gaya — home screen par "Pree Khata" icon dekhiye'); refresh(); });
 

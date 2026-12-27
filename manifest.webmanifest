@@ -4,9 +4,14 @@
   "short_name": "Pree Khata",
   "description": "Bolkar bill, stock, udhaar aur E-Way Bill — WhatsApp jaisa billing app",
   "lang": "hi-IN",
+  "dir": "ltr",
   "start_url": "/?source=app",
   "scope": "/",
   "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
   "orientation": "any",
   "background_color": "#ffffff",
   "theme_color": "#2563eb",
@@ -55,6 +60,66 @@
       "type": "image/webp",
       "form_factor": "wide",
       "label": "Bolta Sunta Khata on a computer"
+    }
+  ],
+  "launch_handler": {
+    "client_mode": [
+      "focus-existing",
+      "auto"
+    ]
+  },
+  "shortcuts": [
+    {
+      "name": "Naya bill (bolkar / likhkar)",
+      "short_name": "Naya bill",
+      "description": "Chat kholo aur bolkar bill banao",
+      "url": "/?source=shortcut#bot",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Stock dekho",
+      "short_name": "Stock",
+      "description": "Maal aur godown ka stock",
+      "url": "/?source=shortcut#stock",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Parties aur udhaar",
+      "short_name": "Udhaar",
+      "description": "Kis party ka kitna baaki hai",
+      "url": "/?source=shortcut#parties",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Reports",
+      "short_name": "Reports",
+      "description": "Aaj ki bikri aur reports",
+      "url": "/?source=shortcut#reports",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ]
 }
