@@ -56,7 +56,16 @@
     started = true;
     PK.api('security', { action: 'push_tick' }).catch(() => {});
     if (P.supported() && P.permission() === 'granted') { link(false).catch(() => {}); return; }   // keep the phone linked to whoever is logged in
-    setTimeout(maybeAsk, 2500);
+    // v39: no card of our own — the phone's OWN "Allow notifications?" pop-up opens on the first tap after login
+    // (browsers only allow that pop-up after a tap). Android Play Store app: Android shows its own pop-up the same way.
+    if (P.supported() && P.permission() === 'default' && !snoozed()) {
+      const once = () => {
+        document.removeEventListener('pointerup', once, true); document.removeEventListener('keyup', once, true);
+        link(true).then(() => PK.toast && PK.toast('🔔 Notifications chalu — bill, plan aur update ki khabar notification bar mein aayegi'))
+          .catch(() => { if (P.permission() === 'default') snooze(); });     // closed without choosing → ask again after 3 days
+      };
+      document.addEventListener('pointerup', once, true); document.addEventListener('keyup', once, true);
+    }
   }
   PK.on('chrome:rendered', start);
 
@@ -78,7 +87,10 @@
   /* tap on a notification while the app is open → show that page */
   if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.pk === 'nav' && e.data.hash && PK.state.profile) location.hash = e.data.hash; });
 
-  /* ---------- the one-time friendly ask ---------- */
+  const snoozed = () => { try { const t = Number(localStorage.getItem(SNOOZE) || 0); return !!t && Date.now() - t < 3 * 864e5; } catch (e) { return false; } };
+  const snooze = () => { try { localStorage.setItem(SNOOZE, String(Date.now())); } catch (e) { /* ignore */ } };
+
+  /* ---------- (old v37 card — no longer shown; kept only so the bell's "Chalu karo" button logic stays one place) ---------- */
   function hideAsk() { const el = document.getElementById('pk-push-ask'); if (el) el.remove(); }
   function maybeAsk() {
     if (!P.supported() || P.permission() !== 'default') return;
