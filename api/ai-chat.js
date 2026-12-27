@@ -8,7 +8,8 @@
 // Scoping: Super Admin must send client_id (the shop being viewed). Shop owners / staff are ALWAYS
 // limited to their own shop — any client_id they send is ignored.
 import { handler, getCaller, serviceClient, HttpError, planPaused, planPausedError } from './_lib/common.js';
-import { geminiGenerate, geminiModels, logUsage, chargeTokens } from './_lib/gemini.js';
+import { geminiGenerate, geminiModels, logUsage, chargeTokens, WALLET_LOW_AT } from './_lib/gemini.js';
+import { walletLow } from './_lib/push.js';
 import { loadSetup, jobReady, jobLabel, runJob, openAiChat, geminiModelsFor, costOfProvider, logUsageCost } from './_lib/ai-providers.js';
 
 const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
@@ -283,6 +284,7 @@ async function speak(caller, body) {
     if (/pk_wallet_charge_speak|does not exist|schema cache/i.test(error.message)) throw Object.assign(new HttpError(501, 'AI Speaking ke liye supabase/v8-upgrade.sql chalaiye'), { code: 'NO_SPEAK' });
     throw new HttpError(500, error.message);
   }
+  if (data && data.balance !== undefined && data.balance !== null) await walletLow(sb, client, Number(data.balance), WALLET_LOW_AT);
   return { ok: true, fee: Number(data && data.fee) || 0, balance: data ? Number(data.balance) : null };
 }
 
@@ -362,7 +364,8 @@ export default handler(async (req, body) => {
       const { data: ch, error: chErr } = await sb.rpc('pk_wallet_charge_ai', { p_client: String(client.id), p_user: caller.user.id, p_by: `${(caller.profile.display_name || '').trim() || caller.profile.login_id}`, p_note: `AI: ${message.slice(0, 80)}`, p_meta: { model, calls: calls.map((c) => c.name) } });
       charge = chErr ? { error: /WALLET_EMPTY/.test(chErr.message) ? 'WALLET_EMPTY' : chErr.message } : ch;
     }
-    if (charge && !charge.error) charge = { fee: Number(charge.fee) || 0, balance: charge.balance === undefined ? null : Number(charge.balance) };   // v16: the shop sees only what was charged — never the token / Gemini part
+    if (charge && !charge.error) charge = { fee: Number(charge.fee) || 0, balance: charge.balance === undefined ? null : Number(charge.balance) };
+    if (charge && !charge.error && charge.balance !== null) await walletLow(sb, client, charge.balance, WALLET_LOW_AT);   // v37 (sent once a day)   // v16: the shop sees only what was charged — never the token / Gemini part
     return { ok: true, model, client_id: client.id, calls, charge };
   } catch (e) {
     if (e instanceof HttpError) throw e;

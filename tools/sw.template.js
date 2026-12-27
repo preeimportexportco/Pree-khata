@@ -1,5 +1,5 @@
 /* =====================================================================
-   Pree Khata app worker (v28) — written by tools/gen-sw.py from index.html; do not edit by hand.
+   Pree Khata app worker (v37: + phone notifications) — written by tools/gen-sw.py from index.html; do not edit by hand.
    • Keeps THIS build's app files (scripts, styles, icons) on the phone → the app opens at once,
      even on weak signal. Data never comes from here: /api, Supabase (bills, stock, login, AI)
      always go live to the server.
@@ -31,6 +31,24 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys()
     .then((ks) => Promise.all(ks.filter((k) => k !== CACHE && (k.startsWith('pk-app-') || k.startsWith('offline-'))).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
+});
+/* v37: phone notifications — show them, and open the right page on tap */
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (x) { d = { body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'Pree Bolta Sunta Khata', {
+    body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', lang: 'hi-IN',
+    tag: d.tag || undefined, renotify: !!d.tag, data: { url: d.url || '/' },
+  }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || '/', self.location.origin);
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    const open = list.find((c) => new URL(c.url).origin === self.location.origin);
+    if (open) { if (url.hash) open.postMessage({ pk: 'nav', hash: url.hash }); return open.focus(); }
+    return self.clients.openWindow(url.href);
+  }));
 });
 self.addEventListener('fetch', (e) => {
   const r = e.request;

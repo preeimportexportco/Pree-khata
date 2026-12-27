@@ -1,4 +1,5 @@
 // Gemini REST helper (server only). The API key comes from process.env.GEMINI_API_KEY and never reaches the browser.
+import { walletLow } from './push.js';
 export const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_MODEL = 'gemini-2.5-flash';
 
@@ -122,6 +123,8 @@ export async function chargeTokens(sb, { client, caller, kind, usage, note, meta
     p_by: `${(caller.profile.display_name || '').trim() || caller.profile.login_id}`, p_note: note, p_kind: kind,
     p_token_inr: usage.cost.inr, p_usage_id: usage.id, p_meta: meta || {} });
   if (error) return { error: /WALLET_EMPTY/.test(error.message) ? 'WALLET_EMPTY' : error.message, missing: /pk_wallet_charge_tokens|does not exist|schema cache/i.test(error.message) };
+  if (data && data.balance !== undefined && data.balance !== null) await walletLow(sb, client, Number(data.balance), WALLET_LOW_AT);   // v37: phone notification, once a day
   return data;
 }
+export const WALLET_LOW_AT = 20;
 export const resetCostCache = () => { costCache = null; costAt = 0; priceCache = null; };
