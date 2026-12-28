@@ -178,7 +178,7 @@
           ${field(idx, 'name', 'Item ka naam', v.name, { wrap: 'col-span-2', max: 100 })}
           ${select(idx, 'unit', 'Unit', unitOpts(v.unit), v.unit)}
           ${field(idx, 'stock', 'Opening stock', v.stock, { type: 'number' })}
-          ${field(idx, 'rate', 'Bechne ka rate ₹', v.rate, { type: 'number' })}
+          ${field(idx, 'rate', 'Bechne ka rate ₹ (optional)', v.rate, { type: 'number' })}
           ${field(idx, 'purchase', 'Kharid rate ₹ (optional)', v.purchase, { type: 'number' })}
           ${select(idx, 'gst', 'GST', PK.C.GSTS.map((g) => [g, `${g}%`]), v.gst)}
           ${field(idx, 'hsn', 'HSN (optional)', v.hsn, { max: 8 })}
@@ -191,7 +191,7 @@
     async save(d, env) {
       const v = d.v, c = env.c, name = String(v.name || '').trim().replace(/\s+/g, ' ');
       if (!name) throw new Error('Item ka naam likhiye');
-      if (!(num(v.rate) > 0)) throw new Error('Bechne ka rate likhiye');
+      if (num(v.rate) < 0) throw new Error('Rate 0 ya zyada');   // v40: selling rate optional — billing asks for it
       if (!v.wh) throw new Error('Godown chuniye');
       if (num(v.stock) < 0) throw new Error('Stock 0 ya zyada');
       if (env.S.items.some((i) => normName(i.name) === normName(name) && String(i.warehouse_id) === String(v.wh))) throw new Error(`${name} is godown mein pehle se hai — rate badalna ho to "${name} ka rate … kar do" boliye`);
@@ -204,7 +204,7 @@
       if (res.error) throw new Error(res.error.message);
       await env.refresh();
       d.after = [{ label: 'Stock dekho', act: 'check_stock', args: { item_name: name } }, { label: '+ Aur item', act: 'add_item', args: {} }];
-      return `✅ Naya item add: <b>${esc(name)}</b><br><span class="text-sm">${nf(rowData.stock)} ${esc(rowData.unit)} · ${rs(rowData.rate)}/${esc(rowData.unit)}${rowData.purchase_rate ? ` · kharid ${rs(rowData.purchase_rate)}` : ''}${c.gst_enabled ? ` · GST ${rowData.gst_percent}%` : ''} · ${esc(PK.whName(rowData.warehouse_id))}</span>${note ? `<br><span class="text-xs text-amber-700">${esc(note)}</span>` : ''}`;
+      return `✅ Naya item add: <b>${esc(name)}</b><br><span class="text-sm">${nf(rowData.stock)} ${esc(rowData.unit)} · ${rowData.rate > 0 ? `${rs(rowData.rate)}/${esc(rowData.unit)}` : 'rate bill par'}${rowData.purchase_rate ? ` · kharid ${rs(rowData.purchase_rate)}` : ''}${c.gst_enabled ? ` · GST ${rowData.gst_percent}%` : ''} · ${esc(PK.whName(rowData.warehouse_id))}</span>${note ? `<br><span class="text-xs text-amber-700">${esc(note)}</span>` : ''}`;
     },
   };
 
