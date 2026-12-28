@@ -449,7 +449,7 @@
             <div class="grid grid-cols-3 gap-1.5">
               ${lab('Bill qty', `<input data-f="qty" data-nq="${idx}-${li}" type="number" min="0" step="any" inputmode="decimal" class="${inp}" value="${esc(l.qty)}">`)}
               ${lab('Unit', `<select data-f="unit" class="${inp} !px-1">${[...new Set([F.unit || unit, ...PK.C.UNITS])].map((u) => `<option ${u === (F.unit || unit) ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>`)}
-              ${lab('Rate ₹', `<input data-f="rate" type="number" min="0" step="any" inputmode="decimal" class="${inp}" placeholder="₹" value="${esc(rateV)}">`)}
+              ${lab('Rate ₹ (optional)', `<input data-f="rate" type="number" min="0" step="any" inputmode="decimal" class="${inp}" placeholder="₹" value="${esc(rateV)}">`)}
               ${lab('GST', `<select data-f="gst" class="${inp} !px-1">${PK.C.GSTS.map((g) => `<option value="${g}" ${String(g) === String(F.gst ?? 18) ? 'selected' : ''}>${g}%</option>`).join('')}</select>`)}
               ${lab('Opening stock', `<input data-f="stock" type="number" min="0" step="any" inputmode="decimal" class="${inp}" value="${esc(F.stock ?? l.qty)}">`)}
               <div class="relative min-w-0" data-ta-host>${lab('Godown', `<input data-f="whname" data-nw="${idx}-${li}" data-ta="wh" autocomplete="off" class="${inp}" placeholder="Godown" value="${esc(F.whname ?? wn)}">`)}<input type="hidden" data-f="wh" value="${esc(wid)}"></div>
@@ -469,7 +469,8 @@
         const it = l.item, rr = P().resolveRate(l, it);
         const taxable = r2(l.qty * rr.rate), tax = gstOn ? r2((taxable * num(it.gst_percent)) / 100) : 0;
         const canEdit = chats[key][idx] && chats[key][idx].status === 'pending';   // v38: rate can be changed before saving
-        const rateHTML = `<input data-lrate="${idx}-${li}" type="number" min="0" step="any" inputmode="decimal" value="${esc(String(rr.rate))}" aria-label="${esc(it.name)} ka rate" title="Rate badal sakte hain" class="w-20 h-7 px-1.5 border border-slate-300 rounded-md text-sm font-semibold bg-white align-middle">`;
+        const noRate = !(rr.rate > 0);   // v40: item has no fixed rate and none was spoken → ask for it
+        const rateHTML = `<input data-lrate="${idx}-${li}" type="number" min="0" step="any" inputmode="decimal" value="${noRate ? '' : esc(String(rr.rate))}" placeholder="rate?" aria-label="${esc(it.name)} ka rate" title="Rate badal sakte hain" class="w-20 h-7 px-1.5 border ${noRate ? 'border-red-500 ring-2 ring-red-200' : 'border-slate-300'} rounded-md text-sm font-semibold bg-white align-middle">`;
         const short = num(it.stock) < l.qty;
         const toggle = l.amount !== null && l.amount !== undefined && Number(l.qty) !== 1
           ? `<div class="flex flex-wrap items-center gap-1.5 mt-1 ${rr.guessed ? 'p-1.5 rounded-lg bg-blue-50' : ''}">${rr.guessed ? '<span class="text-[11px] text-wa-dark font-semibold">₹' + nf(l.amount) + ' =</span>' : ''}
@@ -478,6 +479,7 @@
         return `<div class="text-sm py-1 border-b border-slate-100 last:border-0">
           <div class="flex justify-between gap-2"><span><b>${nf(l.qty)} ${esc(it.unit || '')}</b> ${esc(it.name)} × ${canEdit ? `₹${rateHTML}` : rs(rr.rate)}${gstOn ? ` + ${num(it.gst_percent)}% GST` : ''}</span><b class="whitespace-nowrap">${rs(taxable + tax)}</b></div>
           <div class="text-[11px] text-slate-500">${esc(PK.whName(it.warehouse_id))} · stock ${nf(it.stock)}${l.score && l.score < 0.97 ? ` · match ${Math.round(l.score * 100)}%` : ''} ${chip(`data-act="item-change" data-i="${idx}" data-l="${li}"`, 'badlo', 'gray')} ${chip(`data-act="item-drop" data-i="${idx}" data-l="${li}" aria-label="${esc(it.name)} bill se hatao"`, '✕ hatao', 'gray')}</div>
+          ${noRate ? `<div class="text-xs font-semibold text-red-600">Rate batayiye — boliye “${esc(it.name)} ${'250'}” ya box mein likhiye</div>` : ''}
           ${short ? `<div class="text-xs font-semibold text-red-600">Stock kam hai — sirf ${nf(it.stock)} ${esc(it.unit || '')}</div>` : ''}${toggle}</div>`;
       }
       function cardHTML(m, idx) {
@@ -565,7 +567,7 @@
             break;
           }
           case 'item-change': l.changing = true; if (!l.candidates || !l.candidates.length) l.candidates = P().matchItem(l.phrase || l.spoken, ctx().items).candidates; break;
-          case 'item-pick': l.item = S.items.find((i) => String(i.id) === a.dataset.iid) || null; l.changing = false; l.adding = !l.item && l.adding; l.score = 1; if (l.item && l.extra && !l.amount) l.amount = num(l.item.rate); break;
+          case 'item-pick': l.item = S.items.find((i) => String(i.id) === a.dataset.iid) || null; l.changing = false; l.adding = !l.item && l.adding; l.score = 1; if (l.item && l.extra && !l.amount && num(l.item.rate) > 0) l.amount = num(l.item.rate); break;
           case 'item-more': (d.lines = d.lines || []).push({ spoken: '', newName: '', qty: 1, unit: '', item: null, adding: true, extra: true, score: 0, candidates: [] }); break;
           case 'item-new': l.adding = true; break;
           case 'share-send': return shareSend(Number(a.dataset.i));
@@ -598,13 +600,13 @@
         const row = { client_id: c.id, warehouse_id: g('wh'), name: g('name').trim(), unit: g('unit'), rate: num(g('rate')), gst_percent: num(g('gst')), stock: num(g('stock')) };
         const q = box.querySelector('[data-f="qty"]'); if (q && num(q.value) > 0) l.qty = num(q.value);
         const same = S.items.find((i) => String(i.name).trim().toLowerCase() === row.name.toLowerCase());
-        if (same) { l.item = same; l.adding = false; l.score = 1; if (l.amountKind !== 'total') l.amount = l.amount ?? num(same.rate); PK.toast(`${same.name} pehle se stock mein hai — wahi use kiya`); return true; }   // v11.3: no duplicate items
-        if (!row.name || row.rate <= 0) { PK.toast('Item ka naam aur rate daaliye', 'warn'); const r = box.querySelector('[data-f="rate"]'); if (r) r.focus(); return false; }
+        if (same) { l.item = same; l.adding = false; l.score = 1; if (l.amountKind !== 'total' && num(same.rate) > 0) l.amount = l.amount ?? num(same.rate); PK.toast(`${same.name} pehle se stock mein hai — wahi use kiya`); return true; }   // v11.3: no duplicate items
+        if (!row.name) { PK.toast('Item ka naam daaliye', 'warn'); const r = box.querySelector('[data-f="name"]'); if (r) r.focus(); return false; }   // v40: selling rate is optional
         try {
           const [created] = await PK.db.run(PK.sb.from('items').insert(row).select());
           await PK.loadClientData();
           l.item = PK.state.items.find((i) => String(i.id) === String(created.id)) || created; l.adding = false; l.changing = false; l.score = 1;
-          if (l.amountKind !== 'total') l.amount = l.amount ?? row.rate;
+          if (l.amountKind !== 'total' && row.rate > 0) l.amount = l.amount ?? row.rate;
           PK.toast(`${row.name} stock mein add ho gaya`); drawKpis();
           return true;
         } catch (x) { return false; }
@@ -787,6 +789,13 @@
           }
           if (m.data.lines.some((l) => !l.item || l.changing)) { push({ from: 'bot', text: 'Pehle card par item chuniye (ya “+ Naya item add karo” dabaiye).' }); return; }
           if (!(m.data.party.match || m.data.party.newName)) { push({ from: 'bot', text: 'Pehle card par party chuniye.' }); return; }
+          const noRate = m.data.lines.map((l, li) => [l, li]).filter(([l]) => !(P().resolveRate(l, l.item).rate > 0));   // v40: rate is optional on items → ask here
+          if (noRate.length) {
+            const nm = noRate.map(([l]) => l.item.name);
+            push({ from: 'bot', text: `${nm.join(', ')} ka rate batayiye — boliye “${nm[0]} 250” (ya sirf “250”) ya card par rate box mein likhiye.` });
+            setTimeout(() => { const b = msgsEl.querySelector(`[data-lrate="${idx}-${noRate[0][1]}"]`); if (b) b.focus(); }, 60);
+            return;
+          }
         }
         if (!yes) { m.undo = m.undo || null; m.status = 'cancelled'; push({ from: 'bot', text: m.kind === 'confirm' ? 'Theek hai, entry cancel kar di. Galti se hua ho to card par “↩ Wapas lao” dabaiye.' : 'Theek hai, entry cancel kar di.' }); return; }
         if (m.data.intent === 'payment' && !(num(m.data.amount) > 0)) { PK.toast('Amount likhiye', 'warn'); return; }
@@ -1054,6 +1063,8 @@
           const pick = d.lines.filter((l) => !l.item || l.changing).map((l) => l.spoken);
           if (pick.length) return `${pick.join(' aur ')} ke liye card par item chuniye, ya naya item add kariye.`;
           if (!linesOk || !pn) return 'Bill ke liye party chunni hai. Card dekhiye.';
+          const nr = d.lines.filter((l) => !(P().resolveRate(l, l.item).rate > 0)).map((l) => l.item.name);
+          if (nr.length) return `${nr.join(' aur ')} ka rate boliye.`;
           const tot = r2(computeLines(d, !!c.gst_enabled).reduce((x, l) => x + l.amountTotal, 0));
           const pay = d.payMode === 'full' ? ' Poora payment mila.' : d.payMode === 'due' ? ` ${nf(num(d.dueAmt))} rupaye udhaar.` : d.payMode === 'udhaar' ? ' Sab udhaar.' : '';
           return `Bill tayaar hai: ${pn}, kul ${nf(tot)} rupaye.${pay} Save karne ke liye haan boliye.`;
@@ -1083,6 +1094,35 @@
         turn = [];
         try { await handle(text); } finally { flushTurn(); }
       }
+      const RATE_FILL = new Set('rate ret rait bhav bhaav daam dam price rs rupaye rupay rupees rupee rupya rupiya ka ki ke wala wali vala vali per hai h lagao laga lagado lagaiye rakho rakh do de dijiye karo kar kardo please ji bhai ek har piece unit'.split(' '));
+      async function fillRate(text) {
+        const pi = pendingIdx(), pm = pi >= 0 ? chats[key][pi] : null;
+        if (!pm || pm.kind !== 'confirm' || pm.data.intent !== 'sale' || pm.status !== 'pending') return false;
+        const lines = pm.data.lines, rt = P().toRoman(text).toLowerCase().replace(/₹/g, ' ').replace(/(\d),(\d)/g, '$1$2');
+        const nums = (rt.match(/\d+(?:\.\d+)?/g) || []).map(Number).filter((n) => n > 0);
+        if (!nums.length) return false;
+        const words = rt.replace(/\d+(?:\.\d+)?/g, ' ').replace(/[^a-z\s]/g, ' ').split(/\s+/).filter((w) => w && !RATE_FILL.has(w));
+        const hasRateWord = /(^|[^a-z])(rate|ret|bhav|bhaav|daam|price)([^a-z]|$)/.test(rt);
+        const missing = lines.map((l, li) => li).filter((li) => lines[li].item && !(P().resolveRate(lines[li], lines[li].item).rate > 0));
+        const setRate = (li, v) => { lines[li].amount = v; lines[li].kindOverride = 'rate'; };
+        let done = [];
+        if (words.length) {                      // an item name was said → that line (only with one number)
+          if (nums.length !== 1 || !(missing.length || hasRateWord)) return false;
+          const rest = words.join(' ');
+          let best = -1, bs = 0;
+          lines.forEach((l, li) => { if (!l.item) return; const nm = String(l.item.name).toLowerCase();
+            const sc = Math.max(P().itemScore(rest, nm) || 0, rest.length >= 3 && nm.includes(rest) ? 0.9 : 0); if (sc > bs) { bs = sc; best = li; } });
+          if (best < 0 || bs < 0.6) return false;
+          setRate(best, nums[0]); done = [best];
+        } else {
+          if (!missing.length || nums.length > missing.length) return false;
+          nums.forEach((v, k) => setRate(missing[k], v)); done = missing.slice(0, nums.length);
+        }
+        drawMsgs();
+        const left = lines.filter((l) => l.item && !(P().resolveRate(l, l.item).rate > 0)).map((l) => l.item.name);
+        push({ from: 'bot', text: `✅ Rate laga diya: ${done.map((li) => `${lines[li].item.name} ${rs(lines[li].amount)}`).join(', ')}.${left.length ? ` Ab ${left.join(', ')} ka rate batayiye.` : ' Bill check karke “Haan” boliye.'}` });
+        return true;
+      }
       async function handle(text) {
         const A = PK.botActions, yn = A.yesNo(text), pp = A.payPhrase(text);
         // v10.5: "bill WhatsApp par bhejun?" waiting and a mobile number said → send to that number
@@ -1111,6 +1151,8 @@
             }
             if (!rest) { push({ from: 'bot', text: 'Kaunsa item hatana hai? Item ka naam boliye (jaise “compact hata do”) ya card par ✕ dabaiye.' }); return; }
           } }
+        // v40: the bill waits for a rate → "250" / "rate 250" / "cement 250 ka" fills it (text or voice)
+        if (await fillRate(text)) return;
         // "inhone payment poora kiya" / "300 udhaar hai" (no goods in the sentence)
         if (pp && !saleLines(text) && await payStatement(pp, text)) return;
         // v11.1: a new item waits on the bill → "add kar diya" / "item add karo" / "haan" adds it · "nahi" takes it off the bill
@@ -1193,7 +1235,7 @@
           if (m && p) { m.data.party.match = p; m.data.party.newName = null; m.data.party.changing = false; drawMsgs(); }
         } else if (t.dataset.nl !== undefined) {
           const [mi, li] = t.dataset.nl.split('-').map(Number), m = chats[key][mi], l = m && m.data.lines[li], it = S.items.find((x) => String(x.id) === String(d0.id));
-          if (l && it) { l.item = it; l.adding = false; l.changing = false; l.score = 1; if (l.extra && !l.amount) l.amount = num(it.rate); drawMsgs(); }
+          if (l && it) { l.item = it; l.adding = false; l.changing = false; l.score = 1; if (l.extra && !l.amount && num(it.rate) > 0) l.amount = num(it.rate); drawMsgs(); }
         } else if (t.dataset.nw !== undefined) {
           const [mi, li] = t.dataset.nw.split('-').map(Number), l = chats[key][mi] && chats[key][mi].data.lines[li];
           const h = t.parentElement.querySelector('[data-f="wh"]'); if (h) h.value = String(d0.id);

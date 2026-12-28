@@ -9,19 +9,19 @@
      Doctor), other websites (Supabase, Google Fonts). Admin files are stored only for admins
      who open them, never put on shop phones in advance.
    ===================================================================== */
-const BUILD = '39';
+const BUILD = '40';
 const CACHE = `pk-app-${BUILD}`;
 const SHELL = [
   './',
   'icons/favicon-64.png',
   'manifest.webmanifest',
   'icons/apple-touch-icon.png',
-  'app.css?v=39',
+  'app.css?v=40',
   'brand/pree-bolta-sunta-khata-450.webp',
   'theme.js',
   'vendor/supabase-2.120.0.js',
   'session-guard.js',
-  'pk-build.js?v=39',
+  'pk-build.js?v=40',
   'boot-logo.js',
   'icons/icon-192.png',
   'config.js',
@@ -39,6 +39,7 @@ const SHELL = [
   'whatsapp-bot.js',
   'reports.js',
   'history.js',
+  'ledger.js',
   'masters.js',
   'eway-bill.js',
   'staff.js',
@@ -49,12 +50,12 @@ const SHELL = [
   'plan-days.js',
   'pw-manager.js',
   'ai-setup.js',
-  'admin-push.js?v=39',
-  'doctor.js?v=39',
-  'pwa.js?v=39',
-  'push.js?v=39',
-  'voicenote.js?v=39',
-  'pk-boot.js?v=39',
+  'admin-push.js?v=40',
+  'doctor.js?v=40',
+  'pwa.js?v=40',
+  'push.js?v=40',
+  'voicenote.js?v=40',
+  'pk-boot.js?v=40',
   'offline.html',
   'icons/icon-512.png',
   'icons/icon-maskable-192.png',

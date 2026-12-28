@@ -161,7 +161,7 @@
         <div class="grid grid-cols-2 gap-3">
           <label class="block col-span-2"><span class="block text-sm font-semibold text-slate-600 mb-1">Warehouse</span><select name="warehouse_id" class="${PK.cls.input}">${S.warehouses.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}</select></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Unit</span><select name="unit" class="${PK.cls.input}">${[...new Set([...(item ? [item.unit] : []), ...PK.C.UNITS])].map((x) => `<option>${esc(x)}</option>`).join('')}</select></label>
-          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Rate (₹)</span><input name="rate" type="number" min="0" step="any" required class="${PK.cls.input}" value="${item ? esc(item.rate) : ''}"></label>
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Bechne ka rate (₹) <span class="font-normal text-slate-400">(optional)</span></span><input name="rate" type="number" min="0" step="any" class="${PK.cls.input}" placeholder="Bill par bolkar bhi" value="${item && num(item.rate) > 0 ? esc(item.rate) : ''}"></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">GST %</span><select name="gst_percent" class="${PK.cls.input}">${PK.C.GSTS.map((g) => `<option value="${g}">${g}%</option>`).join('')}</select></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">HSN code <span class="font-normal text-slate-400">(E-Way ke liye)</span></span><input name="hsn_code" inputmode="numeric" pattern="\\d{4,8}" class="${PK.cls.input}" value="${esc(item ? item.hsn_code || '' : '')}" placeholder="e.g. 2523"></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">GST unit (UQC)</span><select name="uqc" class="${PK.cls.input}"><option value="">Auto from unit</option>${PK.C.UQCS.map((x) => `<option>${x}</option>`).join('')}</select></label>
@@ -176,7 +176,7 @@
       e.preventDefault();
       const row = { name: f.elements.name.value.trim(), warehouse_id: f.elements.warehouse_id.value, unit: f.elements.unit.value, rate: num(f.elements.rate.value), gst_percent: num(f.elements.gst_percent.value),
         hsn_code: f.elements.hsn_code.value.replace(/\D/g, '') || null, uqc: f.elements.uqc.value || null };
-      if (!row.name || row.rate <= 0) return PK.toast('Naam aur rate bharna zaroori hai', 'warn');
+      if (!row.name || row.rate < 0) return PK.toast('Item ka naam zaroori hai', 'warn');   // v40: rate optional
       if (row.hsn_code && !/^\d{4,8}$/.test(row.hsn_code)) return PK.toast('HSN 4 se 8 digit ka hota hai', 'warn');
       f.querySelector('button').disabled = true;
       try {
@@ -237,6 +237,7 @@
           { key: 'ready', label: 'E-Way details', html: (r) => (r.ready ? PK.badge('green', 'Ready') : PK.badge('amber', 'Address/PIN missing')), text: (r) => (r.ready ? 'Ready' : 'Missing'), sortVal: (r) => (r.ready ? 1 : 0) },
           { key: 'udhaar_balance', label: 'Udhaar', num: true, sortVal: (r) => num(r.udhaar_balance), html: (r) => (num(r.udhaar_balance) > 0 ? `<b class="text-red-700">${rs(r.udhaar_balance)}</b>` : '<span class="text-emerald-700 font-semibold">Clear ✓</span>'), csv: (r) => num(r.udhaar_balance) },
           { key: 'act', label: '', text: () => '', csv: () => '', html: (r) => `<div class="flex justify-end gap-2 flex-wrap">
+              <button data-khata="${esc(r.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Khata</button>
               <button data-pay="${esc(r.id)}" ${num(r.udhaar_balance) > 0 ? '' : 'disabled'} class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Jama</button>
               <button data-rem="${esc(r.id)}" ${num(r.udhaar_balance) > 0 && r.phone ? '' : 'disabled'} class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark whitespace-nowrap">WhatsApp Reminder</button>
               <button data-edit="${esc(r.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button>
@@ -245,6 +246,7 @@
       });
       const byId = (id) => S.parties.find((p) => String(p.id) === String(id));
       root.querySelector('#pt-table').addEventListener('click', (e) => {
+        const k = e.target.closest('[data-khata]'); if (k && PK.openLedger) return PK.openLedger(k.dataset.khata);
         const a = e.target.closest('[data-pay]'); if (a) return payForm(byId(a.dataset.pay));
         const r = e.target.closest('[data-rem]'); if (r) return reminder(byId(r.dataset.rem));
         const ed = e.target.closest('[data-edit]'); if (ed) return partyForm(byId(ed.dataset.edit));
