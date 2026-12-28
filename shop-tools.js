@@ -85,13 +85,36 @@
   /* ---------- 3. v11.4: a tab left open after an update → "Naya update aaya hai · ↻ Reload" ---------- */
   const mine = String(window.PK_BUILD || '');
   let shown = false, lastCheck = 0;
-  async function checkUpdate() {
-    if (shown || !mine || Date.now() - lastCheck < 60000) return;
+  const T0 = Date.now();
+  // v41: the app checks right away on open and every time it comes back to the screen.
+  // Just opened and nothing typed yet → it reloads by itself (once), so the new version shows at once.
+  const busy = () => { const i = document.getElementById('wb-input'); return !!(i && i.value.trim()) || !!document.querySelector('.fixed [role="dialog"], [data-modal]'); };
+  /** reload only once the new version is downloaded on the phone (else the old copy would open again) */
+  async function reloadFresh(build) {
+    const sw = navigator.serviceWorker;
+    try {
+      if (sw && sw.controller && !(await caches.has(`pk-app-${build}`))) {
+        const r = await sw.getRegistration();
+        const ready = new Promise((ok) => { sw.addEventListener('controllerchange', ok, { once: true }); setTimeout(ok, 25000); });
+        if (r) r.update().catch(() => {});
+        await ready;
+      }
+    } catch (e) { /* no cache API — plain reload */ }
+    location.reload();
+  }
+  let fresh = '';
+  async function checkUpdate(force) {
+    if (shown || !mine || (!force && Date.now() - lastCheck < 15000)) return;
     lastCheck = Date.now();
     try {
+      if (navigator.serviceWorker) navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => {});
       const t = await (await fetch(`pk-build.js?ts=${Date.now()}`, { cache: 'no-store' })).text();
       const m = t.match(/PK_BUILD\s*=\s*'([^']+)'/);
-      if (m && m[1] !== mine) banner();
+      if (m && m[1] !== mine) {
+        let tried = ''; try { tried = sessionStorage.getItem('pk.autoreload') || ''; } catch (e) { /* storage off */ }
+        if (Date.now() - T0 < 45000 && !busy() && tried !== m[1]) { try { sessionStorage.setItem('pk.autoreload', m[1]); } catch (e) { /* storage off */ } reloadFresh(m[1]); return; }
+        fresh = m[1]; banner();
+      }
     } catch (e) { /* offline — try later */ }
   }
   function banner() {
@@ -102,9 +125,11 @@
     b.innerHTML = `<div class="min-w-0 mr-auto"><div class="font-semibold">🆕 Naya update aaya hai</div><div class="text-xs text-white/70">Reload karte hi naye features chalenge</div></div>
       <button type="button" data-pk-reload class="flex-none min-h-[40px] px-4 rounded-xl bg-white text-slate-900 font-bold">↻ Reload</button>`;
     document.body.appendChild(b);
-    b.querySelector('[data-pk-reload]').onclick = () => location.reload();
+    b.querySelector('[data-pk-reload]').onclick = (ev) => { ev.currentTarget.textContent = '… ho raha hai'; ev.currentTarget.disabled = true; reloadFresh(fresh); };
   }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
-  setInterval(checkUpdate, 5 * 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(true); });
+  window.addEventListener('focus', () => checkUpdate());
+  setTimeout(() => checkUpdate(true), 2500);
+  setInterval(checkUpdate, 2 * 60000);
   PK.checkUpdate = checkUpdate;
 })(window.PK);
