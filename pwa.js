@@ -1,6 +1,6 @@
 /* =====================================================================
    Pree Khata — pwa.js (v10): install as an app on Android, iPhone and computer.
-   • Android: one tap downloads the real app file (download/pree-khata.apk, signed by Pree Import Export Co)
+   • Android: one tap downloads the real app file (download/pree-khata.apk, package in.preetech.khata, signed by Pree Tech Software Solution)
      + install steps. (Chrome's own "Install" box stays available as a no-file option.)
    • iPhone / iPad: Apple allows no install button, so a step-by-step guide (Share → Add to Home Screen).
    • Shown on the login page; hidden when it is already open as the installed app.
@@ -85,7 +85,7 @@
     return m;
   }
 
-  /* v10.3: real Android app (APK, signed by Pree Import Export Co) — one tap downloads it */
+  /* v10.3: real Android app (APK, package in.preetech.khata, signed by Pree Tech Software Solution) — one tap downloads it */
   P.APK = 'download/pree-khata.apk';
   function apkGuide() {
     const link = `${location.origin}/${P.APK}`;
