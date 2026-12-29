@@ -20,7 +20,9 @@
     const s = PK.state.speak || {}, c = PK.client ? PK.client() : null;
     const rate = c && c.speak_rate !== undefined && c.speak_rate !== null && c.speak_rate !== '' ? Number(c.speak_rate) : Number(s.rate ?? 0.05);
     const gst = Number(s.gst ?? 18);
-    return { master: !!s.enabled, shopOn: !!c && c.speak_enabled !== false, rate, gst, fee: Math.round(rate * (1 + gst / 100) * 10000) / 10000, greeting: s.greeting || '', shop: c };
+    const voice = String(s.voice || 'device'), premium = voice.startsWith('sarvam:');   // v48: Super Admin picks the voice
+    const r = premium ? Number(s.premiumRate ?? 0.10) : rate;
+    return { master: !!s.enabled, shopOn: !!c && c.speak_enabled !== false, rate: r, gst, fee: Math.round(r * (1 + gst / 100) * 10000) / 10000, greeting: s.greeting || '', shop: c, voice, premium };
   };
   V.supported = () => !!synth();
   /** Speaking can be used in the chat now (master ON + shop ON + browser can speak) */
@@ -30,7 +32,10 @@
   V.setMuted = (on) => { try { localStorage.setItem(muteKey(), on ? '1' : '0'); } catch (e) { /* storage blocked */ } if (on) V.stop(); PK.emit('voice:changed'); };
   V.on = () => V.available() && !V.muted() && !stopped;
   V.stoppedReason = () => stopped;
-  V.stop = () => { const s = synth(); if (s) { try { s.cancel(); } catch (e) { /* ignore */ } } };
+  let player = null;   // v48: one <audio> for Sarvam voices (unlocked by the login tap)
+  const audioEl = () => { if (!player && typeof Audio !== 'undefined') player = new Audio(); return player; };
+  V.stop = () => { const s = synth(); if (s) { try { s.cancel(); } catch (e) { /* ignore */ } } if (player) { try { player.pause(); } catch (e) { /* ignore */ } } };
+  const playB64 = (b64) => { const a = audioEl(); if (!a) return false; V.stop(); a.src = `data:audio/wav;base64,${b64}`; a.play().catch(() => {}); return true; };
 
   /* ---------- voice ---------- */
   let voice = null;
@@ -56,6 +61,7 @@
     const s = synth(); if (!s) return;
     try { s.cancel(); const u = new window.SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'hi-IN'; s.speak(u); if (s.resume) s.resume(); } catch (e) { /* ignore */ }
     pickVoice();
+    try { const a = audioEl(); if (a) { a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='; a.play().catch(() => {}); } } catch (e) { /* ignore */ }
   };
 
   /** Text → something pleasant to hear: no emojis / symbols, ₹ → rupaye, short. */
@@ -88,6 +94,17 @@
     if (charge && !admin && k.fee > 0 && k.shop && k.shop.wallet_balance !== undefined && Number(k.shop.wallet_balance) < k.fee) {
       stopped = 'wallet'; notice('🔇 AI wallet mein balance khatam — bolna band. Recharge ke liye Pree Khata team se sampark kariye.'); PK.emit('voice:changed'); return false;
     }
+    if (k.premium) {   // v48: natural Sarvam voice — the server makes the audio and charges once
+      try {
+        const g = (V.VOICES.find((x) => x[0] === k.voice) || [])[2];
+        const r = await PK.api('ai-chat', { action: 'speak', voice: k.voice, client_id: k.shop ? String(k.shop.id) : undefined, text: (g === 'f' ? fem(t) : t).slice(0, 400), greet: charge ? undefined : true });
+        if (r && r.audio) { playB64(r.audio); if (r.balance !== null && r.balance !== undefined && k.shop && PK.updateClientLocal) PK.updateClientLocal(k.shop.id, { wallet_balance: r.balance }); return true; }
+        // no Sarvam key / Sarvam down → phone voice (normal charge below)
+      } catch (e) {
+        if (e.code === 'WALLET_EMPTY') { stopped = 'wallet'; if (k.shop && PK.updateClientLocal) PK.updateClientLocal(k.shop.id, { wallet_balance: 0 }); notice(`🔇 ${e.message}`); PK.emit('voice:changed'); return false; }
+        if (e.code === 'SPEAK_OFF') { stopped = 'off'; notice(`🔇 ${e.message}`); PK.emit('voice:changed'); return false; }
+      }
+    }
     utter(t);
     if (!charge || admin) return true;
     try {
@@ -115,9 +132,20 @@
   V.greetOnce = () => {
     let armed = false; try { armed = sessionStorage.getItem(GKEY) === '1'; sessionStorage.removeItem(GKEY); } catch (e) { armed = false; }
     if (!armed || PK.isAdmin() || !V.on()) return false;
-    setTimeout(() => utter(V.clean(V.greetingText())), 250);
+    setTimeout(() => { if (V.cfg().premium) V.say(V.greetingText(), { charge: false }); else utter(V.clean(V.greetingText())); }, 250);
     return true;
   };
   /** Super Admin preview (free) */
-  V.preview = (text) => { if (!synth()) return PK.toast('Is browser mein bolne ki suvidha (speech) nahi hai', 'warn'); pickVoice(); utter(V.clean(text)); };
+  V.preview = async (text, voice) => {
+    const v = voice || V.cfg().voice;
+    if (String(v).startsWith('sarvam:')) {
+      try { const g = (V.VOICES.find((x) => x[0] === v) || [])[2]; const r = await PK.api('ai-chat', { action: 'speak', voice: v, preview: true, text: (g === 'f' ? fem(V.clean(text)) : V.clean(text)).slice(0, 300) }); if (r && r.audio) { audioEl(); playB64(r.audio); return; } PK.toast(r && r.error ? `${r.error} — phone ki awaaz se suna rahe hain` : 'Sarvam awaaz nahi chali', 'warn'); }
+      catch (e) { PK.toast(e.message, 'error'); return; }
+    }
+    if (!synth()) return PK.toast('Is browser mein bolne ki suvidha (speech) nahi hai', 'warn'); pickVoice(); utter(V.clean(text));
+  };
+  /** v48: voices the Super Admin can pick (Sarvam Bulbul v3) */
+  V.VOICES = [['device', 'Phone / computer ki apni awaaz', 'free'],
+    ['sarvam:shubh', 'Shubh — aadmi (male)', 'm'], ['sarvam:aditya', 'Aditya — aadmi (male)', 'm'], ['sarvam:rahul', 'Rahul — aadmi (male)', 'm'], ['sarvam:kabir', 'Kabir — aadmi (male)', 'm'], ['sarvam:amit', 'Amit — aadmi (male)', 'm'], ['sarvam:varun', 'Varun — aadmi (male)', 'm'],
+    ['sarvam:priya', 'Priya — mahila (female)', 'f'], ['sarvam:neha', 'Neha — mahila (female)', 'f'], ['sarvam:simran', 'Simran — mahila (female)', 'f'], ['sarvam:ishita', 'Ishita — mahila (female)', 'f'], ['sarvam:shreya', 'Shreya — mahila (female)', 'f'], ['sarvam:kavya', 'Kavya — mahila (female)', 'f']];
 })(window.PK);

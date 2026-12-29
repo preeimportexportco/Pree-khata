@@ -275,12 +275,46 @@ export function walletEmptyError(w) {
 export const aiOffError = () => Object.assign(new HttpError(403, 'Is shop ke liye AI chat / mic band hai (Super Admin). Likhkar bhejiye — offline parser chalega.'), { code: 'AI_OFF_CLIENT' });
 
 /** v8: charge one spoken reply. Super Admin's own use is free. */
+// v48: natural Indian voices (Sarvam Bulbul v3) — chosen by Super Admin (app_settings.speak_voice)
+export const SARVAM_VOICES = { shubh: 'm', aditya: 'm', rahul: 'm', kabir: 'm', amit: 'm', varun: 'm', priya: 'f', neha: 'f', simran: 'f', ishita: 'f', shreya: 'f', kavya: 'f' };
+const TTS_RS_PER_CHAR = 30 / 10000;   // Bulbul v3 list price (Dec 2026)
+async function sarvamTTS(key, speaker, text) {
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000);
+  try {
+    const r = await fetch('https://api.sarvam.ai/text-to-speech', { method: 'POST', signal: ctl.signal, headers: { 'api-subscription-key': key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, target_language_code: 'hi-IN', speaker, model: 'bulbul:v3', pace: 1.05, speech_sample_rate: 16000 }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !Array.isArray(j.audios) || !j.audios[0]) throw new Error((j.error && (j.error.message || j.error)) || j.message || `Sarvam voice error ${r.status}`);
+    return j.audios[0];
+  } catch (e) { throw new Error(e.name === 'AbortError' ? 'Sarvam voice ne time par jawab nahi diya' : e.message); }
+  finally { clearTimeout(timer); }
+}
 async function speak(caller, body) {
   const sb = serviceClient();
-  const client = await resolveShop(sb, caller, body);
-  if (caller.profile.role === 'admin') return { ok: true, fee: 0, free: true };
-  const { data, error } = await sb.rpc('pk_wallet_charge_speak', { p_client: String(client.id), p_user: caller.user.id,
-    p_by: `${(caller.profile.display_name || '').trim() || caller.profile.login_id}`, p_note: `Speak: ${clip(body.text, 80)}` });
+  const admin = caller.profile.role === 'admin';
+  const voice = String(body.voice || '');
+  const premium = voice.startsWith('sarvam:');
+  const text = clip(body.text, premium ? 400 : 120);
+  const free = admin || body.preview === true || body.greet === true;
+  if (body.preview === true && !admin) throw new HttpError(403, 'Sirf Super Admin');
+  const client = admin && !body.client_id ? null : await resolveShop(sb, caller, body);
+  let audio = null;
+  if (premium) {
+    const spk = voice.slice(7);
+    if (!SARVAM_VOICES[spk]) throw new HttpError(400, 'Yeh awaaz nahi mili');
+    if (!text) throw new HttpError(400, 'text required');
+    const setup = await loadSetup(sb), p = setup.providers.sarvam;
+    if (!p || !p.key || p.enabled === false) return { ok: false, fallback: true, error: 'Sarvam key set nahi hai (AI Setup keys)' };
+    try { audio = await sarvamTTS(p.key, spk, body.greet === true ? text.slice(0, 160) : text); }
+    catch (e) { return { ok: false, fallback: true, error: e.message }; }
+    const inr = Math.round(text.length * TTS_RS_PER_CHAR * 1e6) / 1e6;
+    logUsageCost(sb, { clientId: client ? client.id : null, userId: caller.user.id, userName: caller.profile.display_name || caller.profile.login_id, note: `Speak (${spk}): ${text.slice(0, 80)}`,
+      kind: 'speak', model: 'sarvam bulbul:v3', cost: { inr, usd: inr / 86, rate: { in: 0, audio: 0, out: 0, cache: 0 }, usd_inr: 86 }, free }).catch(() => {});
+  }
+  if (free || !client) return { ok: true, fee: 0, free: true, audio };
+  const args = { p_client: String(client.id), p_user: caller.user.id, p_by: `${(caller.profile.display_name || '').trim() || caller.profile.login_id}`, p_note: `Speak${premium ? ' (premium voice)' : ''}: ${clip(text, 80)}` };
+  let { data, error } = await sb.rpc('pk_wallet_charge_speak', premium ? { ...args, p_premium: true } : args);
+  if (error && premium && /p_premium|function|schema cache/i.test(error.message)) ({ data, error } = await sb.rpc('pk_wallet_charge_speak', args));   // before v25 SQL
   if (error) {
     if (/WALLET_EMPTY/.test(error.message)) throw Object.assign(new HttpError(402, `AI wallet mein balance khatam (₹${(Number(client.wallet_balance) || 0).toFixed(2)}) — bolna band. Pree Khata team se recharge karaiye.`), { code: 'WALLET_EMPTY' });
     if (/SPEAK_OFF/.test(error.message)) throw Object.assign(new HttpError(403, 'AI Speaking band hai (Super Admin).'), { code: 'SPEAK_OFF' });
@@ -288,7 +322,7 @@ async function speak(caller, body) {
     throw new HttpError(500, error.message);
   }
   if (data && data.balance !== undefined && data.balance !== null) await walletLow(sb, client, Number(data.balance), WALLET_LOW_AT);
-  return { ok: true, fee: Number(data && data.fee) || 0, balance: data ? Number(data.balance) : null };
+  return { ok: true, fee: Number(data && data.fee) || 0, balance: data ? Number(data.balance) : null, audio };
 }
 
 export default handler(async (req, body) => {

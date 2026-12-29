@@ -12,7 +12,7 @@
   /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
      loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
      1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
-  const BUILD = '47';
+  const BUILD = '48';
   if (window.PK_BUILD !== BUILD) {
     try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
   }
@@ -171,6 +171,16 @@
               <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">GST %</span><input name="gst" type="number" min="0" max="28" step="0.01" class="${PK.cls.input}" value="${esc(num(sp.gst))}"></label>
               <div class="text-sm pb-3" data-fee>= <b>₹${spFee({})}</b> / jawab</div>
               <button class="${PK.cls.btn} bg-wa text-white hover:bg-wa-dark" ${v8 ? '' : 'disabled'}>Save charge</button>
+            </form>
+            <form id="ad-voice" class="rounded-xl border border-slate-200 p-3 space-y-2">
+              <div class="font-semibold">🗣️ AI ki awaaz</div>
+              <div class="grid gap-2 sm:grid-cols-[1fr_auto_auto] items-end">
+                <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Awaaz chuniye</span>
+                  <select name="voice" class="${PK.cls.input}">${(PK.voice ? PK.voice.VOICES : [['device', 'Phone ki awaaz', 'free']]).map(([v, l, g]) => `<option value="${v}" ${String(sp.voice || 'device') === v ? 'selected' : ''}>${esc(l)}${g === 'free' ? ' — free' : ' — natural (Sarvam)'}</option>`).join('')}</select></label>
+                <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Natural awaaz ₹ / jawab</span><input name="prate" type="number" min="0" step="0.01" class="${PK.cls.input} sm:w-32" value="${esc(num(sp.premiumRate ?? 0.10))}"></label>
+                <div class="flex gap-2"><button type="button" data-voice-play class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 h-12">▶ Suniye</button><button class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark h-12" ${sp.v25 ? '' : 'disabled title="Pehle supabase/v25-upgrade.sql chalaiye"'}>Save</button></div>
+              </div>
+              <p class="text-xs text-slate-500" data-voice-note></p>
             </form>
             <form id="ad-greet" class="space-y-2">
               <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Hindi login greeting <span class="font-normal">({name} = user ka naam, {shop} = dukaan)</span></span>
@@ -361,6 +371,21 @@
         const rate = Math.max(0, num(rf.elements.rate.value)), gst = Math.min(28, Math.max(0, num(rf.elements.gst.value)));
         if (!(await saveSettings({ speak_rate: rate, speak_gst: gst }, 'Speaking charge save ho gaya'))) return;
         PK.state.speak = { ...sp, rate, gst }; PK.show('admin');
+      };
+      const vf = $('#ad-voice');
+      const vNote = () => {
+        const v = vf.elements.voice.value, pr = Math.max(0, num(vf.elements.prate.value)), g = num(sp.gst);
+        vf.querySelector('[data-voice-note]').innerHTML = v === 'device'
+          ? 'Phone / computer ki apni awaaz — <b>koi extra kharcha nahi</b>. Har phone par awaaz alag ho sakti hai (zyada-tar phone par mahila awaaz).'
+          : `Sarvam ki natural Indian awaaz — sab phones par ek jaisi. <b>Aapka kharcha</b> ≈ ₹0.003 per akshar (aam jawab ≈ ₹0.03–0.10). <b>Client se</b> ₹${Math.round(pr * (1 + g / 100) * 10000) / 10000} / jawab (GST ke saath). Sarvam key AI Setup keys mein honi chahiye — na ho to phone ki awaaz chalegi.`;
+      };
+      vf.addEventListener('input', vNote); vf.addEventListener('change', vNote); vNote();
+      vf.querySelector('[data-voice-play]').onclick = () => PK.voice && PK.voice.preview('Namaste! Ramesh ji ka bill ban gaya hai. Kul teen hazaar do sau rupaye. Save kar doon?', vf.elements.voice.value);
+      vf.onsubmit = async (e) => {
+        e.preventDefault();
+        const voice = vf.elements.voice.value, premiumRate = Math.max(0, num(vf.elements.prate.value));
+        if (!(await saveSettings({ speak_voice: voice, speak_premium_rate: premiumRate }, 'Awaaz save ho gayi — sab clients par lagegi'))) return;
+        PK.state.speak = { ...sp, voice, premiumRate }; PK.emit('voice:changed'); PK.show('admin');
       };
       const gf = $('#ad-greet');
       gf.querySelector('[data-greet-play]').onclick = () => PK.voice && PK.voice.preview(PK.voice.greetingText(gf.elements.g.value.trim() || PK.voice.DEFAULT_GREETING).replace(/^Namaste\s*!/, 'Namaste Preetam!'));
