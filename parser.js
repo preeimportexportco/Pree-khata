@@ -203,6 +203,15 @@
       }
       out.push({ w: String(val), num: val }); i = j - 1;
     }
+    // v47: voice typing sometimes writes the same quantity twice ("chhah pad six aquarium filter", "teen three bottle")
+    // → one quantity. Not when it is clearly a price ("10 piece 10 ka", "5 bori 5 rupaye").
+    const PRICEW = new Set(['ka', 'ki', 'ke', 'wala', 'wali', 'wale', 'rs', 'rupaye', 'rupay', 'rupees', 'rupiya', 'rate', '@', 'per']);
+    for (let i = 0; i < out.length - 1; i++) {
+      if (out[i].num === undefined) continue;
+      const nx = out[i + 1], nx2 = out[i + 2], after = (k) => (out[k] ? out[k].w : '');
+      if (nx.num !== undefined && nx.num === out[i].num && !PRICEW.has(after(i + 2))) { out.splice(i + 1, 1); continue; }
+      if (nx2 && nx.num === undefined && nx.w.length <= 4 && !unitOf(nx.w) && !PRICEW.has(nx.w) && nx2.num === out[i].num && !PRICEW.has(after(i + 3))) out.splice(i + 1, 2);
+    }
     return out;
   }
 
@@ -254,6 +263,16 @@
           const m = P.matchParty(cand, parties);
           if (m.match && m.score >= 0.88) { span = { from: i, to: i + cand.split(' ').length - 1, name: cand }; break; }
         }
+      }
+    }
+    // v47: "… chhah aquarium filter Nitin ko di" — words right after a quantity are goods, not the party name
+    if (span && ['ko', 'ne', 'se'].includes(toks[span.to].w) && span.to - span.from >= 2 && span.from > 0 && toks[span.from - 1].num !== undefined) {
+      const full = P.matchParty(span.name, parties);
+      if (!(full.match && full.score >= 0.88)) {
+        const last = span.to - 1;
+        let from = last;
+        if (last - 1 >= span.from) { const m2 = P.matchParty(`${toks[last - 1].w} ${toks[last].w}`, parties); if (m2.match && m2.score >= 0.88) from = last - 1; }
+        span = { from, to: span.to, name: toks.slice(from, last + 1).map((t) => t.w).join(' ') };
       }
     }
     if (span) {

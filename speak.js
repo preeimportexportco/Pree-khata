@@ -37,10 +37,18 @@
   const pickVoice = () => {
     const s = synth(); if (!s) return null;
     const vs = s.getVoices() || [];
-    voice = vs.find((v) => /hi[-_]IN/i.test(v.lang) && /google/i.test(v.name)) || vs.find((v) => /hi[-_]IN/i.test(v.lang)) || vs.find((v) => /^hi/i.test(v.lang))
-      || vs.find((v) => /en[-_]IN/i.test(v.lang)) || null;
+    // v47: a male Hindi voice first when the phone / PC has one (Edge: Madhur, Hemant…) — the replies are written as a man speaks
+    const hi = vs.filter((v) => /^hi/i.test(v.lang));
+    voice = hi.find((v) => MALE.test(v.name) && /natural|online|neural/i.test(v.name)) || hi.find((v) => MALE.test(v.name))
+      || hi.find((v) => /google/i.test(v.name)) || hi[0] || vs.find((v) => /en[-_]IN/i.test(v.lang)) || null;
     return voice;
   };
+  const MALE = /madhur|hemant|prabhat|ravi|arjun|aarav|male|\bman\b/i;
+  /** v47: most phones only have a woman's Hindi voice → say "kar dungi", not "kar dunga" (screen text stays as it is) */
+  const fem = (t) => t
+    .replace(/\b(\w+)(unga|oonga)\b/gi, (m, a, b) => a + (b.toLowerCase() === 'unga' ? 'ungi' : 'oongi'))
+    .replace(/\b(sakta|raha|gaya|chuka|chahta|deta|karta|leta|samjha|bola|aaya|bataata|batata|dekhta|sunta)\s+(hoon|hun|hu|tha)\b/gi, (m, v, h) => `${{ gaya: 'gayi', samjha: 'samjhi', bola: 'boli', aaya: 'aayi' }[v.toLowerCase()] || v.replace(/a$/i, 'i')} ${h}`);
+  V.voiceIsMale = () => !!(voice && MALE.test(voice.name));
   if (synth()) { pickVoice(); try { synth().addEventListener('voiceschanged', pickVoice); } catch (e) { synth().onvoiceschanged = pickVoice; } }
 
   /** Call inside a click (Login button): mobile browsers only allow speech that starts from a tap. */
@@ -62,7 +70,7 @@
 
   const utter = (text) => {
     const s = synth(); if (!s || !text) return;
-    const u = new window.SpeechSynthesisUtterance(text);
+    const u = new window.SpeechSynthesisUtterance(voice && MALE.test(voice.name) ? text : fem(text));
     u.lang = (voice && voice.lang) || 'hi-IN'; if (voice) u.voice = voice;
     u.rate = 1; u.pitch = 1;
     try { s.cancel(); s.speak(u); if (s.resume) s.resume(); } catch (e) { /* ignore */ }
