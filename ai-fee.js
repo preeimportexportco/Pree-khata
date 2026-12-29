@@ -83,7 +83,7 @@
   /* ------------------------------------------------------------------
      Super Admin → "AI Fee" tab
      ------------------------------------------------------------------ */
-  const F = { q: '', client: 'all', kind: 'all', charged: 'all', range: '30', from: '', to: '', rows: 50, open: new Set(), tokOpen: new Set() };
+  const F = { q: '', client: 'all', kind: 'all', charged: 'all', range: '30', from: '', to: '', rows: 50, open: new Set(), tokOpen: new Set(), tab: 'summary' };
   /** admin cost lines of one call (exact tokens × the rate stored with the call) */
   function costLines(u) {
     const ri = num(u.rate_in), ra = num(u.rate_audio), rc = num(u.rate_cache), ro = num(u.rate_out);
@@ -254,6 +254,8 @@
           <span class="ml-auto text-sm whitespace-nowrap"><b class="text-red-700">${money(o.cost)}</b> kharcha · <b class="${o.pre - o.cost >= 0 ? 'text-emerald-700' : 'text-red-700'}">${money(o.pre - o.cost)}</b> kamai</span>
         </summary>
         <div class="px-3 pb-3 space-y-3">
+          ${sid !== '_admin' && byId[sid] ? `<div class="flex flex-wrap items-center gap-2 text-xs text-slate-600">Charge: chat ${onOff(sw(byId[sid]).chat)} voice ${onOff(sw(byId[sid]).voice)} token ${onOff(sw(byId[sid]).token)} service ${sw(byId[sid]).service ? `₹${esc(sw(byId[sid]).rate)}` : 'OFF'}
+            <button type="button" data-afedit="${esc(sid)}" class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark ml-auto">Charge badlo</button></div>` : ''}
           ${stats(o)}
           <div class="space-y-2">${users.map((us) => `<div class="rounded-lg bg-slate-50 border border-slate-100 p-2.5 space-y-2">
             <div class="flex flex-wrap items-center gap-2"><span class="font-semibold">👤 ${esc(us.name)}</span>${Object.entries(us.ai).map(([pv, a]) => pBadge(pv, a.n)).join('')}</div>
@@ -273,39 +275,66 @@
         <div class="space-y-2"><div class="font-bold">Shop aur login ke hisaab se <span class="text-xs font-semibold text-slate-500">(shop par dabaiye → har login)</span></div>${shopCards}</div>`
         : '<p class="text-sm text-slate-500 py-4 text-center">Is time mein koi AI call nahi hua.</p>'}
       </section>`;
-    box.innerHTML = `<div class="space-y-4">
-      ${simpleBox}
-      ${tokenBox}
-      <details class="rounded-2xl border border-slate-200 bg-slate-50/50" data-af-more ${F.more ? 'open' : ''}><summary class="cursor-pointer select-none px-4 py-3 font-semibold min-h-[48px] flex items-center">📊 Poori report dekho — har client, har call ka hisaab, Google price list</summary>
-      <div class="space-y-4 p-3 sm:p-4 pt-0">
+    // v44: one filter bar + 4 tabs (Summary · Shop-wise · Har call · Charge & rates) — was one long page
+    const TABS = [['summary', '📊 Summary'], ['shops', '🏪 Shop-wise'], ['calls', '🧾 Har call'], ['settings', '⚙️ Charge & rates']];
+    if (!TABS.some(([k]) => k === F.tab)) F.tab = 'summary';
+    const per1kTxt = (o) => (per1k(o) ? `≈ ${rs4(per1k(o))} / 1,000 tokens` : '');
+    const loss = mg < -0.005;
+    const suggest = (cost) => Math.max(0.05, Math.ceil(cost * 2 * 100) / 100);   // ~2× of AI cost, before GST
+    const sumTab = `<div class="space-y-4">
+        <div class="grid gap-3 sm:grid-cols-3">
+          ${kpi('AI ka kharcha (aap dete hain)', money(T.cost), `${nf(T.n)} AI calls · chat ${nf(T.chat)} · voice ${nf(T.voice)}`, 'text-red-700')}
+          ${kpi('Client se liya (bina GST)', money(T.pre), `GST ke saath ${money(T.paid)} wallet se kata`)}
+          ${kpi(loss ? 'Nuksaan' : 'Aapki kamai', money(Math.abs(mg)), T.pre ? `${Math.round((mg / Math.max(T.pre, 1e-9)) * 100)}% margin` : 'abhi koi charge nahi liya', loss ? 'text-red-700' : 'text-emerald-700')}
+        </div>
+        <div class="rounded-xl p-3 text-sm ${loss ? 'bg-red-50 border border-red-200 text-red-900' : 'bg-emerald-50 border border-emerald-200 text-emerald-900'}">
+          ${loss ? `<b>⚠ Abhi nuksaan ho raha hai.</b> AI ka kharcha (${money(T.cost)}) client charge (${money(T.pre)}) se zyada hai. Neeche “Sujhav” wala charge lagaiye — <button type="button" data-aftab="settings" class="underline font-semibold">Charge & rates</button> mein shop ka <b>Edit</b> dabaiye.`
+            : `<b>👍 Sab theek.</b> Har ₹1 AI kharche par aap ${T.cost ? money(T.pre / T.cost) : '—'} le rahe hain.`}
+        </div>
+        <section class="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 space-y-2">
+          <div class="font-head text-lg font-bold">Ek kaam ka hisaab <span class="text-sm font-semibold text-slate-500">(average · ${one ? esc(one.business_name) : 'zyada-tar shops ki setting'})</span></div>
+          ${simple.map((r) => `<div class="rounded-xl border border-slate-200 p-3 grid gap-2 grid-cols-2 sm:grid-cols-5 items-center">
+            <div class="col-span-2 sm:col-span-1"><div class="font-bold">${r.title}</div><div class="text-xs text-slate-500">${esc(r.hint)} · ${nf(r.a.n)} baar</div></div>
+            <div><div class="text-[11px] font-semibold text-slate-500">AI leta hai</div><div class="font-extrabold text-red-700">${r.a.n ? money(r.a.cost) : '—'}</div></div>
+            <div><div class="text-[11px] font-semibold text-slate-500">Client deta hai</div><div class="font-extrabold">${r.on ? (r.a.n ? money(r.charge) : '—') : '<span class="text-slate-400">Free</span>'}</div>${r.on ? '<div class="text-[10px] text-slate-500">GST ke saath</div>' : ''}</div>
+            <div><div class="text-[11px] font-semibold text-slate-500">Kamai</div><div class="font-extrabold ${r.earn >= 0 ? 'text-emerald-700' : 'text-red-700'}">${r.a.n ? money(r.earn) : '—'}</div></div>
+            <div><div class="text-[11px] font-semibold text-slate-500">Sujhav (bina GST)</div><div class="font-extrabold text-wa-dark">${r.a.n ? money(suggest(r.a.cost)) : '—'}</div><div class="text-[10px] text-slate-500">≈ AI kharche ka 2×</div></div>
+          </div>`).join('')}
+          ${simple.some((r) => r.a.n && r.p27 > r.a.cost * 1.2) ? `<p class="text-xs text-amber-800">⚠ 1 Jan 2027 se Google ka rate badh raha hai: ${simple.filter((r) => r.a.n).map((r) => `${r.kind === 'chat' ? 'chat' : 'voice'} ≈ ${money(r.p27)}`).join(' · ')}. “Token cost” ON hai to client ka charge apne aap badhega.</p>` : ''}
+        </section>
+        <section class="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 space-y-2">
+          <div class="font-head text-lg font-bold">Kaunsa AI kitna leta hai</div>
+          ${Object.keys(PROV).length ? Object.entries(PROV).sort((a, b) => b[1].cost - a[1].cost).map(([pv, o]) => `<div class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-slate-200 p-3">
+            ${pBadge(pv)}<span class="text-sm">${nf(o.n)} calls</span><span class="text-sm">kharcha <b class="text-red-700">${money(o.cost)}</b></span>
+            <span class="text-sm">ek call ≈ <b>${o.n ? money(o.cost / o.n) : '—'}</b></span><span class="text-sm">liya <b>${money(o.pre)}</b></span>
+            <span class="text-sm ml-auto">kamai <b class="${o.pre - o.cost >= 0 ? 'text-emerald-700' : 'text-red-700'}">${money(o.pre - o.cost)}</b></span></div>`).join('') : '<p class="text-sm text-slate-500">Koi AI call nahi.</p>'}
+          <p class="text-xs text-slate-500">Sarvam Gemini se kaafi sasta hai. AI Setup keys mein main AI chun sakte hain.</p>
+        </section>
+        ${list.length ? `<details class="rounded-2xl border border-slate-200 bg-white"><summary class="cursor-pointer select-none px-4 py-3 font-semibold min-h-[48px] flex items-center">🔢 Tokens ka detail (technical)</summary>
+          <div class="px-3 pb-3 space-y-3 text-sm">
+            <p class="text-xs text-slate-500"><b>Call</b> = ek baar AI se kaam karwana (ek message ya ek voice note). <b>Token</b> = text ka chhota tukda (≈ 3–4 akshar) — AI isi par paisa leta hai. <b>Input</b> = jo hum bhejte hain (message + shop ki item/party list), <b>Output</b> = AI ka jawab.</p>
+            <div class="rounded-xl border border-slate-200 p-3 bg-slate-50/60"><div class="font-bold mb-1">Sab milake</div>${stats(ALL, true)}</div>
+            ${Object.entries(PROV).map(([pv, o]) => `<div class="rounded-xl border border-slate-200 p-3"><div class="flex flex-wrap items-center gap-2 mb-1">${pBadge(pv)}<span class="text-xs text-slate-500">${per1kTxt(o)}${o.sec ? ` · ≈ ${rs4((o.vcost / o.sec) * 60)} / voice minute` : ''}</span></div>${stats(o)}</div>`).join('')}
+          </div></details>` : ''}
+      </div>`;
+    const shopTab = `<div class="space-y-2">
+        <div class="flex flex-wrap items-center gap-2"><p class="text-sm text-slate-500 flex-1">Har shop ka AI kharcha aur kamai · shop par dabaiye → har login ka hisaab</p>
+          <button type="button" data-tok-csv class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">⬇ Excel (CSV)</button></div>
+        ${shopCards || '<p class="text-sm text-slate-500 py-4 text-center">Is time mein koi AI call nahi hua.</p>'}
+      </div>`;
+    const callsTab = `<div class="space-y-3">
       <section class="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
-        <div class="font-head text-lg font-bold">Customer-wise AI usage report</div>
+        <div class="font-head text-lg font-bold">Har AI call ka hisaab</div>
         <div class="text-sm text-slate-600 mt-1">${nf(T.n)} AI calls match the current filter · chat ${nf(T.chat)} · voice ${nf(T.voice)} · <b>${rs(T.paid)}</b> billed (GST ₹${esc(r2(T.gst))}) · admin cost <b class="text-red-700">${rs(T.cost)}</b> (${usd(T.usd)})</div>
         <div class="text-sm text-slate-600">AI tokens: <b>${nf(T.tok)}</b> across ${nf(T.n)} calls ≈ ${rs(T.cost)} (${usd(T.usd)}) · margin (bina GST): <b class="${mg >= 0 ? 'text-emerald-700' : 'text-red-700'}">${rs(mg)}</b>${T.short > 0 ? ` · wallet khatam hone se kam kata: ${rs(T.short)}` : ''}
           · <button type="button" data-af-csv class="underline text-wa-dark">Vendor cost report (CSV)</button> · <button type="button" data-af-json class="underline text-wa-dark">JSON</button></div>
       </section>
       <div class="flex flex-wrap gap-2 items-end">
         <input data-af="q" class="${PK.cls.input} !h-10 flex-1 min-w-[180px]" placeholder="Search client, user, message, model…" value="${esc(F.q)}">
-        <select data-af="client" class="${PK.cls.input} !h-10 !w-auto"><option value="all">Sab clients</option>${clients.map((c) => `<option value="${esc(c.id)}" ${String(c.id) === F.client ? 'selected' : ''}>${esc(c.business_name)}</option>`).join('')}</select>
         <select data-af="kind" class="${PK.cls.input} !h-10 !w-auto">${[['all', 'Chat + Voice'], ['chat', 'Chat'], ['transcribe', 'Voice → text']].map(([v, l]) => `<option value="${v}" ${F.kind === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <select data-af="charged" class="${PK.cls.input} !h-10 !w-auto">${[['all', 'Charged + free'], ['charged', 'Charged'], ['free', 'Free']].map(([v, l]) => `<option value="${v}" ${F.charged === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-        <select data-af="range" class="${PK.cls.input} !h-10 !w-auto">${[['1', 'Aaj (24 ghante)'], ['7', '7 din'], ['30', '30 din'], ['90', '90 din'], ['all', 'All time'], ['custom', 'Dates…']].map(([v, l]) => `<option value="${v}" ${F.range === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-        ${F.range === 'custom' ? `<input type="date" data-af="from" class="${PK.cls.input} !h-10 !w-auto" value="${esc(F.from)}"><input type="date" data-af="to" class="${PK.cls.input} !h-10 !w-auto" value="${esc(F.to)}">` : ''}
         <select data-af="rows" class="${PK.cls.input} !h-10 !w-auto">${[50, 100, 200, 500].map((n) => `<option value="${n}" ${F.rows === n ? 'selected' : ''}>${n} rows</option>`).join('')}</select>
       </div>
-      <section class="rounded-2xl border border-slate-200 bg-white overflow-x-auto">
-        <table class="w-full text-sm min-w-[980px]"><thead><tr class="border-b border-slate-200 bg-slate-50">${th('Client')}${th('Calls', 'text-right')}${th('Tokens', 'text-right')}${th('Admin cost', 'text-right')}${th('Charge (bina GST)', 'text-right')}${th('GST', 'text-right')}${th('Client ne diya', 'text-right')}${th('Margin', 'text-right')}${th('Switches')}${th('')}</tr></thead>
-        <tbody>${clients.filter((c) => F.client === 'all' || String(c.id) === F.client).map((c) => { const p = per[String(c.id)] || { n: 0, chat: 0, voice: 0, tok: 0, usd: 0, cost: 0, pre: 0, gst: 0, paid: 0 }, s = sw(c), k = p.pre - p.cost; return `<tr class="border-b border-slate-100">
-          <td class="${td}"><div class="flex items-center gap-2">${PK.logoHTML ? PK.logoHTML(c, 28) : ''}<span class="font-semibold">${esc(c.business_name)}</span></div></td>
-          <td class="${td} text-right whitespace-nowrap">${nf(p.n)}<div class="text-[11px] text-slate-500">chat ${nf(p.chat)} · voice ${nf(p.voice)}</div></td>
-          <td class="${td} text-right">${nf(p.tok)}</td>
-          <td class="${td} text-right whitespace-nowrap text-red-700">${rs(p.cost)}<div class="text-[11px] text-slate-500">${usd(p.usd)}</div></td>
-          <td class="${td} text-right whitespace-nowrap">${rs(p.pre)}</td><td class="${td} text-right whitespace-nowrap">${rs(p.gst)}</td>
-          <td class="${td} text-right whitespace-nowrap font-bold">${rs(p.paid)}</td>
-          <td class="${td} text-right whitespace-nowrap font-semibold ${k >= 0 ? 'text-emerald-700' : 'text-red-700'}">${rs(k)}</td>
-          <td class="${td} text-[11px] whitespace-nowrap">Chat ${onOff(s.chat)} Voice ${onOff(s.voice)}<br>Token ${onOff(s.token)} Service ${s.service ? `₹${esc(s.rate)}` : 'OFF'} · GST ${esc(s.gst)}%</td>
-          <td class="${td} text-right"><button data-afedit="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button></td></tr>`; }).join('')}</tbody></table>
-      </section>
       <section class="rounded-2xl border border-slate-200 bg-white overflow-x-auto">
         <table class="w-full text-sm min-w-[1000px]"><thead><tr class="border-b border-slate-200">${th('Date & time')}${th('Customer')}${th('Type')}${th('Model')}${th('Tokens', 'text-right')}${th('Customer charge', 'text-right')}${th('Admin cost (provider)')}${th('Message')}</tr></thead>
         <tbody>${shown.length ? shown.map((u) => { const c = byId[String(u.client_id)], o = F.open.has(String(u.id)); return `<tr class="border-b border-slate-100 align-top">
@@ -318,6 +347,25 @@
           <td class="${td} min-w-[300px]"><button type="button" data-afopen="${esc(u.id)}" class="w-full text-left rounded-lg border ${o ? 'border-wa' : 'border-slate-200'} px-2 py-1 hover:border-wa"><b>${o ? '▾' : '▸'} ${rs4(u.cost_inr)}</b> <span class="text-[11px] text-slate-500">${usd(usdOf(u))} · margin <span class="${margin(u) >= 0 ? 'text-emerald-700' : 'text-red-700'}">${rs4(margin(u))}</span></span></button>${o ? detail(u) : ''}</td>
           <td class="${td} text-xs text-slate-600 max-w-[220px] break-words">${esc(u.note || '')}</td></tr>`; }).join('') : `<tr><td colspan="8" class="${td} text-center text-slate-500 py-8">Is filter mein koi AI call nahi.</td></tr>`}</tbody></table>
         ${list.length > shown.length ? `<p class="text-xs text-slate-500 p-3">${nf(shown.length)} of ${nf(list.length)} dikha rahe hain — "rows" badhaiye ya CSV nikaliye.</p>` : ''}
+      </section>
+      </div>`;
+    const setTab = `<div class="space-y-4">
+        <div class="rounded-xl bg-slate-50 border border-slate-200 p-3 text-sm space-y-1">
+          <div><b>Charge kaise banta hai:</b> client ka charge = <b>Token cost</b> (AI ka asli kharcha, ON ho to) + <b>Service charge</b> (aapka fixed ₹ per call) + GST.</div>
+          <div class="text-xs text-slate-500">Nuksaan band karne ke liye: Token cost ON rakhiye aur Service charge ~₹0.10–0.30 rakhiye, ya “Voice” bhi ON kariye. Client ko sirf charge + GST dikhta hai — aapka kharcha aur kamai nahi.</div>
+        </div>
+      <section class="rounded-2xl border border-slate-200 bg-white overflow-x-auto">
+        <table class="w-full text-sm min-w-[980px]"><thead><tr class="border-b border-slate-200 bg-slate-50">${th('Client')}${th('Calls', 'text-right')}${th('Tokens', 'text-right')}${th('Admin cost', 'text-right')}${th('Charge (bina GST)', 'text-right')}${th('GST', 'text-right')}${th('Client ne diya', 'text-right')}${th('Margin', 'text-right')}${th('Switches')}${th('')}</tr></thead>
+        <tbody>${clients.filter((c) => F.client === 'all' || String(c.id) === F.client).map((c) => { const p = per[String(c.id)] || { n: 0, chat: 0, voice: 0, tok: 0, usd: 0, cost: 0, pre: 0, gst: 0, paid: 0 }, s = sw(c), k = p.pre - p.cost; return `<tr class="border-b border-slate-100">
+          <td class="${td}"><div class="flex items-center gap-2">${PK.logoHTML ? PK.logoHTML(c, 28) : ''}<span class="font-semibold">${esc(c.business_name)}</span></div></td>
+          <td class="${td} text-right whitespace-nowrap">${nf(p.n)}<div class="text-[11px] text-slate-500">chat ${nf(p.chat)} · voice ${nf(p.voice)}</div></td>
+          <td class="${td} text-right">${nf(p.tok)}</td>
+          <td class="${td} text-right whitespace-nowrap text-red-700">${rs(p.cost)}<div class="text-[11px] text-slate-500">${usd(p.usd)}</div></td>
+          <td class="${td} text-right whitespace-nowrap">${rs(p.pre)}</td><td class="${td} text-right whitespace-nowrap">${rs(p.gst)}</td>
+          <td class="${td} text-right whitespace-nowrap font-bold">${rs(p.paid)}</td>
+          <td class="${td} text-right whitespace-nowrap font-semibold ${k >= 0 ? 'text-emerald-700' : 'text-red-700'}">${rs(k)}</td>
+          <td class="${td} text-[11px] whitespace-nowrap">Chat ${onOff(s.chat)} Voice ${onOff(s.voice)}<br>Token ${onOff(s.token)} Service ${s.service ? `₹${esc(s.rate)}` : 'OFF'} · GST ${esc(s.gst)}%</td>
+          <td class="${td} text-right"><button data-afedit="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button></td></tr>`; }).join('')}</tbody></table>
       </section>
       <form id="af-prices" class="rounded-2xl border border-red-200 bg-red-50/40 p-3 space-y-2">
         <div><div class="font-bold">🔒 Official Gemini price list (sirf Super Admin)</div><div class="text-xs text-slate-500">$ per 1M tokens · Standard paid tier · har call us din ka rate leta hai · source: ai.google.dev/gemini-api/docs/pricing (23 Dec 2026 ko check kiya)</div></div>
@@ -333,10 +381,27 @@
           <span class="text-xs text-slate-500">Naye calls par lagega · purane calls apna rate saath rakhte hain</span>
         </div>
       </form>
-      </div></details>
-      <p class="text-xs text-slate-500">Client ke "AI Fee" page par sirf charge + GST dikhta hai — Gemini ka kharcha aur aapki kamai nahi.</p>
+      </div>`;
+    box.innerHTML = `<div class="space-y-4">
+      <div class="flex flex-wrap gap-2 items-center rounded-2xl border border-slate-200 bg-white p-3">
+        <select data-af="client" class="${PK.cls.input} !h-10 !w-auto" aria-label="Client"><option value="all">Sab clients</option>${clients.map((c) => `<option value="${esc(c.id)}" ${String(c.id) === F.client ? 'selected' : ''}>${esc(c.business_name)}</option>`).join('')}</select>
+        <select data-af="range" class="${PK.cls.input} !h-10 !w-auto" aria-label="Samay">${[['1', 'Aaj (24 ghante)'], ['7', '7 din'], ['30', '30 din'], ['90', '90 din'], ['all', 'Ab tak'], ['custom', 'Dates…']].map(([v, l]) => `<option value="${v}" ${F.range === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        ${F.range === 'custom' ? `<input type="date" data-af="from" class="${PK.cls.input} !h-10 !w-auto" value="${esc(F.from)}"><input type="date" data-af="to" class="${PK.cls.input} !h-10 !w-auto" value="${esc(F.to)}">` : ''}
+        ${one ? `<button type="button" data-afedit="${esc(one.id)}" class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark">Is client ka charge badlo</button>` : ''}
+      </div>
+      <div class="flex overflow-x-auto gap-1 border-b border-slate-200" role="tablist">
+        ${TABS.map(([k, l]) => `<button type="button" role="tab" data-aftab="${k}" aria-selected="${F.tab === k}" class="flex-none px-4 min-h-[46px] font-head font-bold border-b-4 whitespace-nowrap ${F.tab === k ? 'border-wa text-wa-dark' : 'border-transparent text-slate-500 hover:text-ink'}">${l}</button>`).join('')}
+      </div>
+      <div data-afpane="summary" class="${F.tab === 'summary' ? '' : 'hidden'}">${sumTab}</div>
+      <div data-afpane="shops" class="${F.tab === 'shops' ? '' : 'hidden'}">${shopTab}</div>
+      <div data-afpane="calls" class="${F.tab === 'calls' ? '' : 'hidden'}">${callsTab}</div>
+      <div data-afpane="settings" class="${F.tab === 'settings' ? '' : 'hidden'}">${setTab}</div>
     </div>`;
-    box.querySelector('[data-af-more]').addEventListener('toggle', (e) => { F.more = e.target.open; });
+    box.querySelectorAll('[data-aftab]').forEach((b) => (b.onclick = () => {
+      F.tab = b.dataset.aftab;
+      box.querySelectorAll('[data-afpane]').forEach((p) => p.classList.toggle('hidden', p.dataset.afpane !== F.tab));
+      box.querySelectorAll('[role=tab][data-aftab]').forEach((t) => { const on = t.dataset.aftab === F.tab; t.setAttribute('aria-selected', on); t.classList.toggle('border-wa', on); t.classList.toggle('text-wa-dark', on); t.classList.toggle('border-transparent', !on); t.classList.toggle('text-slate-500', !on); });
+    }));
     box.querySelectorAll('[data-tokshop]').forEach((d) => d.addEventListener('toggle', () => { if (d.open) F.tokOpen.add(d.dataset.tokshop); else F.tokOpen.delete(d.dataset.tokshop); }));
     { const tb = box.querySelector('[data-tok-csv]'); if (tb) tb.onclick = () => {
       const out = [];
