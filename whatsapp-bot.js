@@ -897,6 +897,23 @@
                   if (l.item || l.amount) { res.lines.push(l); have.add(lineKey(l)); }
                 }
               }
+              // v43: the spoken price always wins. If the AI gave no price (or just copied the stock rate)
+              // but the sentence says one ("chaar rupaye ke hisaab se", "10 ka", "@ 10"), take the spoken one.
+              if (off.intent === 'sale') {
+                const priced = off.lines.filter((l) => l.amount > 0);
+                const same = (x, y) => (x.item && y.item && String(x.item.id) === String(y.item.id)) || lineKey(x) === lineKey(y);
+                res.lines.forEach((l, i) => {
+                  let o = priced.find((y) => same(l, y));
+                  if (!o && res.lines.length === 1 && priced.length === 1) o = priced[0];
+                  if (!o) return;
+                  const stockRate = l.item ? num(l.item.rate) : 0;
+                  const aiGave = l.amount > 0 && !(stockRate > 0 && Math.abs(l.amount - stockRate) < 0.001 && Math.abs(o.amount - stockRate) >= 0.001);
+                  if (aiGave && Math.abs(l.amount - o.amount) < 0.001) return;
+                  if (aiGave && !o.kindStrong) return;   // both spoke a price, AI's stands unless ours is clearly marked
+                  Object.assign(res.lines[i], { amount: o.amount, amountKind: o.amountKind, kindStrong: o.kindStrong });
+                  if (o.amountKind === 'rate') res.lines[i].kindOverride = 'rate';
+                });
+              }
               // v32: the AI missed the party but the sentence names it ("party Sachin Accessories ko ...")
               if ((!res.party || !res.party.spoken) && off.party && off.party.spoken) res.party = off.party;
               res.phone = a.phone || off.phone || null;
