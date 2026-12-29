@@ -174,8 +174,11 @@ export function callsFrom(json, raw = null) {
 const JOIN = new Set(['ke', 'ka', 'ki', 'wala', 'wale', 'wali']);
 const LEAD = new Set(['hum', 'humne', 'hamne', 'humhumne', 'maine', 'mene', 'aaj', 'abhi', 'ne', 'party', 'customer', 'grahak', 'bhai', 'ji', 'sir', 'is', 'iss', 'ek', 'ye', 'yeh', 'wo', 'woh', 'mai', 'main', 'hamare', 'humare', 'apne', 'aapne', 'ab', 'phir', 'fir', 'aur', 'and']);
 const title = (w) => w.charAt(0).toUpperCase() + w.slice(1);
-export function cleanItemName(name) {
-  const w = String(name || '').trim().split(/\s+/).filter(Boolean);
+export function cleanItemName(name, qty) {
+  let w = String(name || '').trim().split(/\s+/).filter(Boolean);
+  // v47: "Six Aquarium Filter" → "Aquarium Filter" (the number is the quantity, not part of the name)
+  const NV = { ek: 1, one: 1, do: 2, two: 2, teen: 3, tin: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, panch: 5, five: 5, chhe: 6, chhah: 6, che: 6, six: 6, saat: 7, seven: 7, aath: 8, eight: 8, nau: 9, nine: 9, das: 10, ten: 10, eleven: 11, twelve: 12 };
+  if (w.length > 1 && qty !== undefined && Number(qty) > 0) { const v = /^\d+$/.test(w[0]) ? Number(w[0]) : NV[w[0].toLowerCase()]; if (v === Number(qty)) w = w.slice(1); }
   if (w.length < 3) return w.join(' ');
   return w.filter((x, i) => !(i > 0 && i < w.length - 1 && JOIN.has(x.toLowerCase()))).join(' ');
 }
@@ -207,7 +210,7 @@ export function fixSale(calls, text) {
   for (const c of out) {
     if (c.name !== 'create_sale') continue;
     const a = c.args, seen = new Set();
-    a.items = (a.items || []).map((l) => ({ ...l, item_name: cleanItemName(l.item_name) })).filter((l) => {
+    a.items = (a.items || []).map((l) => ({ ...l, item_name: cleanItemName(l.item_name, l.qty) })).filter((l) => {
       const k = `${l.item_name.toLowerCase().replace(/[^a-z0-9]/g, '')}|${l.qty}`;
       if (seen.has(k)) return false; seen.add(k); return true;
     });

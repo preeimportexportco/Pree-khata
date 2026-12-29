@@ -909,7 +909,7 @@
                   const stockRate = l.item ? num(l.item.rate) : 0;
                   const aiGave = l.amount > 0 && !(stockRate > 0 && Math.abs(l.amount - stockRate) < 0.001 && Math.abs(o.amount - stockRate) >= 0.001);
                   if (aiGave && Math.abs(l.amount - o.amount) < 0.001) return;
-                  if (aiGave && !o.kindStrong) return;   // both spoke a price, AI's stands unless ours is clearly marked
+                  if (l.amount > 0 && !o.kindStrong) return;   // AI gave a price (or the stock rate) → only a clearly spoken price replaces it
                   Object.assign(res.lines[i], { amount: o.amount, amountKind: o.amountKind, kindStrong: o.kindStrong });
                   if (o.amountKind === 'rate') res.lines[i].kindOverride = 'rate';
                 });
