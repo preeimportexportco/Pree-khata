@@ -76,7 +76,10 @@
     karo kar kardo kariye kiya kiye kia hai hain tha the thi gaya gaye gayi ho hua hue please plz pls yaar ok okay haan wala wale wali waala maal saman samaan item items a an of at with by also bhi sirf only
     rate per each prati har total kul sab poora pura mein me se ne to from for unko usko isko inko unhe use naam name customer party grahak mil gye ji bhai bhaiya sir sahab saab babu seth
     jama payment received receive recieved mile mila milgaye bhugtan chukaya chuka chukaye advance wapas cash nakad nagad naqad upi paytm gpay phonepe online paid udhaar udhar udhari credit baaki baki
-    @ /- keemat kimat daam dam price diyea`);
+    @ /- keemat kimat daam dam price diyea
+    hisaab hisab hisaap hisaabse hisabse hisaab-se iska iski iske uska uski uske inka unka isse usse banaya banayi banaye bnaya banake banwao bhejo bhijwa bhijwaya bheja-hai
+    bhav bhaav ret rait`);
+  const RATE_HINT = set('hisaab hisab hisaap hisaabse hisabse bhav bhaav ret rait');   // "8 rupaye ke hisaab se" = per piece
 
   /* ---------- 3. Fuzzy matching ---------- */
   const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -173,7 +176,7 @@
       .replace(/(\d+(?:\.\d+)?)\s*k\b/g, (m, n) => String(Math.round(parseFloat(n) * 1000)))
       .replace(/(\d)\s*(x|×)\s*(\d)/g, '$1 $3')
       .replace(/(\d)([a-z]{2,})/g, (m, d, w) => (unitOf(w) && !SIZE.has(w) ? `${d} ${w}` : m)) // 10kg → 10 kg (but keep 10mm, c8i)
-      .replace(/[;:!?()[\]{}"]/g, ' ').replace(/,/g, ' , ').replace(/\s+/g, ' ').trim();
+      .replace(/[;:!?()[\]{}"।|]/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/,/g, ' , ').replace(/\s+/g, ' ').trim();
     const raw0 = t.split(' ').filter(Boolean);
     // merge number + size word → item token ("2 inch" → "2inch")
     const words = [];
@@ -295,7 +298,9 @@
         const a = seg[k + 1] ? seg[k + 1].w : '', b = seg[k - 1] ? seg[k - 1].w : '', a2 = seg[k + 2] ? seg[k + 2].w : '';
         if (PRICE_AFTER.has(a) || PRICE_BEFORE.has(b) || TOTAL_WORDS.has(a) || TOTAL_WORDS.has(b) || RATE_WORDS.has(a) || RATE_WORDS.has(b)) {
           priceK = k;
-          if (TOTAL_WORDS.has(a) || TOTAL_WORDS.has(b) || TOTAL_WORDS.has(a2) || b === 'for' || ((a === 'rs' || /^rup/.test(a)) && (a2 === 'ke' || a2 === 'mein' || a2 === 'me'))) { kind = 'total'; strong = TOTAL_WORDS.has(a) || TOTAL_WORDS.has(b) || TOTAL_WORDS.has(a2); }
+          const a3 = seg[k + 3] ? seg[k + 3].w : '';
+          if (RATE_HINT.has(a) || RATE_HINT.has(a2) || RATE_HINT.has(a3)) { kind = 'rate'; strong = true; }
+          else if (TOTAL_WORDS.has(a) || TOTAL_WORDS.has(b) || TOTAL_WORDS.has(a2) || b === 'for' || ((a === 'rs' || /^rup/.test(a)) && (a2 === 'ke' || a2 === 'mein' || a2 === 'me'))) { kind = 'total'; strong = TOTAL_WORDS.has(a) || TOTAL_WORDS.has(b) || TOTAL_WORDS.has(a2); }
           else if (RATE_WORDS.has(a) || RATE_WORDS.has(b) || RATE_WORDS.has(a2) || a === 'ka' || a === 'ki' || a === 'wala' || a2 === 'ka' || a2 === 'ki' || a2 === 'wala') { kind = 'rate'; strong = RATE_WORDS.has(a) || RATE_WORDS.has(b) || RATE_WORDS.has(a2); }
         }
       }
