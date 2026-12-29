@@ -243,7 +243,7 @@
     const provCards = Object.entries(PROV).sort((a, b) => b[1].cost - a[1].cost).map(([pv, o]) => `<div class="rounded-xl border ${PC[pv] ? PC[pv].split(' ').slice(2).join(' ') : 'border-slate-200'} p-3 space-y-2">
         <div class="flex flex-wrap items-center gap-2">${pBadge(pv)}<span class="text-xs text-slate-500">${per1k(o) ? `≈ ${rs4(per1k(o))} per 1,000 tokens` : ''}${o.sec ? ` · ≈ ${rs4((o.vcost / o.sec) * 60)} per voice minute` : ''}</span></div>
         ${stats(o)}</div>`).join('');
-    const shopName = (sid) => (sid === '_admin' ? 'Super Admin (test / AI Setup)' : (byId[sid] || {}).business_name || `Shop ${sid}`);
+    const shopName = (sid) => (sid === '_admin' ? 'Super Admin (test / AI Setup)' : (byId[sid] || {}).business_name || `Deleted shop (#${sid})`);
     const shopCards = Object.entries(SHOP).sort((a, b) => b[1].cost - a[1].cost || b[1].n - a[1].n).map(([sid, o]) => {
       const users = Object.values(o.users).sort((a, b) => b.cost - a.cost || b.n - a.n);
       return `<details class="rounded-xl border border-slate-200 bg-white" ${F.client !== 'all' || F.tokOpen.has(sid) ? 'open' : ''} data-tokshop="${esc(sid)}">
@@ -339,7 +339,7 @@
         <table class="w-full text-sm min-w-[1000px]"><thead><tr class="border-b border-slate-200">${th('Date & time')}${th('Customer')}${th('Type')}${th('Model')}${th('Tokens', 'text-right')}${th('Customer charge', 'text-right')}${th('Admin cost (provider)')}${th('Message')}</tr></thead>
         <tbody>${shown.length ? shown.map((u) => { const c = byId[String(u.client_id)], o = F.open.has(String(u.id)); return `<tr class="border-b border-slate-100 align-top">
           <td class="${td} whitespace-nowrap">${esc(tm(u.created_at))}</td>
-          <td class="${td}"><div class="font-semibold">${esc(c ? c.business_name : u.client_id || 'Super Admin')}</div><div class="text-[11px] text-slate-500">${esc(u.user_name || '')}</div></td>
+          <td class="${td}"><div class="font-semibold">${esc(c ? c.business_name : u.client_id ? `Deleted shop (#${u.client_id})` : 'Super Admin')}</div><div class="text-[11px] text-slate-500">${esc(u.user_name || '')}</div></td>
           <td class="${td}">${u.kind === 'transcribe' ? PK.badge('blue', 'voice → text') : PK.badge('gray', 'chat')}</td>
           <td class="${td} text-xs">${esc(u.model || '')}</td>
           <td class="${td} text-right whitespace-nowrap">${nf(tokensOf(u))}<div class="text-[11px] text-slate-500">in ${nf(num(u.in_tokens) + num(u.audio_tokens) + num(u.cached_tokens))} · out ${nf(u.out_tokens)}</div></td>
