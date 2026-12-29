@@ -17,7 +17,7 @@ Rules:
 - party_name = the customer (e.g. "ramesh ko" → "Ramesh"). Prefer a name from KNOWN PARTIES when it clearly refers to one.
 - item = the product. Prefer the exact name from SHOP ITEMS when it clearly refers to one; otherwise give the spoken product name.
 - Convert number words: das=10, bees=20, sau=100, hazaar=1000, lakh=100000, "das hazaar"=10000, 1.5k=1500.
-- amount_kind: "rate" for per-unit price ("380 ka", "per piece", "@ 50", "rate 65"); "total" for whole amount ("total", "kul", "mein", "for 2500").
+- amount_kind: "rate" for per-unit price ("380 ka", "per piece", "@ 50", "rate 65", "8 rupaye ke hisaab se", "aath rupaye ka ek"); "total" for whole amount ("total", "kul", "mein", "for 2500").
   If unclear, use null.
 - payment: "X ne 2000 jama kiye", "X se 5000 mile", "received 2000 from X" → intent "payment", amount = money received, lines = [].
 - payment_mode "cash" if cash/nakad/UPI/paid is said, "credit" if udhaar/baaki is said, else null.

@@ -844,7 +844,9 @@
 
   A.route = (text) => {
     const raw = String(text || '');
-    const t = P().toRoman(raw).toLowerCase().replace(/[“”"'?!,।|:]/g, ' ').replace(/\s+/g, ' ').trim();
+    const t = P().toRoman(raw).toLowerCase().replace(/[“”"'?!,।|:]/g, ' ')
+      .replace(/\b(ke|ka|ki|is|us)\s+(hisaab|hisab|hisaap)(\s+se)?\b/g, '$1')   // v42: "8 rupaye ke hisaab se" is a per-piece price, not a khata check
+      .replace(/\s+/g, ' ').trim();
     if (!t) return null;
     const has = (k) => KW[k].test(t);
     const nums = (t.replace(/\b[6-9]\d{9}\b/g, ' ').match(/\d+(?:\.\d+)?/g) || []).map(Number);

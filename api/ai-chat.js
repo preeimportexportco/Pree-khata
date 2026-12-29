@@ -23,7 +23,7 @@ export const TOOLS = [
       items: { type: 'ARRAY', description: 'Goods sold', items: { type: 'OBJECT', properties: {
         item_name: S('Product. Use the exact SHOP ITEMS name when it clearly refers to one, else the spoken name.'),
         qty: N('Quantity sold'), unit: S('Unit spoken (bori, carton, kg, piece...)'),
-        rate: N('Price PER UNIT if spoken ("380 ka", "@50", "rate 65", "per piece")'),
+        rate: N('Price PER UNIT if spoken ("380 ka", "@50", "rate 65", "per piece", "8 rupaye ke hisaab se" = 8 each, "aath rupaye ka ek" = 8). Hindi number words count (paanch=5, aath=8). Always fill it when a price is said — the spoken price wins over the stock rate'),
         line_total: N('Whole amount for this line if spoken as a total ("total 2500", "kul", "mein")') }, required: ['item_name'] } },
       payment_mode: S('cash = paid fully in cash/nakad; online = paid fully by UPI/GPay/PhonePe/Paytm/bank; udhaar = credit/baaki/udhaar; partial = some money paid now; unspecified = not said', { enum: ['cash', 'online', 'udhaar', 'partial', 'unspecified'] }),
       amount_paid: N('Money received now, only for partial payment'),

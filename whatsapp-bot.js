@@ -1094,7 +1094,7 @@
         turn = [];
         try { await handle(text); } finally { flushTurn(); }
       }
-      const RATE_FILL = new Set('rate ret rait bhav bhaav daam dam price rs rupaye rupay rupees rupee rupya rupiya ka ki ke wala wali vala vali per hai h lagao laga lagado lagaiye rakho rakh do de dijiye karo kar kardo please ji bhai ek har piece unit'.split(' '));
+      const RATE_FILL = new Set('hisaab hisab hisaap se rate ret rait bhav bhaav daam dam price rs rupaye rupay rupees rupee rupya rupiya ka ki ke wala wali vala vali per hai h lagao laga lagado lagaiye rakho rakh do de dijiye karo kar kardo please ji bhai ek har piece unit'.split(' '));
       async function fillRate(text) {
         const pi = pendingIdx(), pm = pi >= 0 ? chats[key][pi] : null;
         if (!pm || pm.kind !== 'confirm' || pm.data.intent !== 'sale' || pm.status !== 'pending') return false;
@@ -1102,7 +1102,7 @@
         const nums = (rt.match(/\d+(?:\.\d+)?/g) || []).map(Number).filter((n) => n > 0);
         if (!nums.length) return false;
         const words = rt.replace(/\d+(?:\.\d+)?/g, ' ').replace(/[^a-z\s]/g, ' ').split(/\s+/).filter((w) => w && !RATE_FILL.has(w));
-        const hasRateWord = /(^|[^a-z])(rate|ret|bhav|bhaav|daam|price)([^a-z]|$)/.test(rt);
+        const hasRateWord = /(^|[^a-z])(rate|ret|rait|bhav|bhaav|daam|price|hisaab|hisab|hisaap)([^a-z]|$)/.test(rt) || /\d\s*(rs|rupaye|rupay|rupees|rupiya)?\s*(ka|ki|ke|wala|wali)\b/.test(rt);
         const missing = lines.map((l, li) => li).filter((li) => lines[li].item && !(P().resolveRate(lines[li], lines[li].item).rate > 0));
         const setRate = (li, v) => { lines[li].amount = v; lines[li].kindOverride = 'rate'; };
         let done = [];
@@ -1115,8 +1115,12 @@
           if (best < 0 || bs < 0.6) return false;
           setRate(best, nums[0]); done = [best];
         } else {
-          if (!missing.length || nums.length > missing.length) return false;
-          nums.forEach((v, k) => setRate(missing[k], v)); done = missing.slice(0, nums.length);
+          if (!missing.length && lines.filter((l) => l.item).length === 1 && nums.length === 1 && hasRateWord) {   // change the only line's rate: "8 rupaye ke hisaab se"
+            const li = lines.findIndex((l) => l.item); setRate(li, nums[0]); done = [li];
+          } else {
+            if (!missing.length || nums.length > missing.length) return false;
+            nums.forEach((v, k) => setRate(missing[k], v)); done = missing.slice(0, nums.length);
+          }
         }
         drawMsgs();
         const left = lines.filter((l) => l.item && !(P().resolveRate(l, l.item).rate > 0)).map((l) => l.item.name);
