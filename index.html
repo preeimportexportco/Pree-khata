@@ -16,7 +16,7 @@
   <meta name="apple-mobile-web-app-title" content="Pree Khata">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <!-- v7 speed: pre-built Tailwind CSS (was the in-browser Tailwind compiler) + early connections -->
-  <link rel="stylesheet" href="app.css?v=44">
+  <link rel="stylesheet" href="app.css?v=45">
   <link rel="preconnect" href="https://qkyznuktlhdsvymxgjua.supabase.co" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -30,7 +30,7 @@
   <!-- v6: per-tab login (always sign in on new tabs / shared links) — must load BEFORE config.js -->
   <script src="session-guard.js" defer></script>
   <!-- v9 security: no inline script blocks (the Content-Security-Policy only allows files from this site) -->
-  <script src="pk-build.js?v=44" defer></script>
+  <script src="pk-build.js?v=45" defer></script>
 
   <style>
     /* ---- Theme layer: every colour comes from theme.js variables ---- */
@@ -100,6 +100,10 @@
     .pk-dots i:nth-child(2) { animation-delay: .15s; } .pk-dots i:nth-child(3) { animation-delay: .3s; }
     @keyframes pk-dot { 0%, 80%, 100% { transform: translateY(0); opacity: .5; } 40% { transform: translateY(-4px); opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .listening, .animate-pulse, .pk-dots i { animation: none; } .pk-bar { transition: none; } }
+    /* v45: a tall popup (e.g. Add Client with owner login) was centred and its top went off-screen with no way to scroll up.
+       Top-aligned + auto margins = centred when it fits, scrollable from the very top when it does not. */
+    .modal-wrap { align-items: flex-start !important; }
+    .modal-wrap > [role="dialog"] { margin-top: auto; margin-bottom: auto; }
     @media print {
       body * { visibility: hidden !important; }
       .print-area, .print-area * { visibility: visible !important; color: #000 !important; background: transparent !important; border-color: #999 !important; }
@@ -223,14 +227,14 @@
   <script src="plan-days.js" defer></script>
   <script src="pw-manager.js" defer></script>
   <script src="ai-setup.js" defer></script>
-  <script src="admin-push.js?v=44" defer></script>
-  <script src="doctor.js?v=44" defer></script>
+  <script src="admin-push.js?v=45" defer></script>
+  <script src="doctor.js?v=45" defer></script>
   <!-- App worker (offline + fast open) is registered in pwa.js, because our security policy allows no inline scripts:
        navigator.serviceWorker.register('/sw.js', { scope: '/' })  — store checkers such as PWABuilder read this line. -->
-  <script src="pwa.js?v=44" defer></script>
-  <script src="push.js?v=44" defer></script>
-  <script src="voicenote.js?v=44" defer></script>
+  <script src="pwa.js?v=45" defer></script>
+  <script src="push.js?v=45" defer></script>
+  <script src="voicenote.js?v=45" defer></script>
   <!-- admin-portal.js is loaded by config.js ONLY after an admin logs in -->
-  <script src="pk-boot.js?v=44" defer></script>
+  <script src="pk-boot.js?v=45" defer></script>
 </body>
 </html>
