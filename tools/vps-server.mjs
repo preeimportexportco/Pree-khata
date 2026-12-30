@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 /* =====================================================================
    Pree Khata — VPS server (Hostinger)
    Runs the same app that Vercel runs: static files + the 11 /api functions,
@@ -49,11 +50,25 @@ function readBody(req) {
   });
 }
 
+// Switch from Vercel: a phone that installed the app from Vercel has the OLD settings (config.js) in its
+// app cache. Giving this server's worker its own cache name makes every phone fetch fresh files once.
+function sendSW(req, res, file) {
+  const body = Buffer.from(fs.readFileSync(file, 'utf8').replace('const CACHE = `pk-app-${BUILD}`;', 'const CACHE = `pk-app-${BUILD}-vps`;'));
+  const etag = `W/"sw-${crypto.createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('ETag', etag);
+  if (req.headers['if-none-match'] === etag) { res.statusCode = 304; return res.end(); }
+  res.setHeader('Content-Length', body.length);
+  res.statusCode = 200;
+  return res.end(req.method === 'HEAD' ? undefined : body);
+}
+
 function setHeaders(res, p) {
   for (const h of HEADERS) if (h.re.test(p)) for (const { key, value } of h.headers) res.setHeader(key, value);
 }
 
 function sendFile(req, res, p, file) {
+  if (p === '/sw.js') return sendSW(req, res, file);
   const st = fs.statSync(file);
   const ext = path.extname(file).toLowerCase();
   res.setHeader('Content-Type', res.getHeader('Content-Type') || TYPES[ext] || 'application/octet-stream');
