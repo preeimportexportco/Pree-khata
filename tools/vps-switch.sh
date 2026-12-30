@@ -88,13 +88,14 @@ END=$([ "$MODE" = real ] && echo COMMIT || echo ROLLBACK)
   cat data_now.sql
   cat <<'SQL'
 SET session_replication_role = origin;
+SET client_min_messages = notice;
 DO $$ declare r record; c bigint; bad int := 0; total int := 0; begin
   for r in select * from pk_expect loop
     total := total + 1;
     execute format('select count(*) from %s', r.t) into c;
     if c <> r.n then bad := bad + 1; raise warning 'MISMATCH % : old=% new=%', r.t, r.n, c; end if;
   end loop;
-  raise notice 'PK-CHECK tables=% mismatches=%', total, bad;
+  raise warning 'PK-CHECK tables=% mismatches=%', total, bad;
   if bad > 0 then raise exception 'counts differ — nothing kept'; end if;
 end $$;
 SQL
@@ -102,8 +103,9 @@ SQL
 } > load_now.sql
 chmod 600 load_now.sql
 npsql < load_now.sql > load_now.log 2>&1; RC=$?
-grep -E "PK-CHECK|MISMATCH|ERROR" load_now.log | head -20
-[ $RC -eq 0 ] && grep -q "mismatches=0" load_now.log || die "load failed — new server unchanged (rolled back)"
+grep -E "PK-CHECK|MISMATCH|ERROR|FATAL" load_now.log | head -20
+if [ $RC -ne 0 ]; then die "load failed — new server unchanged (rolled back)"; fi
+grep -q "PK-CHECK tables=$(wc -l < dump_counts.txt) mismatches=0" load_now.log || die "check line missing — see $B/load_now.log"
 echo "load OK → $END"
 
 say "7. Voice notes: copy files that are new since last copy"
