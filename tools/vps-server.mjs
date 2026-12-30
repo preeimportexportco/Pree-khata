@@ -53,7 +53,12 @@ function readBody(req) {
 // Switch from Vercel: a phone that installed the app from Vercel has the OLD settings (config.js) in its
 // app cache. Giving this server's worker its own cache name makes every phone fetch fresh files once.
 function sendSW(req, res, file) {
-  const body = Buffer.from(fs.readFileSync(file, 'utf8').replace('const CACHE = `pk-app-${BUILD}`;', 'const CACHE = `pk-app-${BUILD}-vps`;'));
+  const MOVED = `
+/* Moved from Vercel: if this phone still had the OLD app copy, reload its open windows once into the new copy. */
+self.addEventListener('install', (e) => { e.waitUntil(caches.keys().then((ks) => { self.__pkMoved = ks.some((k) => k.startsWith('pk-app-') && !k.endsWith('-vps')); })); });
+self.addEventListener('activate', (e) => { if (!self.__pkMoved) return; e.waitUntil(self.clients.claim().then(() => self.clients.matchAll({ type: 'window' })).then((cs) => Promise.all(cs.map((c) => c.navigate(c.url).catch(() => {}))))); });
+`;
+  const body = Buffer.from(fs.readFileSync(file, 'utf8').replace('const CACHE = `pk-app-${BUILD}`;', 'const CACHE = `pk-app-${BUILD}-vps`;') + MOVED);
   const etag = `W/"sw-${crypto.createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
   res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
   res.setHeader('ETag', etag);
