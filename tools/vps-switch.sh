@@ -17,13 +17,19 @@ say() { echo -e "\n\033[1;36m▶ $*\033[0m"; }
 die() { echo -e "\n\033[1;31m✖ $*\033[0m"; exit 1; }
 
 read -rs -p "Old Supabase DB password (paste once, then Enter): " PGPASSWORD; echo; export PGPASSWORD
+PGPASSWORD=$(printf '%s' "$PGPASSWORD" | tr -d '\r\n')
+# whole connection link pasted? → take only the password part
+case "$PGPASSWORD" in postgres://*|postgresql://*) PGPASSWORD=${PGPASSWORD#*://*:}; PGPASSWORD=${PGPASSWORD%@*};; esac
+export PGPASSWORD
 [ -n "$PGPASSWORD" ] || die "no password"
+echo "(got ${#PGPASSWORD} characters)"
 od()  { docker run --rm -i -e PGPASSWORD --network host "$IMG" "$@"; }
 opsql() { od psql -h "$OH" -p 5432 -U "$OU" -d postgres -X -q -At -v ON_ERROR_STOP=1 "$@"; }
 npsql() { docker exec -i supabase-db psql -U supabase_admin -d postgres -X -q -At -v ON_ERROR_STOP=1 "$@"; }
 
 say "1. Old Supabase se connect"
-[ "$(opsql -c 'select 1' 2>&1)" = "1" ] || die "old DB login failed (password galat?) — kuch nahi badla"
+OUT=$(opsql -c 'select 1' 2>&1)
+[ "$OUT" = "1" ] || { echo "$OUT" | grep -iv "password=" | tail -3; die "old DB login failed — kuch nahi badla"; }
 echo "OK"
 
 unfreeze() {
