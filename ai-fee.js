@@ -204,10 +204,11 @@
     const provOf = (u) => { const m = String(u.model || '').toLowerCase(); return /gemini/.test(m) ? 'Gemini' : /sarvam|saaras|saarika|bulbul/.test(m) ? 'Sarvam' : (u.model ? String(u.model).split(/[\s/:]/)[0] : 'Other'); };
     const secOf = (u) => { const m = String(u.note || '').match(/·\s*(\d+)\s*s\s*$/); return m ? num(m[1]) : 0; };
     const preOf = (u) => (u.charged ? num(u.charge_total_inr) / (1 + num(u.charge_gst_pct) / 100) : 0);
-    const blank = () => ({ n: 0, chat: 0, voice: 0, tin: 0, tout: 0, taud: 0, sec: 0, cost: 0, tcost: 0, vcost: 0, pre: 0, paid: 0, prov: {} });
+    const blank = () => ({ n: 0, chat: 0, voice: 0, chatPaid: 0, chatFree: 0, voicePaid: 0, voiceFree: 0, tin: 0, tout: 0, taud: 0, sec: 0, cost: 0, tcost: 0, vcost: 0, pre: 0, paid: 0, prov: {} });
     const add = (o, u) => {
       const pv = provOf(u);
       o.n++; o[u.kind === 'transcribe' ? 'voice' : 'chat']++;
+      o[`${u.kind === 'transcribe' ? 'voice' : 'chat'}${u.charged ? 'Paid' : 'Free'}`]++;   // v49: charged vs free, per type
       o.tin += num(u.in_tokens) + num(u.cached_tokens); o.tout += num(u.out_tokens); o.taud += num(u.audio_tokens);
       const tks = num(u.in_tokens) + num(u.cached_tokens) + num(u.out_tokens) + num(u.audio_tokens);
       if (tks) o.tcost += num(u.cost_inr);
@@ -232,7 +233,7 @@
     const pBadge = (pv, n) => `<span class="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full border ${PC[pv] || 'text-slate-700 bg-slate-50 border-slate-200'}">${esc(pv)}${n !== undefined ? ` · ${nf(n)}` : ''}</span>`;
     const cell = (label, v, sub = '', tone = '') => `<div class="min-w-0"><div class="text-[11px] font-semibold text-slate-500">${label}</div><div class="font-extrabold ${tone}">${v}</div>${sub ? `<div class="text-[11px] text-slate-500">${sub}</div>` : ''}</div>`;
     const stats = (o, big = false) => `<div class="grid gap-x-4 gap-y-2 grid-cols-2 sm:grid-cols-4 ${big ? 'lg:grid-cols-7' : 'xl:grid-cols-7'} text-sm">
-        ${cell('AI calls', nf(o.n), `chat ${nf(o.chat)} · voice ${nf(o.voice)}`)}
+        ${cell('AI calls', nf(o.n), `chat ${nf(o.chat)} (${nf(o.chatPaid)} charged) · voice ${nf(o.voice)} (${nf(o.voicePaid)} charged)`)}
         ${cell('Input tokens', tk(o.tin), 'jo hum AI ko bhejte hain')}
         ${cell('Output tokens', tk(o.tout), 'jo AI jawab deta hai')}
         ${cell('Voice', o.taud || o.sec ? [o.taud ? `${tk(o.taud)} tokens` : '', o.sec ? `${nf(o.sec)} sec` : ''].filter(Boolean).join(' · ') : '—', o.sec && o.taud ? 'Gemini: tokens · Sarvam: seconds' : o.sec ? 'Sarvam voice: per second' : 'Gemini voice: audio tokens')}
@@ -243,6 +244,8 @@
     const provCards = Object.entries(PROV).sort((a, b) => b[1].cost - a[1].cost).map(([pv, o]) => `<div class="rounded-xl border ${PC[pv] ? PC[pv].split(' ').slice(2).join(' ') : 'border-slate-200'} p-3 space-y-2">
         <div class="flex flex-wrap items-center gap-2">${pBadge(pv)}<span class="text-xs text-slate-500">${per1k(o) ? `≈ ${rs4(per1k(o))} per 1,000 tokens` : ''}${o.sec ? ` · ≈ ${rs4((o.vcost / o.sec) * 60)} per voice minute` : ''}</span></div>
         ${stats(o)}</div>`).join('');
+    const chip = (icon, label, paid, free) => (paid + free ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-slate-200 bg-slate-50">${icon} ${label}: <b class="text-emerald-700">${nf(paid)} charged</b> · <b class="${free ? 'text-red-700' : 'text-slate-500'}">${nf(free)} free</b></span>` : '');
+    const paidChips = (o) => chip('💬', 'Typed msg', o.chatPaid, o.chatFree) + chip('🎤', 'Voice', o.voicePaid, o.voiceFree);
     const shopName = (sid) => (sid === '_admin' ? 'Super Admin (test / AI Setup)' : (byId[sid] || {}).business_name || `Deleted shop (#${sid})`);
     const shopCards = Object.entries(SHOP).sort((a, b) => b[1].cost - a[1].cost || b[1].n - a[1].n).map(([sid, o]) => {
       const users = Object.values(o.users).sort((a, b) => b.cost - a.cost || b.n - a.n);
@@ -252,13 +255,14 @@
           <span class="text-xs text-slate-500">${nf(users.length)} login · ${nf(o.n)} calls · ${tk(o.tin + o.tout + o.taud)} tokens${o.sec ? ` · ${nf(o.sec)} sec voice` : ''}</span>
           <span class="flex flex-wrap gap-1">${Object.entries(o.prov).map(([pv, n]) => pBadge(pv, n)).join('')}</span>
           <span class="ml-auto text-sm whitespace-nowrap"><b class="text-red-700">${money(o.cost)}</b> kharcha · <b class="${o.pre - o.cost >= 0 ? 'text-emerald-700' : 'text-red-700'}">${money(o.pre - o.cost)}</b> kamai</span>
+          <span class="basis-full flex flex-wrap gap-1.5 text-[11px]">${paidChips(o)}</span>
         </summary>
         <div class="px-3 pb-3 space-y-3">
           ${sid !== '_admin' && byId[sid] ? `<div class="flex flex-wrap items-center gap-2 text-xs text-slate-600">Charge: chat ${onOff(sw(byId[sid]).chat)} voice ${onOff(sw(byId[sid]).voice)} token ${onOff(sw(byId[sid]).token)} service ${sw(byId[sid]).service ? `₹${esc(sw(byId[sid]).rate)}` : 'OFF'}
             <button type="button" data-afedit="${esc(sid)}" class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark ml-auto">Charge badlo</button></div>` : ''}
           ${stats(o)}
           <div class="space-y-2">${users.map((us) => `<div class="rounded-lg bg-slate-50 border border-slate-100 p-2.5 space-y-2">
-            <div class="flex flex-wrap items-center gap-2"><span class="font-semibold">👤 ${esc(us.name)}</span>${Object.entries(us.ai).map(([pv, a]) => pBadge(pv, a.n)).join('')}</div>
+            <div class="flex flex-wrap items-center gap-2"><span class="font-semibold">👤 ${esc(us.name)}</span>${Object.entries(us.ai).map(([pv, a]) => pBadge(pv, a.n)).join('')}<span class="flex flex-wrap gap-1.5 text-[11px]">${paidChips(us)}</span></div>
             ${stats(us)}
             ${Object.keys(us.ai).length > 1 ? `<div class="grid gap-1 sm:grid-cols-2">${Object.entries(us.ai).map(([pv, a]) => `<div class="text-[12px] text-slate-600">${pBadge(pv)} ${nf(a.n)} calls · in ${tk(a.tin)} · out ${tk(a.tout)}${a.taud ? ` · audio ${tk(a.taud)}` : ''}${a.sec ? ` · ${nf(a.sec)} sec` : ''} · <b class="text-red-700">${money(a.cost)}</b></div>`).join('')}</div>` : ''}
           </div>`).join('')}</div>
