@@ -480,7 +480,8 @@
           <div class="flex justify-between gap-2"><span><b>${nf(l.qty)} ${esc(it.unit || '')}</b> ${esc(it.name)} × ${canEdit ? `₹${rateHTML}` : rs(rr.rate)}${gstOn ? ` + ${num(it.gst_percent)}% GST` : ''}</span><b class="whitespace-nowrap">${rs(taxable + tax)}</b></div>
           <div class="text-[11px] text-slate-500">${esc(PK.whName(it.warehouse_id))} · stock ${nf(it.stock)}${l.score && l.score < 0.97 ? ` · match ${Math.round(l.score * 100)}%` : ''} ${chip(`data-act="item-change" data-i="${idx}" data-l="${li}"`, 'badlo', 'gray')} ${chip(`data-act="item-drop" data-i="${idx}" data-l="${li}" aria-label="${esc(it.name)} bill se hatao"`, '✕ hatao', 'gray')}</div>
           ${noRate ? `<div class="text-xs font-semibold text-red-600">Rate batayiye — boliye “${esc(it.name)} ${'250'}” ya box mein likhiye</div>` : ''}
-          ${short ? `<div class="text-xs font-semibold text-red-600">Stock kam hai — sirf ${nf(it.stock)} ${esc(it.unit || '')}</div>` : ''}${toggle}</div>`;
+          ${short ? `<div class="mt-1 rounded-lg bg-red-50 border border-red-200 p-1.5 text-xs space-y-1"><div class="font-semibold text-red-700">Stock kam hai — sirf ${nf(it.stock)} ${esc(it.unit || '')} hai, ${nf(r2(l.qty - num(it.stock)))} aur chahiye</div>
+            ${canEdit ? `<div class="flex flex-wrap items-center gap-1.5"><span class="text-slate-600">Maal aaya? Stock add karo:</span><input data-restock="${idx}-${li}" type="number" min="0" step="any" inputmode="decimal" aria-label="${esc(it.name)} kitna stock add karna hai" class="w-20 h-7 px-1.5 border border-slate-300 rounded-md text-sm font-semibold bg-white" value="${esc(String(r2(l.qty - num(it.stock))))}">${chip(`data-act="stock-add" data-i="${idx}" data-l="${li}"`, '+ Stock add karo', 'green')}</div>` : ''}</div>` : ''}${toggle}</div>`;
       }
       function cardHTML(m, idx) {
         const d = m.data, gstOn = !!c.gst_enabled;
@@ -514,7 +515,7 @@
             ${chip(`data-act="mode" data-m="ask" data-i="${idx}"`, `${d.payMode === 'ask' || !d.payMode ? '● ' : ''}Kitna mila? (save ke baad poochho)`, d.payMode === 'ask' || !d.payMode ? 'blue' : 'gray')}
             ${!gstOn ? '<span class="text-slate-400">· GST OFF</span>' : ''}</div>
           ${total > PK.C.EWAY_LIMIT ? '<div class="text-xs text-amber-700">₹50,000 se zyada — E-Way Bill lagega.</div>' : ''}
-          ${foot(m, idx, partyOk && readyLines && stockOk, d.lines.some((l) => l.adding), !partyOk ? 'Pehle upar party chuniye (ya “+ Nayi party”)' : !readyLines ? `Pehle “${esc((d.lines.find((l) => !((l.item && !l.changing) || l.adding)) || {}).spoken || 'item')}” ka item chuniye (ya “+ Naya item add karo”)` : !stockOk ? 'Stock kam hai — qty theek kariye' : '')}</div>`;
+          ${foot(m, idx, partyOk && readyLines && stockOk, d.lines.some((l) => l.adding), !partyOk ? 'Pehle upar party chuniye (ya “+ Nayi party”)' : !readyLines ? `Pehle “${esc((d.lines.find((l) => !((l.item && !l.changing) || l.adding)) || {}).spoken || 'item')}” ka item chuniye (ya “+ Naya item add karo”)` : !stockOk ? 'Stock kam hai — upar “+ Stock add karo” dabaiye (ya qty kam kariye)' : '')}</div>`;
       }
       /* Case B card: "Ramesh ne [ ____ ] diye" */
       function payCardHTML(m, idx) {
@@ -580,6 +581,13 @@
             if (!d.lines.length) { m.status = 'cancelled'; push({ from: 'bot', text: 'Koi item nahi bacha — entry cancel. (Galti se hua ho to “↩ Wapas lao” dabaiye)' }); return; }
             if (nm) PK.toast(`“${nm}” bill se hata diya`); break; }
           case 'item-save': if (!(await saveNewItem(Number(a.dataset.i), Number(a.dataset.l)))) return; break;
+          case 'stock-add': {   // v52: stock short on the bill → add the stock right here (same as Stock → "Maal aaya")
+            const box = msgsEl.querySelector(`[data-restock="${a.dataset.i}-${a.dataset.l}"]`), q = num(box && box.value);
+            if (!(q > 0)) { PK.toast('Kitna stock add karna hai, likhiye', 'warn'); if (box) box.focus(); return; }
+            a.disabled = true;
+            if (!(await addStock(Number(a.dataset.i), [[Number(a.dataset.l), q]]))) { a.disabled = false; return; }
+            break;
+          }
           case 'kind': l.kindOverride = a.dataset.k; break;
           case 'mode': d.payMode = ['udhaar', 'full', 'due'].includes(a.dataset.m) ? a.dataset.m : 'ask'; break;
           default: return;
@@ -588,6 +596,25 @@
       });
 
       /** v10.5: "Save & use" on a new-item form (also when the user says "haan") · true = saved */
+      /** v52: bill lines whose item has less stock than the bill needs */
+      const shortLines = (d) => (d.lines || []).map((l, li) => [l, li]).filter(([l]) => l.item && !l.changing && !l.adding && num(l.item.stock) < num(l.qty));
+      /** v52: add stock to items on a bill · adds = [[lineIndex, qty], …] · true = all added */
+      async function addStock(idx, adds) {
+        const m = chats[key][idx]; if (!m || !m.data) return false;
+        const done = [];
+        for (const [li, q] of adds) {
+          const l = m.data.lines[li]; if (!l || !l.item || !(q > 0)) continue;
+          try {
+            const n = await PK.db.adjust('items', l.item.id, 'stock', r2(q));
+            done.push(`${l.item.name} +${nf(q)} (ab ${nf(n)} ${l.item.unit || ''})`);
+          } catch (e) { push({ from: 'bot', text: `${l.item.name} ka stock add nahi hua: ${e.message || e}` }); return false; }
+        }
+        try { await PK.loadClientData(); } catch (e) { /* offline → next refresh */ }
+        for (const l of m.data.lines) if (l.item) { const f = PK.state.items.find((i) => String(i.id) === String(l.item.id)); if (f) l.item = f; }
+        if (done.length) { push({ from: 'bot', text: `✅ Stock add hua: ${done.join(', ')}.${shortLines(m.data).length ? '' : ' Ab bill check karke “Haan” boliye ya Save dabaiye.'}` }); drawKpis(); }
+        drawMsgs();
+        return true;
+      }
       async function saveNewItem(idx, li) {
         const m = chats[key][idx], l = m && m.data.lines[li];
         const box = msgsEl.querySelector(`[data-newitem="${idx}-${li}"]`);
@@ -783,12 +810,20 @@
               if (!(await saveNewItem(idx, li))) { drawMsgs(); push({ from: 'bot', text: `“${nm}” save nahi hua — card par naam, rate aur godown check kariye, phir “Haan” ya “Save & use” dabaiye.` }); return; }
               names.push(m.data.lines[li].item ? m.data.lines[li].item.name : nm);
             }
-            drawMsgs(); push({ from: 'bot', text: `✅ Stock mein add: ${names.join(', ')}. Ab bill save ho raha hai…` });
-            const short = m.data.lines.find((l) => l.item && num(l.item.stock) < num(l.qty));
-            if (short) { push({ from: 'bot', text: `${short.item.name} ka stock sirf ${nf(short.item.stock)} hai — card par qty theek karke “Haan” boliye.` }); return; }
+            drawMsgs(); push({ from: 'bot', text: `✅ Stock mein add: ${names.join(', ')}.${shortLines(m.data).length ? '' : ' Ab bill save ho raha hai…'}` });
           }
           if (m.data.lines.some((l) => !l.item || l.changing)) { push({ from: 'bot', text: 'Pehle card par item chuniye (ya “+ Naya item add karo” dabaiye).' }); return; }
           if (!(m.data.party.match || m.data.party.newName)) { push({ from: 'bot', text: 'Pehle card par party chuniye.' }); return; }
+          { const sh = shortLines(m.data);   // v52: not enough stock → ask to add it now (2nd "Haan" adds exactly what is missing)
+            if (sh.length) {
+              if (!m.data.stockAsked) {
+                m.data.stockAsked = true;
+                push({ from: 'bot', text: `⚠ Stock kam hai: ${sh.map(([l]) => `${l.item.name} — sirf ${nf(l.item.stock)} hai, ${nf(r2(num(l.qty) - num(l.item.stock)))} aur chahiye`).join(' · ')}. Maal aaya hai to “Haan” boliye — utna stock add karke bill save ho jayega. Ya card par stock / qty badal dijiye.` });
+                return;
+              }
+              if (!(await addStock(idx, sh.map(([l, li]) => [li, r2(num(l.qty) - num(l.item.stock))])))) return;
+              if (shortLines(m.data).length) return;
+            } }
           const noRate = m.data.lines.map((l, li) => [l, li]).filter(([l]) => !(P().resolveRate(l, l.item).rate > 0));   // v40: rate is optional on items → ask here
           if (noRate.length) {
             const nm = noRate.map(([l]) => l.item.name);
@@ -1181,6 +1216,12 @@
           if (pm && pm.kind === 'confirm' && pm.data.intent === 'sale' && pm.data.lines.some((l) => l.adding)) {
             if (yn === 'yes' || (ADD_RE.test(text) && !saleLines(text))) { await decide(pi, true); return; }
             if (yn === 'no') { dropNew(pi); return; }
+          } }
+        // v52: bill waits on stock → "stock add karo" / "maal aa gaya" adds exactly what is missing, then saves
+        { const pi = pendingIdx(), pm = pi >= 0 ? chats[key][pi] : null;
+          if (pm && pm.kind === 'confirm' && pm.data.intent === 'sale' && shortLines(pm.data).length && !saleLines(text)
+            && /stock\s*(add|ad|daal|dal|badha|bhar|jod)|(add|daal|dal|badha|jod)\w*(\s+\w+)?\s+stock|maal\s*(aa|aaya|aya|aagaya|aa\s*gaya)|स्टॉक/i.test(P().toRoman(text))) {
+            pm.data.stockAsked = true; await decide(pi, true); return;
           } }
         // "haan" / "haan save karo" / "kar do" / "theek hai" … · "nahi" / "mat karo" / "rehne do" …
         if (yn) {
