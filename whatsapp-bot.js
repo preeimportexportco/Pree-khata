@@ -856,7 +856,7 @@
             if (Array.isArray(r.calls) && r.calls.length) return { calls: r.calls, ai: true };
           } catch (e) {
             if (e.code === 'WALLET_EMPTY') { walletEmpty = true; walletMsg = e.message; setAiBadge('wallet'); setNote(e.message); }
-            else if (e.code === 'NO_AI' || e.code === 'AI_OFF_CLIENT' || e.status === 501 || e.status === 404) { aiOff = true; setAiBadge('off'); }
+            else if (e.code === 'NO_AI' || e.code === 'AI_OFF_CLIENT' || e.status === 501) { aiOff = true; setAiBadge('off'); }
             else if (e.code === 'AI_KEY') { aiOff = true; setAiBadge('off'); setNote('Gemini key kaam nahi kar rahi — offline parser chal raha hai (Super Admin → Server check dekhiye).'); }
             else if (e.status === 400 || e.status === 403) return { calls: [{ name: 'reply', args: { text: `❌ ${e.message}` } }], ai: false };
             else setNote('AI abhi busy hai — offline parser se samjha.');
@@ -1444,7 +1444,10 @@
         if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function' || !window.MediaRecorder) {
           return voiceError('Is browser mein audio recording support nahi hai. Chrome, Edge ya Safari ka naya version use kariye — tab tak likhkar bhejiye.');
         }
-        if (aiOff) return voiceError('Voice ke liye Gemini AI chahiye — Super Admin: Vercel mein GEMINI_API_KEY daal kar Redeploy kariye. Tab tak likhkar bhejiye.');
+        if (aiOff) {     // v51: one bad answer earlier must not switch voice off for the whole session — ask the server again
+          try { const r = await PK.api('ai-chat', { action: 'status', client_id: String(c.id) }); aiOff = !r.ai; if (r.ai) setAiBadge('ai'); } catch (e) { /* still off */ }
+        }
+        if (aiOff) return voiceError('Voice ke liye AI abhi set nahi hai — Super Admin → AI Setup keys check kariye. Tab tak likhkar bhejiye.');
         if (walletEmpty) return voiceError(walletMsg || 'AI wallet mein balance khatam — Pree Khata team se recharge karaiye. Tab tak likhkar bhejiye.');
         sendAfter = false;
         setMode('starting');
@@ -1582,7 +1585,7 @@
           if (walletEmpty) walletMsg = `AI wallet mein balance khatam (₹${Number(r.wallet.balance || 0).toFixed(2)}). Pree Khata team se recharge karaiye — tab tak likhkar bhejiye.`;
           aiLabel = r.label || 'Gemini AI';
           setAiBadge(r.ai ? 'ai' : 'off');
-        }).catch((e) => { if (e.status === 404 || e.status === 501) { aiOff = true; setAiBadge('off'); } });
+        }).catch((e) => { if (e.status === 501) { aiOff = true; setAiBadge('off'); } else aiStatus = { cid: '', at: 0 }; });   // v51: a stray 404 / network error → just check again next time
       }
       // Live Bills: show the last copy at once, then refresh in the background
       const cb0 = billsCache.get(billsKey()), cb = cb0 && cb0.ver === cacheVer() ? cb0 : null;    // nothing written since
