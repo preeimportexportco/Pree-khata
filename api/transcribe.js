@@ -98,7 +98,8 @@ async function vnAction(sb, caller, body) {
   if (body.action === 'voice_get') {
     const { data, error: e2 } = await sb.storage.from(VN_BUCKET).createSignedUrl(row.path, 300);
     if (e2 || !data) throw new HttpError(500, (e2 && e2.message) || 'Link nahi bana');
-    return { url: data.signedUrl };
+    const pub = String(process.env.PK_PUBLIC_SUPABASE_URL || '').replace(/\/+$/, '');   // VPS: the server talks to Supabase on 127.0.0.1, the browser via the website
+    return { url: pub ? data.signedUrl.replace(/^https?:\/\/[^/]+/, pub) : data.signedUrl };
   }
   if (body.action === 'voice_delete') {
     await sb.storage.from(VN_BUCKET).remove([row.path]);

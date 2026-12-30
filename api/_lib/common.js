@@ -31,7 +31,7 @@ export function envInfo() {
     else if (key.startsWith('sb_publishable_')) keyType = 'publishable';
     else { const pl = jwtPayload(key); keyType = pl ? (pl.role === 'service_role' ? 'service_role' : pl.role === 'anon' ? 'anon' : `jwt:${pl.role || '?'}`) : 'unknown'; keyRef = pl && pl.ref ? pl.ref : null; }
   }
-  return { url, key, host, ref, urlOk: /^https:\/\/[^/]+$/.test(url), refLooksStandard: !!(ref && /^[a-z]{20}$/.test(ref)), keyType, keyRef };
+  return { url, key, host, ref, urlOk: /^https:\/\/[^/]+$/.test(url) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url), refLooksStandard: !!(ref && /^[a-z]{20}$/.test(ref)), keyType, keyRef };
 }
 
 function assertEnv() {
