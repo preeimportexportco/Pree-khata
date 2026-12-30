@@ -16,7 +16,10 @@ OH=aws-1-ap-northeast-1.pooler.supabase.com; OU=postgres.qkyznuktlhdsvymxgjua
 say() { echo -e "\n\033[1;36m▶ $*\033[0m"; }
 die() { echo -e "\n\033[1;31m✖ $*\033[0m"; exit 1; }
 
-read -rs -p "Old Supabase DB password (paste once, then Enter): " PGPASSWORD; echo; export PGPASSWORD
+PWF="$B/.oldpw"
+if [ -s "$PWF" ]; then PGPASSWORD=$(cat "$PWF"); echo "(using saved password file)"
+else read -rs -p "Old Supabase DB password (paste once, then Enter): " PGPASSWORD; echo; fi
+export PGPASSWORD
 PGPASSWORD=$(printf '%s' "$PGPASSWORD" | tr -d '\r\n')
 # whole connection link pasted? → take only the password part
 case "$PGPASSWORD" in postgres://*|postgresql://*) PGPASSWORD=${PGPASSWORD#*://*:}; PGPASSWORD=${PGPASSWORD%@*};; esac
@@ -46,13 +49,13 @@ if [ "$MODE" = real ]; then
   echo "$(wc -l < acl_old.sql) permission lines saved"
   [ "$(wc -l < acl_old.sql)" -gt 50 ] || die "too few permission lines — stop, kuch nahi badla"
 
+  trap 'echo; echo "!! stopped — unfreezing old Supabase"; unfreeze' EXIT
   say "3. FREEZE old Supabase (koi naya bill/stock wahan save nahi hoga)"
-  opsql <<'SQL' || die "freeze failed — kuch nahi badla"
+  opsql --single-transaction <<'SQL' || die "freeze failed — kuch nahi badla"
 revoke insert, update, delete, truncate on all tables in schema public from anon, authenticated, service_role;
 revoke execute on all functions in schema public from public, anon, authenticated, service_role;
 SQL
   echo "frozen at $(date '+%H:%M:%S')"
-  trap 'echo; echo "!! stopped — unfreezing old Supabase"; unfreeze' EXIT
 fi
 
 say "4. Fresh data copy from old (public + auth)"
@@ -124,6 +127,7 @@ trap - EXIT
 if [ "$MODE" = real ]; then
   say "DONE ✅ Data moved. Old Supabase stays FROZEN (read-only) — that is correct."
   echo "Rollback if ever needed:  bash $0 unfreeze   (and point DNS back to Vercel)"
+  rm -f "$PWF"; echo "(saved password file deleted)"
 else
   say "TRIAL OK ✅ — everything copied and checked, then undone. Nothing changed."
 fi
