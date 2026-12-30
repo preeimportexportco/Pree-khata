@@ -25,7 +25,8 @@
   const onOff = (v) => (v ? PK.badge('green', 'ON') : PK.badge('gray', 'OFF'));
   /** the 4 switches of a shop (v14 · missing columns = old defaults) */
   const sw = (c) => ({ chat: !c || c.ai_charge_chat !== false, voice: !!(c && c.ai_charge_voice === true), token: !c || c.ai_token_on !== false, service: !c || c.ai_service_on !== false,
-    rate: c && has(c.ai_rate) ? num(c.ai_rate) : 0.10, gst: c && has(c.ai_gst) ? num(c.ai_gst) : 18 });
+    rate: c && has(c.ai_rate) ? num(c.ai_rate) : 0.10, gst: c && has(c.ai_gst) ? num(c.ai_gst) : 18,
+    fixed: !!c && c.ai_price_mode === 'fixed', rateVoice: c && has(c.ai_rate_voice) ? num(c.ai_rate_voice) : 0.35, rateCmd: c && has(c.ai_rate_cmd) ? num(c.ai_rate_cmd) : 0.35 });
   const parts = (c) => PK.plans.aiParts(c);
   /* shop-owner pages: one ledger row → { pre, gst } (what was charged before GST, and the GST) */
   function split(t, c) {
@@ -42,16 +43,23 @@
     const s = sw(c);
     const tg = (n, label, hint, on) => `<label class="flex items-start gap-3 rounded-xl border border-slate-200 p-2.5 cursor-pointer"><input type="checkbox" name="${n}" class="mt-1 w-5 h-5 accent-emerald-600" ${on ? 'checked' : ''}>
       <span><span class="block font-semibold">${label}</span><span class="block text-xs text-slate-500">${hint}</span></span></label>`;
+    const fixedOn = c.ai_price_mode !== undefined ? s.fixed : true;
     const m = PK.modal({ title: `AI Fee – ${c.business_name}`, body: `
       <form class="space-y-3">
+        <div class="grid grid-cols-2 gap-2">
+          <label class="flex items-start gap-2 rounded-xl border border-slate-200 p-2.5 cursor-pointer"><input type="radio" name="mode" value="fixed" class="mt-1 w-5 h-5 accent-emerald-600" ${fixedOn ? 'checked' : ''}><span><span class="block font-semibold">Fixed rate</span><span class="block text-xs text-slate-500">Har step ka tay ₹ + GST (AI kitna bhi le)</span></span></label>
+          <label class="flex items-start gap-2 rounded-xl border border-slate-200 p-2.5 cursor-pointer"><input type="radio" name="mode" value="cost" class="mt-1 w-5 h-5 accent-emerald-600" ${fixedOn ? '' : 'checked'}><span><span class="block font-semibold">AI cost + service</span><span class="block text-xs text-slate-500">Purana tareeka · har call alag</span></span></label>
+        </div>
         <div class="grid sm:grid-cols-2 gap-2">
-          ${tg('chat', 'AI chat ka charge', 'Har AI message (likha ya bola) par', s.chat)}
+          ${tg('chat', 'Command ka charge', 'Likha / bola hua kaam samajhna (AI se ya bina AI)', s.chat)}
           ${tg('voice', 'Voice → text ka charge', 'Mic se bola hua likhne par', s.voice)}
-          ${tg('token', 'Gemini token cost', 'Asli tokens × official Google rate', s.token)}
-          ${tg('service', 'Service charge', 'Har call par fixed ₹ (neeche)', s.service)}
+          <span data-cost class="contents">${tg('token', 'Gemini token cost', 'Asli tokens × official Google rate', s.token)}
+          ${tg('service', 'Service charge', 'Har call par fixed ₹ (neeche)', s.service)}</span>
         </div>
         <div class="grid grid-cols-2 gap-2">
-          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Service charge ₹ / call</span><input name="rate" type="number" min="0" step="0.0001" class="${PK.cls.input}" value="${esc(s.rate)}"></label>
+          <label data-fixed class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">₹ / command <span class="font-normal text-slate-400">+ GST</span></span><input name="rate_cmd" type="number" min="0" step="0.01" class="${PK.cls.input}" value="${esc(s.rateCmd)}"></label>
+          <label data-fixed class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">₹ / voice → text <span class="font-normal text-slate-400">+ GST</span></span><input name="rate_voice" type="number" min="0" step="0.01" class="${PK.cls.input}" value="${esc(s.rateVoice)}"></label>
+          <label data-cost class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Service charge ₹ / call</span><input name="rate" type="number" min="0" step="0.0001" class="${PK.cls.input}" value="${esc(s.rate)}"></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">GST %</span><input name="gst" type="number" min="0" max="28" step="0.01" class="${PK.cls.input}" value="${esc(s.gst)}"></label>
         </div>
         <div class="rounded-xl bg-slate-50 p-3 text-sm" data-prev></div>
@@ -61,9 +69,22 @@
       </form>` });
     const f = m.el.querySelector('form');
     const val = () => ({ ai_charge_chat: f.elements.chat.checked, ai_charge_voice: f.elements.voice.checked, ai_token_on: f.elements.token.checked, ai_service_on: f.elements.service.checked,
-      ai_rate: Math.max(0, num(f.elements.rate.value)), ai_gst: Math.max(0, num(f.elements.gst.value)) });
+      ai_rate: Math.max(0, num(f.elements.rate.value)), ai_gst: Math.max(0, num(f.elements.gst.value)),
+      ...(c.ai_price_mode !== undefined ? { ai_price_mode: f.elements.mode.value, ai_rate_cmd: Math.max(0, num(f.elements.rate_cmd.value)), ai_rate_voice: Math.max(0, num(f.elements.rate_voice.value)) } : {}) });
     const prev = () => {
-      const v = val(), tok = v.ai_token_on ? 1.29 : 0, sv = v.ai_service_on ? v.ai_rate : 0, pre = tok + sv, tot = pre * (1 + v.ai_gst / 100);
+      const v = val(), fx = f.elements.mode.value === 'fixed';
+      m.el.querySelectorAll('[data-fixed]').forEach((el) => el.classList.toggle('hidden', !fx));
+      m.el.querySelectorAll('[data-cost]').forEach((el) => el.classList.toggle('hidden', fx));
+      if (fx) {
+        const g = 1 + v.ai_gst / 100, cmd = v.ai_charge_chat ? num(f.elements.rate_cmd.value) : 0, vo = v.ai_charge_voice ? num(f.elements.rate_voice.value) : 0;
+        m.el.querySelector('[data-prev]').innerHTML = `<div class="text-xs font-semibold text-slate-500 mb-1">Client ko yahi dikhega (har step alag kat-ta hai)</div>
+          ${row('Likha command', v.ai_charge_chat ? `${rs4(cmd)} + GST = <b>${rs4(cmd * g)}</b>` : 'Free')}
+          ${row('Bola command (voice → text + samajhna)', `${rs4(vo)} + ${rs4(cmd)} + GST = <b>${rs4((vo + cmd) * g)}</b>`)}
+          ${row('Bina AI samjha command', v.ai_charge_chat ? `${rs4(cmd)} + GST = <b>${rs4(cmd * g)}</b>` : 'Free')}
+          <div class="text-xs text-slate-500 mt-1">Aapki kamai = yeh rate − AI ka asli kharcha (AI Fee → Har call mein har entry ka profit).</div>`;
+        return;
+      }
+      const tok = v.ai_token_on ? 1.29 : 0, sv = v.ai_service_on ? v.ai_rate : 0, pre = tok + sv, tot = pre * (1 + v.ai_gst / 100);
       m.el.querySelector('[data-prev]').innerHTML = `<div class="text-xs font-semibold text-slate-500 mb-1">Udaharan: 10,000 input + 2,000 output tokens · gemini-3.6-flash (≈ ₹1.29)</div>
         ${row('Gemini token cost', v.ai_token_on ? rs4(tok) : 'OFF')}${row('Service charge', v.ai_service_on ? rs4(sv) : 'OFF')}${row(`GST ${esc(v.ai_gst)}%`, rs4(tot - pre))}${row(v.ai_charge_chat ? 'Client dega (is message ka)' : 'AI chat free hai', v.ai_charge_chat ? rs4(tot) : '₹0', true)}`;
     };
@@ -76,7 +97,7 @@
         const rows = await PK.db.run(PK.sb.from('clients').update(patch).eq('id', c.id).select('id'));
         if (!rows.length) throw new Error('Update blocked — check RLS UPDATE policy on clients');
         PK.updateClientLocal(c.id, patch); PK.toast(`${c.business_name}: AI fee save ho gaya`); m.close(); if (done) done();
-      } catch (x) { er.textContent = noTbl(x) ? 'Pehle supabase/v14-upgrade.sql chalaiye.' : x.message; er.classList.remove('hidden'); }
+      } catch (x) { er.textContent = noTbl(x) ? 'Pehle supabase/v26-upgrade.sql chalaiye.' : x.message; er.classList.remove('hidden'); }
     };
   }
 
@@ -161,7 +182,7 @@
         <div class="text-slate-500">Exact provider-reported tokens priced at the official model list rate (Standard tier, price on that date). Google invoice discounts, free tier and taxes may differ.</div>
         <div class="border-t border-slate-200 pt-1.5 space-y-0.5">
           <div class="flex justify-between font-semibold"><span>Total admin cost</span><span>${rs4(u.cost_inr)}</span></div>
-          ${u.charged ? `<div class="flex justify-between"><span>Customer charge · token ${rs4(u.charge_token_inr)} + service ${rs4(u.charge_service_inr)} + GST ${esc(num(u.charge_gst_pct))}% ${rs4(u.charge_gst_inr)}</span><span class="whitespace-nowrap">${rs4(num(u.charge_total_inr) + num(u.charge_short_inr))}</span></div>
+          ${u.charged ? `<div class="flex justify-between"><span>Customer charge · ${num(u.charge_token_inr) > 0 ? `token ${rs4(u.charge_token_inr)} + service ${rs4(u.charge_service_inr)}` : `fixed rate ${rs4(u.charge_service_inr)}`} + GST ${esc(num(u.charge_gst_pct))}% ${rs4(u.charge_gst_inr)}</span><span class="whitespace-nowrap">${rs4(num(u.charge_total_inr) + num(u.charge_short_inr))}</span></div>
             ${num(u.charge_short_inr) > 0 ? `<div class="flex justify-between text-red-700"><span>Wallet khatam — kam kata</span><span>−${rs4(u.charge_short_inr)}</span></div>` : ''}
             <div class="flex justify-between"><span>Wallet se kata</span><span>${rs4(u.charge_total_inr)}</span></div>`
           : `<div class="flex justify-between"><span>Customer charge</span><span>₹0 · ${u.free ? 'free' : 'charge nahi'}${c ? ` (${u.kind === 'transcribe' ? `voice ${sw(c).voice ? 'ON' : 'OFF'}` : `chat ${sw(c).chat ? 'ON' : 'OFF'}`})` : ''}</span></div>`}
@@ -174,9 +195,10 @@
     const base = one || (() => { const k = {}; let best = null; for (const c of clients) { const key = JSON.stringify(sw(c)); k[key] = (k[key] || 0) + 1; if (!best || k[key] > k[best]) best = key; } return best ? JSON.parse(best) : sw(null); })();
     const S0 = one ? sw(one) : base;
     const avgOf = (kind) => { const a = list.filter((u) => u.kind === kind); return a.length ? { n: a.length, cost: a.reduce((x, u) => x + num(u.cost_inr), 0) / a.length, u: a } : { n: 0, cost: 0, u: [] }; };
-    const simple = [['chat', '💬 AI chat message', 'likh kar ya bol kar diya hua kaam', 'message'], ['transcribe', '🎤 Mic se bolna', 'voice → text (bol kar likhwana)', 'baar']].map(([kind, title, hint, unit]) => {
+    const simple = [['chat', '💬 AI command', 'likh kar ya bol kar diya hua kaam (AI ne samjha)', 'command'], ['transcribe', '🎤 Mic se bolna', 'voice → text (bol kar likhwana)', 'baar'],
+      ...(S0.fixed ? [['command', '🧮 Bina AI command', 'offline reader ne samjha — AI kharcha ₹0', 'command']] : [])].map(([kind, title, hint, unit]) => {
       const a = avgOf(kind), on = kind === 'transcribe' ? S0.voice : S0.chat;
-      const pre = on ? (S0.token ? a.cost : 0) + (S0.service ? S0.rate : 0) : 0, charge = pre * (1 + S0.gst / 100), earn = pre - a.cost;
+      const pre = !on ? 0 : S0.fixed ? (kind === 'transcribe' ? S0.rateVoice : S0.rateCmd) : (S0.token ? a.cost : 0) + (S0.service ? S0.rate : 0), charge = pre * (1 + S0.gst / 100), earn = pre - a.cost;
       const p27 = a.u.length ? a.u.reduce((x, u) => { const p = priceOn(u.model, '2027-01-01'); return x + (p ? usdFor(u, p) * usdInr : num(u.cost_inr)); }, 0) / a.u.length : 0;
       return { kind, title, hint, unit, a, on, charge, earn, p27 };
     });
@@ -191,7 +213,7 @@
             <div><div class="text-[11px] font-semibold text-slate-500">Client se lete hain</div><div class="text-lg font-extrabold ${r.on ? 'text-slate-800' : 'text-slate-400'}">${r.on ? (r.a.n ? money(r.charge) : '—') : 'Free'}${r.on ? `<span class="text-xs font-semibold text-slate-500"> / ${r.unit} (GST ke saath)</span>` : ''}</div></div>
             <div><div class="text-[11px] font-semibold text-slate-500">Aapki kamai</div><div class="text-lg font-extrabold ${r.earn >= 0 ? 'text-emerald-700' : 'text-red-700'}">${r.a.n ? money(r.earn) : '—'}<span class="text-xs font-semibold text-slate-500"> / ${r.unit}</span></div></div></div>`).join('')}</div>
         <div class="text-sm rounded-xl bg-slate-50 p-3 space-y-1">
-          <div><b>Kaise lagta hai:</b> Gemini har kaam ke <b>size</b> ke hisaab se paisa leta hai — chhota message kam, lamba message ya lamba jawab zyada. Mic se bolna (voice) chat se sasta hai.</div>
+          <div><b>Kaise lagta hai:</b> Gemini har kaam ke <b>size</b> ke hisaab se paisa leta hai — chhota message kam, lamba message ya lamba jawab zyada. Mic se bolna (voice) chat se sasta hai.${S0.fixed ? ` <b>Client se fixed rate</b> lete hain: command ₹${esc(S0.rateCmd)} · voice → text ₹${esc(S0.rateVoice)} + GST ${esc(S0.gst)}% — kamai = fixed rate − AI kharcha.` : ''}</div>
           ${simple.some((r) => r.a.n && r.p27 > r.a.cost * 1.2) ? `<div>⚠ <b>1 Jan 2027 se Google ka rate double</b> ho raha hai: ${simple.filter((r) => r.a.n).map((r) => `${r.kind === 'chat' ? 'chat' : 'voice'} ≈ ${money(r.p27)} / ${r.unit}`).join(' · ')}. Token cost ON hai to client ka charge apne aap badh jayega.</div>` : ''}
           ${usage.some((u) => u._old) ? '<div class="text-xs text-slate-500">23 Dec ke purane calls us waqt fixed rate se charge hue the — yahan unka Gemini kharcha official rate se dikhaya gaya hai.</div>' : ''}
         </div>
@@ -335,7 +357,7 @@
       </section>
       <div class="flex flex-wrap gap-2 items-end">
         <input data-af="q" class="${PK.cls.input} !h-10 flex-1 min-w-[180px]" placeholder="Search client, user, message, model…" value="${esc(F.q)}">
-        <select data-af="kind" class="${PK.cls.input} !h-10 !w-auto">${[['all', 'Chat + Voice'], ['chat', 'Chat'], ['transcribe', 'Voice → text']].map(([v, l]) => `<option value="${v}" ${F.kind === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <select data-af="kind" class="${PK.cls.input} !h-10 !w-auto">${[['all', 'Sab'], ['chat', 'AI command'], ['transcribe', 'Voice → text'], ['command', 'Bina AI command']].map(([v, l]) => `<option value="${v}" ${F.kind === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <select data-af="charged" class="${PK.cls.input} !h-10 !w-auto">${[['all', 'Charged + free'], ['charged', 'Charged'], ['free', 'Free']].map(([v, l]) => `<option value="${v}" ${F.charged === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <select data-af="rows" class="${PK.cls.input} !h-10 !w-auto">${[50, 100, 200, 500].map((n) => `<option value="${n}" ${F.rows === n ? 'selected' : ''}>${n} rows</option>`).join('')}</select>
       </div>
@@ -344,7 +366,7 @@
         <tbody>${shown.length ? shown.map((u) => { const c = byId[String(u.client_id)], o = F.open.has(String(u.id)); return `<tr class="border-b border-slate-100 align-top">
           <td class="${td} whitespace-nowrap">${esc(tm(u.created_at))}</td>
           <td class="${td}"><div class="font-semibold">${esc(c ? c.business_name : u.client_id ? `Deleted shop (#${u.client_id})` : 'Super Admin')}</div><div class="text-[11px] text-slate-500">${esc(u.user_name || '')}</div></td>
-          <td class="${td}">${u.kind === 'transcribe' ? PK.badge('blue', 'voice → text') : PK.badge('gray', 'chat')}</td>
+          <td class="${td}">${u.kind === 'transcribe' ? PK.badge('blue', 'voice → text') : u.kind === 'command' ? PK.badge('amber', 'bina AI') : PK.badge('gray', 'command')}</td>
           <td class="${td} text-xs">${esc(u.model || '')}</td>
           <td class="${td} text-right whitespace-nowrap">${nf(tokensOf(u))}<div class="text-[11px] text-slate-500">in ${nf(num(u.in_tokens) + num(u.audio_tokens) + num(u.cached_tokens))} · out ${nf(u.out_tokens)}</div></td>
           <td class="${td} text-right whitespace-nowrap">${u.charged ? `<b>${rs4(u.charge_total_inr)}</b><div class="text-[11px] text-slate-500">GST ${rs4(u.charge_gst_inr)}</div>` : `<span class="text-slate-400">${u.free ? 'free' : '₹0'}</span>`}</td>
@@ -355,7 +377,8 @@
       </div>`;
     const setTab = `<div class="space-y-4">
         <div class="rounded-xl bg-slate-50 border border-slate-200 p-3 text-sm space-y-1">
-          <div><b>Charge kaise banta hai:</b> client ka charge = <b>Token cost</b> (AI ka asli kharcha, ON ho to) + <b>Service charge</b> (aapka fixed ₹ per call) + GST.</div>
+          <div><b>Fixed rate (naya):</b> client har step ka tay ₹ deta hai + GST — <b>command</b> (likha / bola / bina AI) aur <b>voice → text</b> alag. AI kitna bhi le, client ka charge same; kamai = rate − AI kharcha.</div>
+          <div><b>AI cost + service (purana):</b> client ka charge = <b>Token cost</b> (AI ka asli kharcha, ON ho to) + <b>Service charge</b> (aapka fixed ₹ per call) + GST.</div>
           <div class="text-xs text-slate-500">Nuksaan band karne ke liye: Token cost ON rakhiye aur Service charge ~₹0.10–0.30 rakhiye, ya “Voice” bhi ON kariye. Client ko sirf charge + GST dikhta hai — aapka kharcha aur kamai nahi.</div>
         </div>
       <section class="rounded-2xl border border-slate-200 bg-white overflow-x-auto">
@@ -368,7 +391,7 @@
           <td class="${td} text-right whitespace-nowrap">${rs(p.pre)}</td><td class="${td} text-right whitespace-nowrap">${rs(p.gst)}</td>
           <td class="${td} text-right whitespace-nowrap font-bold">${rs(p.paid)}</td>
           <td class="${td} text-right whitespace-nowrap font-semibold ${k >= 0 ? 'text-emerald-700' : 'text-red-700'}">${rs(k)}</td>
-          <td class="${td} text-[11px] whitespace-nowrap">Chat ${onOff(s.chat)} Voice ${onOff(s.voice)}<br>Token ${onOff(s.token)} Service ${s.service ? `₹${esc(s.rate)}` : 'OFF'} · GST ${esc(s.gst)}%</td>
+          <td class="${td} text-[11px] whitespace-nowrap">${s.fixed ? `<b>Fixed</b> · Command ${s.chat ? `₹${esc(s.rateCmd)}` : 'OFF'} · Voice ${s.voice ? `₹${esc(s.rateVoice)}` : 'OFF'}<br>+ GST ${esc(s.gst)}%` : `Chat ${onOff(s.chat)} Voice ${onOff(s.voice)}<br>Token ${onOff(s.token)} Service ${s.service ? `₹${esc(s.rate)}` : 'OFF'} · GST ${esc(s.gst)}%`}</td>
           <td class="${td} text-right"><button data-afedit="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button></td></tr>`; }).join('')}</tbody></table>
       </section>
       <form id="af-prices" class="rounded-2xl border border-red-200 bg-red-50/40 p-3 space-y-2">
@@ -482,7 +505,7 @@
         if (t.kind === 'speak') { U.spk++; U.speak += x.pre; } else { if ((t.meta || {}).kind === 'transcribe') U.voice++; else U.msgs++; U.pre += x.pre; U.ai -= num(t.amount); }
       }
       const avg = U.msgs + U.voice ? U.ai / (U.msgs + U.voice) : 0;
-      const kind = (t) => ({ credit: 'Recharge', debit: 'Deduct', adjust: 'Adjust', speak: 'AI Speaking' }[t.kind] || (t.kind === 'ai' ? ((t.meta || {}).kind === 'transcribe' ? 'AI voice → text' : 'AI message') : t.kind));
+      const kind = (t) => ({ credit: 'Recharge', debit: 'Deduct', adjust: 'Adjust', speak: 'AI Speaking' }[t.kind] || (t.kind === 'ai' ? ((t.meta || {}).kind === 'transcribe' ? 'Voice → text' : 'Command') : t.kind));
       root.innerHTML = `<div class="space-y-5">
         <div><h1 class="font-head text-3xl font-extrabold leading-none">AI Fee</h1>
           <p class="text-sm text-slate-500 mt-1">${esc(c.business_name)} · AI ke charges aapke wallet se katte hain</p></div>
@@ -492,8 +515,10 @@
           ${kpi('Average har AI message', avg > 0 ? rs4(avg) : '—', 'GST ke saath · chhota sawaal kam, lamba zyada', 'text-amber-700')}
         </div>
         <section class="${PK.cls.card} p-4"><h2 class="font-head text-lg font-bold mb-1">Charge kaise lagta hai</h2>
-          ${row('AI chat (likha ya bola hua command)', s.chat ? 'AI charge + GST' : 'Free')}${row('Mic se bolna (voice → text)', s.voice ? 'AI charge + GST' : 'Free')}${row('GST', `${esc(s.gst)}%`)}
-          <p class="text-xs text-slate-500 mt-2">Har message ka charge uske size ke hisaab se thoda alag hota hai — neeche ledger mein har entry ka charge aur GST dikhta hai.</p></section>
+          ${s.fixed ? `${row('Har command (likha ya bola hua kaam)', s.chat ? `${rs4(s.rateCmd)} + GST` : 'Free')}${row('Mic se bolna (voice → text)', s.voice ? `${rs4(s.rateVoice)} + GST` : 'Free')}${row('GST', `${esc(s.gst)}% (alag se)`)}
+          <p class="text-xs text-slate-500 mt-2">Bol kar diya command = voice → text + command, dono alag katte hain. Neeche ledger mein har entry ka charge aur GST dikhta hai.</p>`
+          : `${row('AI chat (likha ya bola hua command)', s.chat ? 'AI charge + GST' : 'Free')}${row('Mic se bolna (voice → text)', s.voice ? 'AI charge + GST' : 'Free')}${row('GST', `${esc(s.gst)}%`)}
+          <p class="text-xs text-slate-500 mt-2">Har message ka charge uske size ke hisaab se thoda alag hota hai — neeche ledger mein har entry ka charge aur GST dikhta hai.</p>`}</section>
         <section class="${PK.cls.card} p-4"><h2 class="font-head text-lg font-bold mb-1">30 din ka hisaab</h2>
           ${row(`AI charge (${nf(U.msgs + U.voice)} calls)`, rs(U.pre))}${row(`AI Speaking (${nf(U.spk)} jawab)`, rs(U.speak))}${row('GST', rs(U.gst))}${row('Kul', rs(U.paid), true)}</section>
         ${isAdm ? `<section class="rounded-2xl border border-red-200 bg-red-50/50 p-4"><div class="font-bold">🔒 Sirf Super Admin dekh raha hai</div><div class="text-sm text-slate-600" data-own>Loading…</div>
@@ -513,7 +538,7 @@
           const us = await PK.db.all(() => PK.sb.from('pk_ai_usage').select('cost_inr,free,charged,charge_total_inr,charge_gst_pct').eq('client_id', String(c.id)).gte('created_at', s30));
           const cost = us.reduce((a, u) => a + num(u.cost_inr), 0), pre = us.filter((u) => u.charged).reduce((a, u) => a + num(u.charge_total_inr) / (1 + num(u.charge_gst_pct) / 100), 0), k = pre - cost;
           own.innerHTML = `Is shop par aapka asli Gemini kharcha (30 din): <b class="text-red-700">${rs(cost)}</b> · ${nf(us.length)} calls · charge (bina GST): ${rs(pre)} · margin: <b class="${k >= 0 ? 'text-emerald-700' : 'text-red-700'}">${rs(k)}</b>
-            · Switches: chat ${s.chat ? 'ON' : 'OFF'} · voice ${s.voice ? 'ON' : 'OFF'} · token ${s.token ? 'ON' : 'OFF'} · service ${s.service ? `₹${esc(s.rate)}` : 'OFF'}`;
+            · ${s.fixed ? `Fixed: command ₹${esc(s.rateCmd)} (${s.chat ? 'ON' : 'OFF'}) · voice ₹${esc(s.rateVoice)} (${s.voice ? 'ON' : 'OFF'}) + GST ${esc(s.gst)}%` : `Switches: chat ${s.chat ? 'ON' : 'OFF'} · voice ${s.voice ? 'ON' : 'OFF'} · token ${s.token ? 'ON' : 'OFF'} · service ${s.service ? `₹${esc(s.rate)}` : 'OFF'}`}`;
         } catch (e) { own.innerHTML = noTbl(e) ? 'supabase/v14-upgrade.sql chalaiye.' : esc(e.message); }
       }
     },

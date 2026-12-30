@@ -118,10 +118,11 @@ export async function logUsage(sb, { clientId = null, userId = null, userName = 
 }
 /** v14: charge the shop for one Gemini call (token cost + service + GST).  null = not charged / before v14 SQL */
 export async function chargeTokens(sb, { client, caller, kind, usage, note, meta }) {
-  if (!client || caller.profile.role === 'admin' || !usage || !usage.cost) return null;
+  if (!client || caller.profile.role === 'admin' || !usage) return null;
+  if (!usage.cost && client.ai_price_mode !== 'fixed') return null;     // v50: fixed price needs no token cost
   const { data, error } = await sb.rpc('pk_wallet_charge_tokens', { p_client: String(client.id), p_user: caller.user.id,
     p_by: `${(caller.profile.display_name || '').trim() || caller.profile.login_id}`, p_note: note, p_kind: kind,
-    p_token_inr: usage.cost.inr, p_usage_id: usage.id, p_meta: meta || {} });
+    p_token_inr: usage.cost ? usage.cost.inr : 0, p_usage_id: usage.id, p_meta: meta || {} });
   if (error) return { error: /WALLET_EMPTY/.test(error.message) ? 'WALLET_EMPTY' : error.message, missing: /pk_wallet_charge_tokens|does not exist|schema cache/i.test(error.message) };
   if (data && data.balance !== undefined && data.balance !== null) await walletLow(sb, client, Number(data.balance), WALLET_LOW_AT);   // v37: phone notification, once a day
   return data;

@@ -73,6 +73,11 @@
       const has = (v) => v !== undefined && v !== null && v !== '';
       // v16: the Gemini part is the real token cost of each call — here the recent average (Super Admin AI Fee report) is used as an estimate
       const v14 = !!c && c.ai_charge_chat !== undefined;
+      if (c && c.ai_price_mode === 'fixed') {     // v50: fixed ₹ per command (+GST) — the real AI cost never matters to the client
+        const gst = has(c.ai_gst) ? num(c.ai_gst) : 18, service = c.ai_charge_chat === false ? 0 : has(c.ai_rate_cmd) ? num(c.ai_rate_cmd) : 0.35;
+        const voice = c.ai_charge_voice === false ? 0 : has(c.ai_rate_voice) ? num(c.ai_rate_voice) : 0.35;
+        return { gemini: 0, service, voice, gst, pre: service, gstAmt: service * gst / 100, total: service * (1 + gst / 100), voiceTotal: voice * (1 + gst / 100), geminiOwn: false, tokens: false, fixed: true };
+      }
       const gemini = v14 ? (c.ai_token_on !== false ? num(PK.state.aiTokenAvg ?? 0.5) : 0) : c && has(c.ai_gemini_rate) ? num(c.ai_gemini_rate) : num((PK.state.aiCharge || {}).gemini);
       const service = v14 && c.ai_service_on === false ? 0 : c && has(c.ai_rate) ? num(c.ai_rate) : 0.10, gst = c && has(c.ai_gst) ? num(c.ai_gst) : 18;
       if (v14 && c.ai_charge_chat === false) return { gemini: 0, service: 0, gst, pre: 0, gstAmt: 0, total: 0, geminiOwn: false, tokens: true };

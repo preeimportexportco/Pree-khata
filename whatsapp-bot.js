@@ -1190,6 +1190,10 @@
           return;
         }
         const r = await think(text);
+        // v50: a command understood WITHOUT AI is charged the shop's fixed command rate too (server decides; never blocks)
+        if (!r.ai && r.calls.some((x) => x.name !== 'reply' && !(x.name === '_parsed' && (!x.res || x.res.intent === 'unknown')))) {
+          PK.api('ai-chat', { action: 'charge_command', message: text, client_id: String(c.id) }).catch(() => {});
+        }
         for (const call of r.calls) await dispatch(call, text, r.ai);
       }
 

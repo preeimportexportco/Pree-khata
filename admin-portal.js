@@ -12,7 +12,7 @@
   /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
      loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
      1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
-  const BUILD = '49';
+  const BUILD = '50';
   if (window.PK_BUILD !== BUILD) {
     try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
   }
@@ -502,7 +502,7 @@
             <tbody>${list.map((c) => { const b = by[String(c.id)] || { msgs: 0, spent: 0, spk: 0 }; const fee = PK.plans.aiFee(c); const left = fee > 0 ? Math.floor(num(c.wallet_balance) / fee) : '∞'; return `<tr class="border-b border-slate-100">
               <td class="${PK.cls.td}"><div class="flex items-center gap-3">${PK.logoHTML(c, 36)}<div class="font-semibold">${esc(c.business_name)}</div></div></td>
               <td class="${PK.cls.td} text-right font-bold whitespace-nowrap ${num(c.wallet_balance) < fee * 20 ? 'text-red-600' : 'text-emerald-700'}">${rs(c.wallet_balance)}</td>
-              <td class="${PK.cls.td} text-right whitespace-nowrap">${(() => { const p = PK.plans.aiParts(c); return p.tokens ? (p.total ? `Tokens (~₹${esc(r4(p.gemini))}) + ₹${esc(r4(p.service))} + ${esc(p.gst)}%<div class="text-[11px] text-slate-500">≈ ₹${fee}/msg (average) · AI Fee tab mein exact</div>` : '<span class="text-xs text-slate-400">AI chat free</span>') : `₹${esc(r4(p.gemini))} + ₹${esc(r4(p.service))} + ${esc(p.gst)}%<div class="text-[11px] text-slate-500">Gemini + service + GST = ₹${fee}/msg</div>`; })()}</td>
+              <td class="${PK.cls.td} text-right whitespace-nowrap">${(() => { const p = PK.plans.aiParts(c); if (p.fixed) return `Command ₹${esc(r4(p.service))} · Voice ₹${esc(r4(p.voice))} + ${esc(p.gst)}%<div class="text-[11px] text-slate-500">Fixed rate · ₹${fee}/command GST ke saath</div>`; return p.tokens ? (p.total ? `Tokens (~₹${esc(r4(p.gemini))}) + ₹${esc(r4(p.service))} + ${esc(p.gst)}%<div class="text-[11px] text-slate-500">≈ ₹${fee}/msg (average) · AI Fee tab mein exact</div>` : '<span class="text-xs text-slate-400">AI chat free</span>') : `₹${esc(r4(p.gemini))} + ₹${esc(r4(p.service))} + ${esc(p.gst)}%<div class="text-[11px] text-slate-500">Gemini + service + GST = ₹${fee}/msg</div>`; })()}</td>
               <td class="${PK.cls.td} text-right whitespace-nowrap">${c.speak_enabled === false ? '<span class="text-xs text-slate-400">OFF</span>' : `₹${spFee(c)}<div class="text-[11px] text-slate-500">${c.speak_rate === null || c.speak_rate === undefined ? 'default' : 'apna rate'}</div>`}</td>
               <td class="${PK.cls.td} text-right">${typeof left === 'number' ? nf(left) : left}</td>
               <td class="${PK.cls.td} text-right">${nf(b.msgs)} · ${nf(b.spk)}</td>
@@ -705,7 +705,7 @@
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 items-end">
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Badge (initials)</span><div class="flex items-center gap-2"><span data-mono-prev></span><input name="monogram" maxlength="3" autocapitalize="characters" class="${PK.cls.input} uppercase font-bold tracking-wider" value="${esc(c ? c.monogram || PK.plans.initials(c.business_name) : pf.business_name ? PK.plans.initials(pf.business_name) : '')}"></div></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Subscription plan</span><select name="plan_tier" class="${PK.cls.input}"><option value="">Auto (users se)</option>${PK.plans.list().map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>
-          <label class="block col-span-2 sm:col-span-1"><span class="block text-sm font-semibold text-slate-600 mb-1">AI rate ₹ / message <span class="font-normal text-slate-400">+ GST</span></span><input name="ai_rate" type="number" min="0" step="0.01" class="${PK.cls.input}" value="${esc(c && c.ai_rate !== undefined && c.ai_rate !== null ? c.ai_rate : 0.10)}"></label>
+          <label class="block col-span-2 sm:col-span-1"><span class="block text-sm font-semibold text-slate-600 mb-1">AI ₹ / command <span class="font-normal text-slate-400">+ GST</span></span><input name="ai_rate_cmd" type="number" min="0" step="0.01" class="${PK.cls.input}" value="${esc(c && c.ai_rate_cmd !== undefined && c.ai_rate_cmd !== null ? c.ai_rate_cmd : 0.35)}"></label>
         </div>
         <div class="grid grid-cols-2 gap-3">
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Plan status</span><select name="plan_status" class="${PK.cls.input}">${PK.C.PLANS.map((p) => `<option>${esc(p)}</option>`).join('')}</select></label>
@@ -764,7 +764,7 @@
         gstin: E.gstin.value.trim().toUpperCase() || null, address: E.address.value.trim() || null, place: E.place.value.trim() || null,
         pincode: E.pincode.value.replace(/\D/g, '') || null, state_code: E.state_code.value ? Number(E.state_code.value) : null,
         monogram: E.monogram.value.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || PK.plans.initials(E.business_name.value), plan_tier: E.plan_tier.value || null,
-        ai_rate: E.ai_rate.value === '' ? 0.10 : Math.max(0, num(E.ai_rate.value)) };
+        ai_rate_cmd: E.ai_rate_cmd.value === '' ? 0.35 : Math.max(0, num(E.ai_rate_cmd.value)) };   // v50: fixed ₹ per command (voice rate: AI Fee → Edit)
       const bad = [];
       if (!row.business_name) bad.push('Business name zaroori hai');
       if (row.gstin && !PK.GSTIN_RE.test(row.gstin)) bad.push('GSTIN format galat hai');
