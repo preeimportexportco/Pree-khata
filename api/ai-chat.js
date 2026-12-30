@@ -262,6 +262,11 @@ export function walletOf(caller, client, kind = 'chat') {
   const balance = Number(client.wallet_balance) || 0;
   if (client.ai_charge_chat === undefined) { const fee = aiFee(client); return { charged: fee > 0, fee, balance, empty: fee > 0 && balance < fee }; }   // before v14 SQL
   const on = kind === 'transcribe' ? client.ai_charge_voice === true : client.ai_charge_chat !== false;
+  if (client.ai_price_mode === 'fixed') {     // v50: fixed ₹ per step (+GST) — voice rate / command rate
+    const rate = on ? Number(kind === 'transcribe' ? client.ai_rate_voice ?? 0.35 : client.ai_rate_cmd ?? 0.35) || 0 : 0;
+    const fee = Math.round(rate * (1 + Number(client.ai_gst ?? 18) / 100) * 10000) / 10000;
+    return { charged: on && rate > 0, fee, balance, empty: on && rate > 0 && balance <= 0, v14: true, fixed: true };
+  }
   const svc = client.ai_service_on !== false ? Number(client.ai_rate ?? 0.10) || 0 : 0;
   const charged = on && (client.ai_token_on !== false || svc > 0);
   const fee = Math.round(svc * (1 + Number(client.ai_gst ?? 18) / 100) * 10000) / 10000;   // the fixed part; the token part comes after
@@ -325,6 +330,21 @@ async function speak(caller, body) {
   return { ok: true, fee: Number(data && data.fee) || 0, balance: data ? Number(data.balance) : null, audio };
 }
 
+/** v50: a command the app understood WITHOUT AI (offline reader) → the shop's fixed command rate + GST.
+    Never blocks the command: an empty wallet only records the unpaid part (Super Admin sees it). */
+async function chargeCommand(caller, body) {
+  if (caller.profile.role === 'admin') return { ok: true, charge: null };          // Super Admin's own use is free
+  const sb = serviceClient();
+  const client = await resolveShop(sb, caller, body);
+  if (client.ai_price_mode !== 'fixed') return { ok: true, charge: null };
+  const who = `${(caller.profile.display_name || '').trim() || caller.profile.login_id}${caller.profile.role === 'staff' ? ' (staff)' : ''}`;
+  const { data, error } = await sb.rpc('pk_wallet_charge_command', { p_client: String(client.id), p_user: caller.user.id, p_by: who, p_note: clip(body.message, 120) || 'Command' });
+  if (error) { if (/pk_wallet_charge_command|does not exist|schema cache/i.test(error.message)) return { ok: true, charge: null }; throw new HttpError(500, error.message); }
+  const charge = { fee: Number(data && data.fee) || 0, balance: data && data.balance !== undefined && data.balance !== null ? Number(data.balance) : null };
+  if (charge.balance !== null) await walletLow(sb, client, charge.balance, WALLET_LOW_AT);
+  return { ok: true, charge };
+}
+
 export default handler(async (req, body) => {
   const caller = await getCaller(req);
   if (body.action === 'status') {
@@ -337,6 +357,7 @@ export default handler(async (req, body) => {
     return { ai: ready && !clientAiOff, ai_client_off: clientAiOff, model: ready ? jobLabel(setup, 'brain') : null, label: ready ? jobLabel(setup, 'brain') : null, wallet };
   }
   if (body.action === 'speak') return speak(caller, body);
+  if (body.action === 'charge_command') return chargeCommand(caller, body);
   const setup = await loadSetup(serviceClient());     // v26: which AI is the brain (Super Admin → AI Setup keys)
   if (!jobReady(setup, 'brain')) { const e = new HttpError(501, 'AI brain set nahi hai — Super Admin → AI Setup keys mein key daaliye (ya Vercel mein GEMINI_API_KEY)'); e.code = 'NO_AI'; throw e; }
 
