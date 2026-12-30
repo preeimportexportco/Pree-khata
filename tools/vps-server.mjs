@@ -27,7 +27,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
   '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp', '.woff2': 'font/woff2', '.woff': 'font/woff', '.txt': 'text/plain; charset=utf-8',
   '.apk': 'application/vnd.android.package-archive', '.pdf': 'application/pdf', '.xml': 'application/xml', '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
 // never served: server code, secrets, repo files
-const BLOCK = /^\/(api\/_lib|node_modules|\.git|tools|supabase\/.*\.sql$)|\/\.(env|git)|\.(env|key|pem|sql|log)$|^\/(package(-lock)?\.json|vercel\.json)$/i;
+const BLOCK = /^\/(api\/_lib|node_modules|\.git|tools|supabase)(\/|$)|\/\.(env|git|vercelignore)|\.(env|key|pem|sql|log|md|cjs|original|server)$|^\/(package(-lock)?\.json|vercel\.json|tailwind\.in\.css)$/i;   // same as .vercelignore
 
 const api = new Map();
 async function apiFn(name) {
