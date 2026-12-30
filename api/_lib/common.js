@@ -64,7 +64,8 @@ export async function getCaller(req) {
   const claims = jwtPayload(token);
   if (!claims) throw Object.assign(new HttpError(401, 'Login token is not valid — please log in again'), { code: 'BAD_TOKEN' });
   const tokHost = hostOf(claims.iss || '');
-  if (tokHost && e.host && tokHost !== e.host && !(claims.ref && e.ref && claims.ref === e.ref)) {
+  const localDb = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(e.host);   // VPS: server reaches Supabase on 127.0.0.1, tokens name the public site
+  if (tokHost && e.host && !localDb && tokHost !== e.host && !(claims.ref && e.ref && claims.ref === e.ref)) {
     throw Object.assign(new HttpError(401, `Project mismatch: you are logged in to ${tokHost}, but Vercel SUPABASE_URL is ${e.host}. Set SUPABASE_URL=https://${tokHost} (same as config.js) and Redeploy`), { code: 'PROJECT_MISMATCH' });
   }
   if (claims.exp && claims.exp * 1000 < Date.now() - 5000) throw Object.assign(new HttpError(401, 'Session expired — please log in again'), { code: 'TOKEN_EXPIRED' });
