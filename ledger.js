@@ -1,6 +1,6 @@
 /* =====================================================================
    Pree Khata — ledger.js (build 40)
-   Ledger page, two tabs:
+   Ledger page, three tabs (v57: + Purchase / Supplier — register and supplier khata; Kharid vs Bikri in P/L):
    1) Party ledger — every party has its own khata: each bill (debit), each payment (credit),
       each manual "udhaar jodo", date-wise with a running balance. Opening balance for the
       period is worked out backwards from today's balance, so it always matches the
@@ -12,7 +12,7 @@
 (function (PK) {
   'use strict';
   const { esc, rs, nf, r2, num } = PK.u;
-  const L = { tab: 'party', party: null, from: null, to: null, q: '', pl: 'item' };
+  const L = { tab: 'party', party: null, from: null, to: null, q: '', pl: 'item', sup: 'all', sq: '', supOpen: false };
   const fyStart = () => { const t = PK.u.today(), y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7)); return `${m >= 4 ? y : y - 1}-04-01`; };
   const canPL = () => PK.isAdmin() || PK.isOwner();
   const like = (s) => String(s || '').replace(/[%_\\]/g, (ch) => `\\${ch}`);
@@ -25,7 +25,7 @@
   async function partyRows(c, p) {
     const [gte] = PK.dateBounds(L.from, L.to), a = new Date(`${L.from}T00:00:00`).toISOString();
     const [bills, pays, adds] = await Promise.all([
-      PK.db.all(() => PK.sb.from('bills').select('invoice_no,sale_date,total_amount,gst_amount,item_name,qty,party_name').eq('client_id', c.id).ilike('party_name', like(p.name)).gte('sale_date', gte).order('sale_date'), 20000),
+      PK.db.all(() => PK.sb.from('bills').select('invoice_no,sale_date,total_amount,gst_amount,item_name,qty,rate,party_name').eq('client_id', c.id).ilike('party_name', like(p.name)).gte('sale_date', gte).order('sale_date'), 20000),
       PK.db.all(() => PK.sb.from('payments').select('id,invoice_no,amount,mode,note,created_at').eq('client_id', c.id).ilike('party_name', like(p.name)).gte('created_at', a).order('created_at'), 20000),
       PK.sb.from('pk_udhaar_log').select('id,amount,note,created_at').eq('client_id', c.id).ilike('party_name', like(p.name)).gte('created_at', a).order('created_at').limit(5000),
     ]);
@@ -33,7 +33,7 @@
     for (const b of bills) {
       const k = b.invoice_no || `${b.sale_date}`;
       const g = inv.get(k) || inv.set(k, { at: when(b.sale_date), invoice_no: b.invoice_no, total: 0, items: [] }).get(k);
-      g.total += num(b.total_amount); g.items.push(`${nf(b.qty)} ${b.item_name}`);
+      g.total += num(b.total_amount); g.items.push(`${nf(b.qty)} ${b.item_name} @ ${rs(b.rate)}`);   // v57: sale rate shown
     }
     const out = [];
     for (const g of inv.values()) out.push({ at: g.at, ord: 0, kind: 'bill', text: `Bill ${g.invoice_no || ''}`, sub: g.items.join(', '), dr: r2(g.total), cr: 0 });
@@ -51,7 +51,7 @@
   }
 
   function statementText(c, p, D) {
-    const lines = D.rows.map((e) => `${fmt(e.at)} · ${e.text}${e.dr ? ` · +${rs(e.dr)}` : ''}${e.cr ? ` · −${rs(e.cr)}` : ''} · bal ${rs(e.bal)}`);
+    const lines = D.rows.map((e) => `${fmt(e.at)} · ${e.text}${e.sub && e.kind === 'bill' ? ` (${e.sub})` : ''}${e.dr ? ` · +${rs(e.dr)}` : ''}${e.cr ? ` · −${rs(e.cr)}` : ''} · bal ${rs(e.bal)}`);
     return `*${c.business_name || ''}*\nKhata: ${p.name}\n${day(L.from)} se ${day(L.to)}\n\nOpening: ${rs(D.opening)}\n${lines.join('\n')}\n\n*Baaki: ${rs(D.closing)}*\n\nDhanyavaad!`;
   }
 
@@ -99,17 +99,14 @@
     try { D = await partyRows(c, p); } catch (x) { box.innerHTML = `<p class="text-red-700 py-6">${esc(x.message || 'Khata load nahi hua')}</p>`; return; }
     const tDr = r2(D.rows.reduce((s, e) => s + e.dr, 0)), tCr = r2(D.rows.reduce((s, e) => s + e.cr, 0));
     const tone = (v) => (v > 0 ? 'text-red-700' : v < 0 ? 'text-emerald-700' : 'text-slate-700');
-    const phone = String(p.phone || '').replace(/\D/g, '').slice(-10);
+    const phone = String(p.phone || '').replace(/\D/g, '').slice(-10);   // empty → WhatsApp asks which chat
     box.innerHTML = `
       <div class="space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div><button data-lback class="lg:hidden text-sm text-wa-dark font-semibold mb-1">← Sab parties</button>
             <h2 class="font-head text-2xl font-extrabold leading-tight">${esc(p.name)}</h2>
             <p class="text-sm text-slate-500">${esc([p.phone, p.gstin, p.place].filter(Boolean).join(' · ') || '—')}</p></div>
-          <div class="flex flex-wrap gap-2">
-            <button data-lwa ${phone ? '' : 'disabled title="Party ka mobile number nahi hai"'} class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark disabled:opacity-50">WhatsApp</button>
-            <button data-lpr class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Print / PDF</button>
-            <button data-lcsv class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">CSV</button></div>
+          <div class="flex flex-wrap gap-2">${PK.share.buttons('pled', { print: true, csv: true })}</div>
         </div>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
           ${[['Opening', D.opening, day(L.from)], ['Bill / udhaar (+)', tDr, `${nf(D.rows.filter((e) => e.dr).length)} entry`], ['Payment mila (−)', tCr, `${nf(D.rows.filter((e) => e.cr).length)} entry`], ['Baaki (closing)', D.closing, day(L.to)]]
@@ -139,10 +136,15 @@
         </table></div>
       </div>`;
     const back = box.querySelector('[data-lback]'); if (back) back.onclick = () => { L.party = null; partyTab(body, c); };
-    box.querySelector('[data-lwa]').onclick = () => { if (phone) window.open(`https://wa.me/91${phone}?text=${encodeURIComponent(statementText(c, p, D))}`, '_blank', 'noopener'); };
-    box.querySelector('[data-lpr]').onclick = () => printLedger(c, p, D);
-    box.querySelector('[data-lcsv]').onclick = () => downloadCsv(`khata-${p.name}-${L.from}-${L.to}.csv`,
-      [['Date', 'Detail', 'Note', 'Bill/Udhaar (+)', 'Payment (-)', 'Balance'], [L.from, 'Opening balance', '', '', '', D.opening], ...D.rows.map((e) => [dKey(e.at), e.text, e.sub || '', e.dr || '', e.cr || '', e.bal])]);
+    PK.share.bind(box, 'pled', {
+      phone, text: () => statementText(c, p, D), print: () => printLedger(c, p, D),
+      pdf: () => ({ title: `Party ledger: ${p.name}`, fileName: `khata-${p.name}-${L.from}-${L.to}`, subtitle: `${day(L.from)} – ${day(L.to)}${p.phone ? ` · ${p.phone}` : ''}`,
+        head: ['Date', 'Detail', 'Bill / Udhaar (+)', 'Payment (−)', 'Balance'], right: [2, 3, 4],
+        body: [[day(L.from), 'Opening balance', '', '', rs(D.opening)], ...D.rows.map((e) => [fmt(e.at), `${e.text}${e.sub ? `\n${e.sub}` : ''}`, e.dr ? rs(e.dr) : '', e.cr ? rs(e.cr) : '', rs(e.bal)])],
+        foot: ['', 'Closing balance', rs(tDr), rs(tCr), rs(D.closing)], bold: [0] }),
+      csv: () => downloadCsv(`khata-${p.name}-${L.from}-${L.to}.csv`,
+        [['Date', 'Detail', 'Note', 'Bill/Udhaar (+)', 'Payment (-)', 'Balance'], [L.from, 'Opening balance', '', '', '', D.opening], ...D.rows.map((e) => [dKey(e.at), e.text, e.sub || '', e.dr || '', e.cr || '', e.bal])]),
+    });
   }
 
   function downloadCsv(name, rows) {
@@ -150,6 +152,143 @@
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\ufeff' + txt], { type: 'text/csv' })); a.download = name.replace(/[^\w.-]+/g, '-');
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+
+  /* ---------- v57: purchase register + supplier ledger (khata of what the shop owes) ---------- */
+  const mon = (v, cur) => (PK.money ? PK.money(v, cur || 'INR') : rs(v));
+  const lineTxt = (l, cur) => `${nf(l.qty)}${l.unit ? ' ' + l.unit : ''} ${l.item_name} @ ${mon(l.rate, cur)}`;
+  const purMissing = (e) => /does not exist|schema cache|relation/i.test((e && e.message) || '');
+  async function purchasesOf(c, { supplierId = null, upto = true } = {}) {
+    let q = PK.sb.from('purchases').select('*, purchase_lines(*)').eq('client_id', c.id).gte('purchase_date', L.from);
+    if (upto) q = q.lte('purchase_date', L.to);
+    if (supplierId) q = q.eq('supplier_id', supplierId);
+    const { data, error } = await q.order('purchase_date').order('id').limit(5000);
+    if (error) throw new Error(purMissing(error) ? 'Purchase ka database update abhi baaki hai.' : error.message);
+    return (data || []).map((p) => ({ ...p, purchase_lines: (p.purchase_lines || []).sort((a, b) => Number(a.id) - Number(b.id)) }));
+  }
+  async function supTab(body, c) {
+    const S = PK.state;
+    if (PK.purchase && PK.purchase.loadSuppliers) { try { await PK.purchase.loadSuppliers(); } catch (e) { /* offline */ } }
+    const q = L.sq.trim().toLowerCase();
+    const sups = (S.suppliers || []).filter((x) => !q || `${x.name} ${x.phone || ''}`.toLowerCase().includes(q))
+      .sort((a, b) => num(b.due_inr) - num(a.due_inr) || String(a.name).localeCompare(String(b.name)));
+    const sel = L.sup || 'all', sup = sel !== 'all' ? (S.suppliers || []).find((x) => String(x.id) === String(sel)) : null;
+    body.innerHTML = `
+      <div class="grid lg:grid-cols-[300px_1fr] gap-4">
+        <aside class="space-y-2 ${L.supOpen ? 'hidden lg:block' : ''}">
+          <button data-ls="all" class="w-full text-left px-3 py-2.5 rounded-xl border ${sel === 'all' ? 'border-wa bg-emerald-50' : 'border-slate-200 hover:border-wa'} font-semibold">📋 Sab purchase bills (register)</button>
+          <input data-lsq class="${PK.cls.input}" placeholder="Supplier dhundo" value="${esc(L.sq)}" aria-label="Supplier dhundo">
+          <div class="max-h-[55vh] overflow-y-auto space-y-1 pr-1">
+            ${sups.length ? sups.map((x) => `<button data-ls="${esc(x.id)}" class="w-full text-left px-3 py-2 rounded-xl border ${String(sel) === String(x.id) ? 'border-wa bg-emerald-50' : 'border-slate-200 hover:border-wa'} flex justify-between gap-2">
+              <span class="min-w-0"><b class="block truncate">${esc(x.name)}</b><span class="text-[11px] text-slate-500">${esc(x.phone || '—')}</span></span>
+              <span class="text-sm whitespace-nowrap ${num(x.due_inr) > 0 ? 'text-red-700 font-bold' : 'text-emerald-700'}">${num(x.due_inr) > 0 ? rs(x.due_inr) : 'Clear'}</span></button>`).join('')
+              : `<p class="text-sm text-slate-500 py-6 text-center">${(S.suppliers || []).length ? 'Koi supplier nahi mila.' : 'Abhi koi supplier nahi — pehla purchase bill save karte hi yahan aa jayega.'}</p>`}
+          </div>
+        </aside>
+        <div data-sbody><p class="text-slate-400 py-8 text-center">Loading…</p></div>
+      </div>`;
+    const qi = body.querySelector('[data-lsq]');
+    qi.oninput = PK.u.debounce(() => { L.sq = qi.value; supTab(body, c).then(() => { const n = body.querySelector('[data-lsq]'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }); }, 250);
+    body.querySelectorAll('[data-ls]').forEach((b) => (b.onclick = () => { L.sup = b.dataset.ls; L.supOpen = true; supTab(body, c); }));
+    const box = body.querySelector('[data-sbody]');
+    const backBtn = '<button data-sback class="lg:hidden text-sm text-wa-dark font-semibold mb-1">← Suppliers</button>';
+    try { if (sup) await supLedger(box, c, sup, backBtn); else await purRegister(box, c, backBtn); }
+    catch (x) { box.innerHTML = `<p class="text-red-700 py-6">${esc(x.message || 'Load nahi hua')}</p>`; }
+    const bk = box.querySelector('[data-sback]'); if (bk) bk.onclick = () => { L.supOpen = false; supTab(body, c); };
+  }
+  async function purRegister(box, c, backBtn) {
+    const P = await purchasesOf(c);
+    const T = { total: 0, paid: 0, due: 0, gst: 0 };
+    for (const p of P) { const fx = num(p.fx_rate) || 1; T.total += num(p.total_inr); T.paid += r2(num(p.paid) * fx); T.due += r2((num(p.total) - num(p.paid)) * fx); T.gst += r2(num(p.gst_amount) * fx); }
+    const st = (p) => (p.payment_status === 'paid' ? ['green', 'Paid'] : p.payment_status === 'partial' ? ['blue', 'Partial'] : ['red', 'Baaki']);
+    box.innerHTML = `
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div>${backBtn}<h2 class="font-head text-2xl font-extrabold leading-tight">Purchase register</h2><p class="text-sm text-slate-500">${esc(day(L.from))} – ${esc(day(L.to))} · har purchase, supplier ke naam ke saath</p></div>
+          <div class="flex flex-wrap gap-2">${PK.share.buttons('preg', { csv: true })}</div>
+        </div>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+          ${[['Kul kharid', rs(T.total), `${nf(P.length)} bill${T.gst ? ` · GST ${rs(T.gst)}` : ''}`], ['Diya', rs(T.paid), 'supplier ko'], ['Baaki dena', rs(T.due), 'in bills ka'], ['Suppliers', nf(new Set(P.map((p) => p.supplier_name)).size), 'is samay']]
+            .map(([l, v, s2], i) => `<div class="rounded-xl border border-slate-200 p-3"><div class="text-xs text-slate-500">${l}</div><div class="font-head text-xl font-extrabold ${i === 2 && T.due > 0 ? 'text-red-700' : ''}">${v}</div><div class="text-[11px] text-slate-400">${esc(s2)}</div></div>`).join('')}
+        </div>
+        <div class="sm:hidden divide-y divide-slate-100 border-y border-slate-200">
+          ${P.length ? P.slice().reverse().map((p) => { const [tn, lb] = st(p); return `<div class="py-2 px-1 space-y-0.5"><div class="flex justify-between gap-2"><b class="text-sm">${esc(p.supplier_name)}</b><b class="text-sm whitespace-nowrap">${mon(p.total, p.currency)}</b></div>
+              <div class="text-[11px] text-slate-500">${esc(day(p.purchase_date))} · ${esc(p.ref_no)}${p.supplier_bill_no ? ` · bill ${esc(p.supplier_bill_no)}` : ''}</div>
+              <div class="text-xs text-slate-600">${p.purchase_lines.map((l) => esc(lineTxt(l, p.currency))).join('<br>')}</div>
+              <div class="flex justify-between items-center">${PK.badge(tn, lb)}${num(p.total) - num(p.paid) > 0.004 ? `<span class="text-xs text-red-700 font-semibold">baaki ${mon(r2(num(p.total) - num(p.paid)), p.currency)}</span>` : ''}<button data-pv="${p.id}" class="text-xs font-semibold text-wa-dark">Bill dekho</button></div></div>`; }).join('')
+            : '<p class="text-sm text-slate-500 py-4 text-center">Is samay mein koi purchase nahi.</p>'}
+        </div>
+        <div class="hidden sm:block overflow-x-auto"><table class="w-full text-sm min-w-[720px]">
+          <thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">Date</th><th class="${PK.cls.th}">No.</th><th class="${PK.cls.th}">Supplier</th><th class="${PK.cls.th}">Items (qty × rate)</th><th class="${PK.cls.th} text-right">Total</th><th class="${PK.cls.th} text-right">Diya</th><th class="${PK.cls.th} text-right">Baaki</th><th></th></tr></thead>
+          <tbody>${P.length ? P.map((p) => `<tr class="border-b border-slate-100 align-top"><td class="${PK.cls.td} whitespace-nowrap">${esc(day(p.purchase_date))}</td>
+              <td class="${PK.cls.td} whitespace-nowrap font-mono text-xs">${esc(p.ref_no)}${p.supplier_bill_no ? `<div class="text-[11px] text-slate-500">bill ${esc(p.supplier_bill_no)}</div>` : ''}</td>
+              <td class="${PK.cls.td} font-semibold">${esc(p.supplier_name)}</td><td class="${PK.cls.td} text-xs text-slate-600">${p.purchase_lines.map((l) => esc(lineTxt(l, p.currency))).join('<br>')}</td>
+              <td class="${PK.cls.td} text-right whitespace-nowrap font-semibold">${mon(p.total, p.currency)}</td><td class="${PK.cls.td} text-right whitespace-nowrap text-emerald-700">${num(p.paid) > 0 ? mon(p.paid, p.currency) : ''}</td>
+              <td class="${PK.cls.td} text-right whitespace-nowrap ${num(p.total) - num(p.paid) > 0.004 ? 'text-red-700 font-semibold' : 'text-slate-400'}">${mon(r2(num(p.total) - num(p.paid)), p.currency)}</td>
+              <td class="${PK.cls.td}"><button data-pv="${p.id}" class="${PK.cls.btnSm} bg-blue-50 text-wa-dark">Bill</button></td></tr>`).join('')
+            : `<tr><td colspan="8" class="${PK.cls.td} text-center text-slate-500 py-6">Is samay mein koi purchase nahi.</td></tr>`}</tbody>
+          ${P.length ? `<tfoot><tr class="border-t-2 border-slate-800 font-bold"><td class="${PK.cls.td}" colspan="4">Total</td><td class="${PK.cls.td} text-right">${rs(T.total)}</td><td class="${PK.cls.td} text-right">${rs(T.paid)}</td><td class="${PK.cls.td} text-right">${rs(T.due)}</td><td></td></tr></tfoot>` : ''}
+        </table></div>
+      </div>`;
+    box.querySelectorAll('[data-pv]').forEach((b) => (b.onclick = () => PK.purchase && PK.purchase.print && PK.purchase.print(b.dataset.pv)));
+    const text = () => `*${c.business_name || ''}*\nPurchase register · ${day(L.from)} – ${day(L.to)}\n\n${P.map((p) => `${day(p.purchase_date)} · ${p.ref_no} · ${p.supplier_name} · ${mon(p.total, p.currency)}${num(p.total) - num(p.paid) > 0.004 ? ` (baaki ${mon(r2(num(p.total) - num(p.paid)), p.currency)})` : ''}\n   ${p.purchase_lines.map((l) => lineTxt(l, p.currency)).join(', ')}`).join('\n')}\n\n*Kul kharid: ${rs(T.total)}* · Diya ${rs(T.paid)} · Baaki ${rs(T.due)}`;
+    PK.share.bind(box, 'preg', {
+      text,
+      pdf: () => ({ title: 'Purchase register', fileName: `purchase-register-${L.from}-${L.to}`, subtitle: `${day(L.from)} – ${day(L.to)} · ${nf(P.length)} bills`,
+        head: ['Date', 'No.', 'Supplier', 'Items (qty × rate)', 'Total', 'Diya', 'Baaki'], right: [4, 5, 6],
+        body: P.map((p) => [day(p.purchase_date), `${p.ref_no}${p.supplier_bill_no ? `\nbill ${p.supplier_bill_no}` : ''}`, p.supplier_name, p.purchase_lines.map((l) => lineTxt(l, p.currency)).join('\n'), mon(p.total, p.currency), num(p.paid) > 0 ? mon(p.paid, p.currency) : '', mon(r2(num(p.total) - num(p.paid)), p.currency)]),
+        foot: ['', '', '', 'Total', rs(T.total), rs(T.paid), rs(T.due)] }),
+      csv: () => downloadCsv(`purchase-register-${L.from}-${L.to}.csv`, [['Date', 'No', 'Supplier bill', 'Supplier', 'Item', 'Qty', 'Unit', 'Rate', 'GST', 'Line total', 'Bill total', 'Paid', 'Due'],
+        ...P.flatMap((p) => p.purchase_lines.map((l, i) => [p.purchase_date, p.ref_no, p.supplier_bill_no || '', p.supplier_name, l.item_name, l.qty, l.unit || '', l.rate, l.gst_amount, l.total, i ? '' : p.total, i ? '' : p.paid, i ? '' : r2(num(p.total) - num(p.paid))]))]),
+    });
+  }
+  async function supLedger(box, c, sup, backBtn) {
+    const a = new Date(`${L.from}T00:00:00`).toISOString();
+    const [P, pays] = await Promise.all([
+      purchasesOf(c, { supplierId: sup.id, upto: false }),
+      PK.sb.from('supplier_payments').select('*').eq('client_id', c.id).eq('supplier_id', sup.id).gte('created_at', a).order('created_at').limit(5000),
+    ]);
+    if (pays.error) throw new Error(pays.error.message);
+    const ev = [];
+    for (const p of P.filter((x) => x.currency === 'INR')) ev.push({ at: when(p.purchase_date), ord: 0, kind: 'pur', id: p.id, text: `Purchase ${p.ref_no}${p.supplier_bill_no ? ` · bill ${p.supplier_bill_no}` : ''}`, sub: p.purchase_lines.map((l) => lineTxt(l, 'INR')).join(', '), cr: r2(num(p.total)), dr: 0 });
+    for (const y of (pays.data || []).filter((x) => x.currency === 'INR')) ev.push({ at: y.created_at, ord: 1, kind: 'pay', text: `Supplier ko diya · ${String(y.mode || 'cash').toUpperCase()}`, sub: [y.purchase_id ? `purchase ${(P.find((p) => String(p.id) === String(y.purchase_id)) || {}).ref_no || ''}` : '', y.note || ''].filter(Boolean).join(' · '), cr: 0, dr: r2(num(y.amount)) });
+    ev.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.ord - y.ord));
+    const opening = r2(num(sup.due_inr) - ev.reduce((t, e) => t + e.cr - e.dr, 0));
+    let bal = opening; const rows = [];
+    for (const e of ev) { bal = r2(bal + e.cr - e.dr); if (dKey(e.at) <= L.to) rows.push({ ...e, bal }); }
+    const closing = rows.length ? rows[rows.length - 1].bal : opening;
+    const tCr = r2(rows.reduce((t, e) => t + e.cr, 0)), tDr = r2(rows.reduce((t, e) => t + e.dr, 0));
+    const tone = (v) => (v > 0 ? 'text-red-700' : v < 0 ? 'text-emerald-700' : 'text-slate-700');
+    box.innerHTML = `
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div>${backBtn}<h2 class="font-head text-2xl font-extrabold leading-tight">${esc(sup.name)}</h2><p class="text-sm text-slate-500">${esc([sup.phone, sup.gstin, sup.country].filter(Boolean).join(' · ') || 'Supplier')} · supplier khata</p></div>
+          <div class="flex flex-wrap gap-2">${PK.share.buttons('sled', { csv: true })}</div>
+        </div>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+          ${[['Opening (dena)', opening, day(L.from)], ['Kharid (+)', tCr, `${nf(rows.filter((e) => e.cr).length)} purchase`], ['Diya (−)', tDr, `${nf(rows.filter((e) => e.dr).length)} payment`], ['Dena baaki', closing, day(L.to)]]
+            .map(([l, v, s2], i) => `<div class="rounded-xl border border-slate-200 p-3"><div class="text-xs text-slate-500">${l}</div><div class="font-head text-xl font-extrabold ${i === 0 || i === 3 ? tone(v) : ''}">${rs(v)}</div><div class="text-[11px] text-slate-400">${esc(s2)}</div></div>`).join('')}
+        </div>
+        <div class="divide-y divide-slate-100 border-y border-slate-200">
+          <div class="flex justify-between py-2 bg-slate-50 px-1"><span class="text-sm"><b>Opening</b> · ${esc(day(L.from))}</span><b class="${tone(opening)}">${rs(opening)}</b></div>
+          ${rows.map((e) => `<div class="flex justify-between gap-3 py-2 px-1"><div class="min-w-0"><div class="text-sm font-semibold ${e.kind === 'pay' ? 'text-emerald-700' : ''}">${esc(e.text)}${e.kind === 'pur' ? ` <button data-pv="${e.id}" class="text-xs font-semibold text-wa-dark ml-1">Bill</button>` : ''}</div>
+              <div class="text-[11px] text-slate-500">${esc(fmt(e.at))}${e.sub ? ` · ${esc(e.sub)}` : ''}</div></div>
+            <div class="text-right whitespace-nowrap"><div class="text-sm font-semibold ${e.dr ? 'text-emerald-700' : ''}">${e.cr ? `+${rs(e.cr)}` : `−${rs(e.dr)}`}</div><div class="text-[11px] ${tone(e.bal)}">baaki ${rs(e.bal)}</div></div></div>`).join('')}
+          ${rows.length ? '' : '<p class="text-sm text-slate-500 py-4 text-center">Is samay mein koi entry nahi.</p>'}
+          <div class="flex justify-between py-2 px-1 font-bold"><span>Dena baaki (closing)</span><span class="${tone(closing)}">${rs(closing)}</span></div>
+        </div>
+        ${P.some((x) => x.currency !== 'INR') ? '<p class="text-xs text-slate-500">Purane ¥ bills is khata mein nahi gine (unka hisaab Purchase tab mein hai).</p>' : ''}
+      </div>`;
+    box.querySelectorAll('[data-pv]').forEach((b) => (b.onclick = () => PK.purchase && PK.purchase.print && PK.purchase.print(b.dataset.pv)));
+    const text = () => `*${c.business_name || ''}*\nSupplier khata: ${sup.name}\n${day(L.from)} se ${day(L.to)}\n\nOpening: ${rs(opening)}\n${rows.map((e) => `${fmt(e.at)} · ${e.text}${e.kind === 'pur' && e.sub ? ` (${e.sub})` : ''} · ${e.cr ? `+${rs(e.cr)}` : `−${rs(e.dr)}`} · baaki ${rs(e.bal)}`).join('\n')}\n\n*Dena baaki: ${rs(closing)}*`;
+    PK.share.bind(box, 'sled', {
+      phone: sup.phone, text,
+      pdf: () => ({ title: `Supplier khata: ${sup.name}`, fileName: `supplier-${sup.name}-${L.from}-${L.to}`, subtitle: `${day(L.from)} – ${day(L.to)}${sup.phone ? ` · ${sup.phone}` : ''}`,
+        head: ['Date', 'Detail', 'Kharid (+)', 'Diya (−)', 'Dena baaki'], right: [2, 3, 4],
+        body: [[day(L.from), 'Opening balance', '', '', rs(opening)], ...rows.map((e) => [fmt(e.at), `${e.text}${e.sub ? `\n${e.sub}` : ''}`, e.cr ? rs(e.cr) : '', e.dr ? rs(e.dr) : '', rs(e.bal)])],
+        foot: ['', 'Closing balance', rs(tCr), rs(tDr), rs(closing)], bold: [0] }),
+      csv: () => downloadCsv(`supplier-${sup.name}-${L.from}-${L.to}.csv`, [['Date', 'Detail', 'Note', 'Purchase (+)', 'Paid (-)', 'Due'], [L.from, 'Opening balance', '', '', '', opening], ...rows.map((e) => [dKey(e.at), e.text, e.sub || '', e.cr || '', e.dr || '', e.bal])]),
+    });
   }
 
   /* ---------- profit / loss ---------- */
@@ -177,32 +316,101 @@
     }
     const profit = r2(T.saleKnown - T.cost), pct = T.saleKnown > 0 ? Math.round((profit / T.saleKnown) * 1000) / 10 : 0;
     const tone = profit > 0 ? 'text-emerald-700' : profit < 0 ? 'text-red-700' : 'text-slate-700';
-    const G = [...grp[L.pl].values()].map((g) => ({ ...g, profit: r2(g.saleKnown - g.cost) })).sort((a, b) => (L.pl === 'day' ? 0 : b.profit - a.profit));
+    /* v57: purchases of the same period — kharid vs bikri per item, and per supplier */
+    let purs = null;
+    try { purs = await purchasesOf(c); } catch (e) { purs = null; }
+    const K = { buy: 0, gst: 0, total: 0, due: 0, n: purs ? purs.length : 0 };
+    const kb = new Map(), ks = new Map();
+    const nk = (n) => String(n || '').trim().toLowerCase();
+    for (const p of purs || []) {
+      const fx = num(p.fx_rate) || 1;
+      K.total += num(p.total_inr); K.gst += r2(num(p.gst_amount) * fx); K.due += r2((num(p.total) - num(p.paid)) * fx);
+      const sg = ks.get(p.supplier_name) || ks.set(p.supplier_name, { label: p.supplier_name, n: 0, buy: 0, gst: 0, total: 0, paid: 0, due: 0 }).get(p.supplier_name);
+      sg.n++; sg.gst += r2(num(p.gst_amount) * fx); sg.total += num(p.total_inr); sg.paid += r2(num(p.paid) * fx); sg.due += r2((num(p.total) - num(p.paid)) * fx);
+      for (const l of p.purchase_lines) {
+        const amt = r2(num(l.qty) * num(l.cost_inr || num(l.rate) * fx)); K.buy += amt; sg.buy += amt;
+        const g = kb.get(nk(l.item_name)) || kb.set(nk(l.item_name), { label: l.item_name, bq: 0, ba: 0, sq: 0, sa: 0, sup: new Set() }).get(nk(l.item_name));
+        g.bq += num(l.qty); g.ba += amt; g.sup.add(p.supplier_name);
+      }
+    }
+    for (const r of rows) {
+      const g = kb.get(nk(r.item_name)) || kb.set(nk(r.item_name), { label: r.item_name || '—', bq: 0, ba: 0, sq: 0, sa: 0, sup: new Set() }).get(nk(r.item_name));
+      g.sq += num(r.qty); g.sa += r2(num(r.total_amount) - num(r.gst_amount));
+    }
+    const KV = [...kb.values()].map((g) => {
+      const it = (PK.state.items || []).find((i) => nk(i.name) === nk(g.label));
+      const avgB = g.bq > 0 ? g.ba / g.bq : it ? num(it.purchase_rate) : 0, avgS = g.sq > 0 ? g.sa / g.sq : 0;
+      return { ...g, avgB, avgS, profit: avgB > 0 && g.sq > 0 ? r2(g.sa - g.sq * avgB) : null };
+    }).sort((a, b) => (b.profit ?? -1e15) - (a.profit ?? -1e15) || b.ba - a.ba);
+    const SV = [...ks.values()].sort((a, b) => b.total - a.total);
+    const stockVal = r2((PK.state.items || []).reduce((t, i) => t + Math.max(0, num(i.stock)) * num(i.purchase_rate), 0));
+    const G = [...(grp[L.pl] || grp.item).values()].map((g) => ({ ...g, profit: r2(g.saleKnown - g.cost) })).sort((a, b) => (L.pl === 'day' ? 0 : b.profit - a.profit));
     if (L.pl === 'day') G.reverse();
+    const th = (t, r) => `<th class="${PK.cls.th} ${r ? 'text-right' : ''}">${t}</th>`, td = (t, cls = '') => `<td class="${PK.cls.td} ${cls}">${t}</td>`;
+    const pc = (v) => (v > 0 ? 'text-emerald-700' : v < 0 ? 'text-red-700' : '');
+    let V;   // { head, rows, foot, pdf: { head, body, foot, right } }
+    if (L.pl === 'kharid') {
+      V = { head: [th('Item'), th('Kharid (qty · ₹)', 1), th('Bikri (qty · ₹)', 1), th('Avg kharid', 1), th('Avg bikri', 1), th('Munafa', 1)].join(''),
+        rows: KV.map((g) => `<tr class="border-b border-slate-100">${td(`<b>${esc(g.label)}</b>${g.sup.size ? `<div class="text-[11px] text-slate-500">${esc([...g.sup].join(', '))}</div>` : ''}`)}
+          ${td(g.bq ? `${nf(g.bq)} · ${rs(g.ba)}` : '—', 'text-right whitespace-nowrap')}${td(g.sq ? `${nf(g.sq)} · ${rs(g.sa)}` : '—', 'text-right whitespace-nowrap')}
+          ${td(g.avgB ? rs(g.avgB) : '—', 'text-right whitespace-nowrap')}${td(g.avgS ? rs(g.avgS) : '—', 'text-right whitespace-nowrap')}${td(g.profit === null ? '—' : rs(g.profit), `text-right whitespace-nowrap font-semibold ${pc(g.profit)}`)}</tr>`).join(''),
+        foot: '', empty: 'Is samay mein koi kharid ya bikri nahi.',
+        pdf: { head: ['Item', 'Supplier', 'Kharid qty', 'Kharid ₹', 'Bikri qty', 'Bikri ₹', 'Avg kharid', 'Avg bikri', 'Munafa'], right: [2, 3, 4, 5, 6, 7, 8],
+          body: KV.map((g) => [g.label, [...g.sup].join(', '), g.bq ? nf(g.bq) : '', g.bq ? rs(g.ba) : '', g.sq ? nf(g.sq) : '', g.sq ? rs(g.sa) : '', g.avgB ? rs(g.avgB) : '', g.avgS ? rs(g.avgS) : '', g.profit === null ? '—' : rs(g.profit)]) } };
+    } else if (L.pl === 'supplier') {
+      V = { head: [th('Supplier'), th('Bills', 1), th('Kharid (bina GST)', 1), th('GST', 1), th('Total', 1), th('Diya', 1), th('Baaki', 1)].join(''),
+        rows: SV.map((g) => `<tr class="border-b border-slate-100">${td(`<b>${esc(g.label)}</b>`)}${td(nf(g.n), 'text-right')}${td(rs(g.buy), 'text-right whitespace-nowrap')}${td(rs(g.gst), 'text-right whitespace-nowrap')}${td(rs(g.total), 'text-right whitespace-nowrap font-semibold')}${td(rs(g.paid), 'text-right whitespace-nowrap text-emerald-700')}${td(rs(g.due), `text-right whitespace-nowrap ${g.due > 0 ? 'text-red-700 font-semibold' : ''}`)}</tr>`).join(''),
+        foot: SV.length ? `<tr class="border-t-2 border-slate-800 font-bold">${td('Total')}${td(nf(K.n), 'text-right')}${td(rs(K.buy), 'text-right')}${td(rs(K.gst), 'text-right')}${td(rs(K.total), 'text-right')}${td(rs(r2(K.total - K.due)), 'text-right')}${td(rs(K.due), 'text-right')}</tr>` : '',
+        empty: purs ? 'Is samay mein koi purchase nahi.' : 'Purchase ka database update abhi baaki hai.',
+        pdf: { head: ['Supplier', 'Bills', 'Kharid (bina GST)', 'GST', 'Total', 'Diya', 'Baaki'], right: [1, 2, 3, 4, 5, 6], body: SV.map((g) => [g.label, nf(g.n), rs(g.buy), rs(g.gst), rs(g.total), rs(g.paid), rs(g.due)]),
+          foot: ['Total', nf(K.n), rs(K.buy), rs(K.gst), rs(K.total), rs(r2(K.total - K.due)), rs(K.due)] } };
+    } else {
+      const lab = L.pl === 'party' ? 'Party' : L.pl === 'day' ? 'Din' : 'Item';
+      V = { head: [th(lab), th('Bikri', 1), th('Kharid', 1), th('Munafa', 1), th('Margin', 1)].join(''),
+        rows: G.map((g) => `<tr class="border-b border-slate-100"><td class="${PK.cls.td}"><b>${esc(g.label)}</b>${g.unknownSale ? `<div class="text-[11px] text-amber-700">${rs(g.unknownSale)} bina kharid rate</div>` : ''}</td>
+              <td class="${PK.cls.td} text-right whitespace-nowrap">${rs(g.sale)}</td><td class="${PK.cls.td} text-right whitespace-nowrap">${g.saleKnown ? rs(g.cost) : '—'}</td>
+              <td class="${PK.cls.td} text-right whitespace-nowrap font-semibold ${pc(g.profit)}">${g.saleKnown ? rs(g.profit) : '—'}</td>
+              <td class="${PK.cls.td} text-right whitespace-nowrap">${g.saleKnown ? `${Math.round((g.profit / g.saleKnown) * 1000) / 10}%` : '—'}</td></tr>`).join(''),
+        foot: G.length ? `<tr class="border-t-2 border-slate-800 font-bold"><td class="${PK.cls.td}">Total</td><td class="${PK.cls.td} text-right">${rs(T.sale)}</td><td class="${PK.cls.td} text-right">${rs(T.cost)}</td><td class="${PK.cls.td} text-right ${tone}">${rs(profit)}</td><td class="${PK.cls.td} text-right">${T.saleKnown ? `${pct}%` : '—'}</td></tr>` : '',
+        empty: 'Is samay mein koi bikri nahi.',
+        pdf: { head: [lab, 'Bikri (bina GST)', 'Kharid (cost)', 'Munafa', 'Margin'], right: [1, 2, 3, 4],
+          body: G.map((g) => [g.label, rs(g.sale), g.saleKnown ? rs(g.cost) : '—', g.saleKnown ? rs(g.profit) : '—', g.saleKnown ? `${Math.round((g.profit / g.saleKnown) * 1000) / 10}%` : '—']),
+          foot: ['Total', rs(T.sale), rs(T.cost), rs(profit), T.saleKnown ? `${pct}%` : '—'] } };
+    }
+    const VIEWS = [['item', 'Item-wise'], ['party', 'Party-wise'], ['day', 'Day-wise'], ['kharid', 'Kharid vs Bikri'], ['supplier', 'Supplier-wise']];
+    const vName = (VIEWS.find((x) => x[0] === L.pl) || VIEWS[0])[1];
     body.innerHTML = `
       <div class="space-y-4">
         <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
-          ${[['Bikri (bina GST)', rs(T.sale), `${nf(T.bills.size)} bills · GST ${rs(T.gst)}`, ''], ['Kharid (cost)', rs(T.cost), 'qty × kharid rate', ''],
+          ${[['Bikri (bina GST)', rs(T.sale), `${nf(T.bills.size)} bills · GST ${rs(T.gst)}`, ''], ['Kharid (cost)', rs(T.cost), 'bika maal × kharid rate', ''],
              [profit >= 0 ? 'Munafa (profit)' : 'Nuksaan (loss)', rs(Math.abs(profit)), T.saleKnown ? `${pct}% margin` : '—', tone], ['Kharid rate nahi', nf(T.unknown), T.unknown ? `${rs(T.unknownSale)} ki bikri ginti se bahar` : 'Sab items mein hai 👍', T.unknown ? 'text-amber-700' : '']]
-            .map(([l, v, s, cl]) => `<div class="rounded-xl border border-slate-200 p-3"><div class="text-xs text-slate-500">${l}</div><div class="font-head text-xl font-extrabold ${cl}">${v}</div><div class="text-[11px] text-slate-400">${s}</div></div>`).join('')}
+            .map(([l, v, s2, cl]) => `<div class="rounded-xl border border-slate-200 p-3"><div class="text-xs text-slate-500">${l}</div><div class="font-head text-xl font-extrabold ${cl}">${v}</div><div class="text-[11px] text-slate-400">${s2}</div></div>`).join('')}
         </div>
-        ${missing.size ? `<p class="text-xs text-amber-700 leading-snug">Inka kharid rate nahi hai, isliye munafa mein nahi gine: ${[...missing.keys()].slice(0, 12).map(esc).join(', ')}${missing.size > 12 ? ` +${nf(missing.size - 12)}` : ''}. Stock page par item → Edit → “Kharid rate” bhariye.</p>` : ''}
-        <p class="text-[11px] text-slate-500">Munafa = bikri (bina GST) − (qty × aaj ka kharid rate). Kharcha (kiraya, salary, transport) isme nahi juda.</p>
-        <div class="flex flex-wrap gap-2">${[['item', 'Item-wise'], ['party', 'Party-wise'], ['day', 'Day-wise']].map(([k, l]) => `<button data-pl="${k}" class="${PK.cls.btnSm} ${L.pl === k ? 'bg-wa text-white' : 'bg-slate-100 hover:bg-slate-200'}">${l}</button>`).join('')}
-          <button data-plcsv class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 ml-auto">CSV</button></div>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+          ${[['Purchase bills (kharid)', purs ? rs(K.total) : '—', purs ? `${nf(K.n)} bill · bina GST ${rs(K.buy)}` : 'database update baaki', ''], ['Supplier ko diya', purs ? rs(r2(K.total - K.due)) : '—', 'in bills ka', 'text-emerald-700'],
+             ['Supplier ko dena', purs ? rs(K.due) : '—', 'in bills ka baaki', K.due > 0 ? 'text-red-700' : ''], ['Stock ki keemat', rs(stockVal), 'aaj ka stock × kharid rate', '']]
+            .map(([l, v, s2, cl]) => `<div class="rounded-xl border border-slate-200 bg-slate-50 p-3"><div class="text-xs text-slate-500">${l}</div><div class="font-head text-xl font-extrabold ${cl}">${v}</div><div class="text-[11px] text-slate-400">${esc(s2)}</div></div>`).join('')}
+        </div>
+        ${missing.size && (L.pl === 'item' || L.pl === 'party' || L.pl === 'day') ? `<p class="text-xs text-amber-700 leading-snug">Inka kharid rate nahi hai, isliye munafa mein nahi gine: ${[...missing.keys()].slice(0, 12).map(esc).join(', ')}${missing.size > 12 ? ` +${nf(missing.size - 12)}` : ''}. Purchase bill banaiye ya Stock page par item → Edit → “Kharid rate” bhariye.</p>` : ''}
+        <p class="text-[11px] text-slate-500">${L.pl === 'kharid' ? 'Munafa = bikri (bina GST) − bika qty × is samay ka average kharid rate (purchase bills se; na ho to item ka kharid rate).' : 'Munafa = bikri (bina GST) − (qty × aaj ka kharid rate). Kharcha (kiraya, salary, transport) isme nahi juda.'}</p>
+        <div class="flex flex-wrap gap-2">${VIEWS.map(([k, l]) => `<button data-pl="${k}" class="${PK.cls.btnSm} ${L.pl === k ? 'bg-wa text-white' : 'bg-slate-100 hover:bg-slate-200'}">${l}</button>`).join('')}
+          <span class="flex flex-wrap gap-2 ml-auto">${PK.share.buttons('plsh', { csv: true })}</span></div>
         <div class="overflow-x-auto"><table class="w-full text-sm min-w-[560px]">
-          <thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">${L.pl === 'item' ? 'Item' : L.pl === 'party' ? 'Party' : 'Din'}</th><th class="${PK.cls.th} text-right">Bikri</th><th class="${PK.cls.th} text-right">Kharid</th><th class="${PK.cls.th} text-right">Munafa</th><th class="${PK.cls.th} text-right">Margin</th></tr></thead>
-          <tbody>${G.length ? G.map((g) => `<tr class="border-b border-slate-100"><td class="${PK.cls.td}"><b>${esc(g.label)}</b>${g.unknownSale ? `<div class="text-[11px] text-amber-700">${rs(g.unknownSale)} bina kharid rate</div>` : ''}</td>
-              <td class="${PK.cls.td} text-right whitespace-nowrap">${rs(g.sale)}</td><td class="${PK.cls.td} text-right whitespace-nowrap">${g.saleKnown ? rs(g.cost) : '—'}</td>
-              <td class="${PK.cls.td} text-right whitespace-nowrap font-semibold ${g.profit > 0 ? 'text-emerald-700' : g.profit < 0 ? 'text-red-700' : ''}">${g.saleKnown ? rs(g.profit) : '—'}</td>
-              <td class="${PK.cls.td} text-right whitespace-nowrap">${g.saleKnown ? `${Math.round((g.profit / g.saleKnown) * 1000) / 10}%` : '—'}</td></tr>`).join('')
-            : `<tr><td colspan="5" class="${PK.cls.td} text-center text-slate-500 py-6">Is samay mein koi bikri nahi.</td></tr>`}</tbody>
-          ${G.length ? `<tfoot><tr class="border-t-2 border-slate-800 font-bold"><td class="${PK.cls.td}">Total</td><td class="${PK.cls.td} text-right">${rs(T.sale)}</td><td class="${PK.cls.td} text-right">${rs(T.cost)}</td><td class="${PK.cls.td} text-right ${tone}">${rs(profit)}</td><td class="${PK.cls.td} text-right">${T.saleKnown ? `${pct}%` : '—'}</td></tr></tfoot>` : ''}
+          <thead><tr class="border-b border-slate-200">${V.head}</tr></thead>
+          <tbody>${V.rows || `<tr><td colspan="7" class="${PK.cls.td} text-center text-slate-500 py-6">${esc(V.empty)}</td></tr>`}</tbody>
+          ${V.foot ? `<tfoot>${V.foot}</tfoot>` : ''}
         </table></div>
       </div>`;
     body.querySelectorAll('[data-pl]').forEach((b) => (b.onclick = () => { L.pl = b.dataset.pl; plTab(body, c); }));
-    body.querySelector('[data-plcsv]').onclick = () => downloadCsv(`profit-${L.pl}-${L.from}-${L.to}.csv`,
-      [[L.pl === 'item' ? 'Item' : L.pl === 'party' ? 'Party' : 'Date', 'Sale (no GST)', 'Cost', 'Profit', 'Sale without purchase rate'], ...G.map((g) => [g.label, r2(g.sale), r2(g.cost), g.profit, r2(g.unknownSale)])]);
+    const text = () => `*${c.business_name || ''}*\nMunafa / Nuksaan · ${day(L.from)} – ${day(L.to)}\n\nBikri (bina GST): ${rs(T.sale)}\nKharid (bika maal): ${rs(T.cost)}\n*${profit >= 0 ? 'Munafa' : 'Nuksaan'}: ${rs(Math.abs(profit))}*${T.saleKnown ? ` (${pct}%)` : ''}\n${purs ? `\nPurchase bills: ${rs(K.total)} (${nf(K.n)})\nSupplier ko dena: ${rs(K.due)}` : ''}\nStock ki keemat: ${rs(stockVal)}\n\n${vName}:\n${V.pdf.body.slice(0, 15).map((r) => `• ${r.filter((x) => x !== '').join(' · ')}`).join('\n')}${V.pdf.body.length > 15 ? `\n… +${V.pdf.body.length - 15}` : ''}`;
+    PK.share.bind(body, 'plsh', {
+      text,
+      pdf: () => ({ title: `Munafa / Nuksaan — ${vName}`, fileName: `profit-${L.pl}-${L.from}-${L.to}`, subtitle: `${day(L.from)} – ${day(L.to)}`, wide: L.pl === 'kharid',
+        lines: [`Bikri (bina GST) ${rs(T.sale)} · Kharid (bika maal) ${rs(T.cost)} · ${profit >= 0 ? 'Munafa' : 'Nuksaan'} ${rs(Math.abs(profit))}${T.saleKnown ? ` (${pct}%)` : ''}`,
+          purs ? `Purchase bills ${rs(K.total)} (${nf(K.n)}) · Supplier ko dena ${rs(K.due)} · Stock ki keemat ${rs(stockVal)}` : ''],
+        head: V.pdf.head, body: V.pdf.body, foot: V.pdf.foot, right: V.pdf.right }),
+      csv: () => downloadCsv(`profit-${L.pl}-${L.from}-${L.to}.csv`, [V.pdf.head, ...V.pdf.body, ...(V.pdf.foot ? [V.pdf.foot] : [])]),
+    });
   }
 
   /* ---------- page ---------- */
@@ -212,7 +420,7 @@
       if (!c) { root.innerHTML = `<div class="${PK.cls.card} p-6">Pehle ek client select kariye.</div>`; return; }
       if (!L.from) { L.to = PK.u.today(); L.from = fyStart(); }
       if (L.tab === 'pl' && !canPL()) L.tab = 'party';
-      const TABS = [['party', 'Party ledger'], ...(canPL() ? [['pl', 'Profit / Loss']] : [])];
+      const TABS = [['party', 'Party ledger'], ['sup', 'Purchase / Supplier'], ...(canPL() ? [['pl', 'Profit / Loss']] : [])];
       root.innerHTML = `
         <div class="space-y-4">
           <div><h1 class="font-head text-3xl font-extrabold leading-none">Ledger</h1><p class="text-sm text-slate-500 mt-1">${esc(c.business_name)} · har party ka alag khata${canPL() ? ' · munafa / nuksaan' : ''}</p></div>
@@ -237,9 +445,10 @@
       }));
       root.querySelectorAll('[data-lt]').forEach((b) => (b.onclick = () => { L.tab = b.dataset.lt; PK.show('ledger'); }));
       const body = root.querySelector('[data-lb]');
-      if (L.tab === 'pl') await plTab(body, c); else await partyTab(body, c);
+      if (L.tab === 'pl') await plTab(body, c); else if (L.tab === 'sup') await supTab(body, c); else await partyTab(body, c);
     },
   });
   /** open one party's khata from anywhere (Parties page button) */
   PK.openLedger = (partyId) => { L.tab = 'party'; L.party = partyId; PK.show('ledger'); };
+  PK.openSupplierLedger = (supplierId) => { L.tab = 'sup'; L.sup = supplierId ? String(supplierId) : 'all'; L.supOpen = true; PK.show('ledger'); };
 })(window.PK);

@@ -9,7 +9,7 @@
   const { esc, rs, nf, r2, num } = PK.u;
 
   /* ---------- Reusable table: per-table search + sortable columns + CSV ---------- */
-  function dataTable(el, { id, cols, rows, empty = 'Koi data nahi mila.', footer = null, csvName = 'report.csv' }) {
+  function dataTable(el, { id, cols, rows, empty = 'Koi data nahi mila.', footer = null, csvName = 'report.csv', title = '', subtitle = '' }) {
     const st = dataTable.state[id] = dataTable.state[id] || { q: '', sort: null, dir: -1 };
     function draw() {
       const q = st.q.trim().toLowerCase();
@@ -29,10 +29,33 @@
     }
     el.innerHTML = `<div class="flex flex-wrap gap-2 justify-between mb-3">
         <input data-tq class="${PK.cls.input} !h-10 max-w-xs" placeholder="Is table mein search…" value="${esc(st.q)}">
-        <button data-csv class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Export CSV</button>
+        <div class="flex flex-wrap gap-2">${PK.share ? PK.share.buttons(`dt-${id}`) : ''}<button data-csv class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Export CSV</button></div>
       </div><div data-tb class="overflow-x-auto"></div>`;
     el.querySelector('[data-tq]').oninput = PK.u.debounce((e) => { st.q = e.target.value; draw(); }, 150);
     el.querySelector('[data-csv]').onclick = () => PK.u.downloadCSV(csvName, cols.map((c) => ({ label: c.label, csv: (row) => (c.csv ? c.csv(row) : c.text ? c.text(row) : row[c.key]) })), el._visible || rows);
+    /* v57: WhatsApp text + PDF of the rows on screen (after search / sort) */
+    if (PK.share) {
+      const shown = () => el._visible || rows;
+      const vc = cols.filter((c) => c.label);
+      const strip = (h) => String(h == null ? '' : h).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+      const cell = (c, row) => { const v = c.fmt ? c.fmt(row[c.key], row) : c.text ? c.text(row) : c.csv ? c.csv(row) : row[c.key]; return strip(v); };
+      const base = String(csvName).replace(/\.csv$/i, '');
+      const name = title || base.replace(/-?\d{4}-\d{2}-\d{2}/g, '').replace(/[-_]+/g, ' ').trim().replace(/^./, (ch) => ch.toUpperCase()) || 'Report';
+      const shop = (PK.client() || {}).business_name || '';
+      PK.share.bind(el, `dt-${id}`, {
+        text: () => {
+          const r = shown(), max = 40;
+          const lines = r.slice(0, max).map((row, i) => `${i + 1}. ${vc.map((c) => cell(c, row)).filter(Boolean).join(' · ')}`);
+          const ft = footer && r.length ? vc.map((c) => strip(footer(r)[c.key])).filter(Boolean).join(' · ') : '';
+          return [`*${name}*${shop ? ` — ${shop}` : ''}`, subtitle, '', ...lines, r.length > max ? `…aur ${nf(r.length - max)} (poori list PDF mein)` : '', ft ? `\n*Total:* ${ft}` : ''].filter((x) => x !== undefined).join('\n').replace(/\n{3,}/g, '\n\n');
+        },
+        pdf: () => {
+          const r = shown();
+          return { title: name, subtitle: subtitle || `${nf(r.length)} rows · ${PK.u.today()}`, head: vc.map((c) => c.label), body: r.map((row) => vc.map((c) => cell(c, row))),
+            foot: footer && r.length ? vc.map((c) => strip(footer(r)[c.key])) : null, right: vc.map((c, i) => (c.num ? i : -1)).filter((i) => i >= 0), wide: vc.length > 6, fileName: /\d{4}-\d{2}-\d{2}/.test(base) ? base : `${base}-${PK.u.today()}` };
+        },
+      });
+    }
     draw();
   }
   dataTable.state = {};

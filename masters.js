@@ -64,7 +64,8 @@
       root.querySelectorAll('[data-whedit]').forEach((b) => (b.onclick = () => warehouseForm(whById(b.dataset.whedit))));
       root.querySelectorAll('[data-whdel]').forEach((b) => (b.onclick = () => deleteWarehouse(whById(b.dataset.whdel))));
 
-      const rows = S.items.filter((i) => SW.wh === 'all' || String(i.warehouse_id) === SW.wh).map((i) => ({ ...i, wh: PK.whName(i.warehouse_id), value: r2(num(i.stock) * num(i.rate)), _rowCls: num(i.stock) < PK.C.LOW_STOCK ? 'bg-red-50' : '' }));
+      const hist = await buyHistory();   // v57: which supplier each item came from
+      const rows = S.items.filter((i) => SW.wh === 'all' || String(i.warehouse_id) === SW.wh).map((i) => { const h = hist.get(String(i.id)) || []; return { ...i, wh: PK.whName(i.warehouse_id), value: r2(num(i.stock) * num(i.rate)), _rowCls: num(i.stock) < PK.C.LOW_STOCK ? 'bg-red-50' : '', _h: h, sup: h[0] ? h[0].supplier : '' }; });
       dataTable($('#sw-table'), {
         id: 'sw', rows, csvName: `stock-${PK.u.today()}.csv`, empty: 'Koi item nahi. "+ Add New Item" dabaiye.',
         cols: [
@@ -73,6 +74,9 @@
           money('rate', 'Rate'), { key: 'gst_percent', label: 'GST', num: true, fmt: (v) => `${num(v)}%`, sortVal: (r) => num(r.gst_percent) },
           { key: 'stock', label: 'Stock', num: true, sortVal: (r) => num(r.stock), html: (r) => `<b class="${num(r.stock) < PK.C.LOW_STOCK ? 'text-red-700' : ''}">${nf(r.stock)}</b>${num(r.stock) < PK.C.LOW_STOCK ? ' ' + PK.badge('red', 'Kam hai') : ''}`, csv: (r) => num(r.stock) },
           money('value', 'Value'),
+          { key: 'sup', label: 'Kharid / Supplier', text: (r) => r.sup, csv: (r) => (r._h[0] ? `${r._h[0].supplier} @ ${r._h[0].rate} on ${r._h[0].date}` : ''),
+            html: (r) => (r._h.length ? `<button data-hist="${esc(r.id)}" class="text-left"><b class="text-sm">${esc(r._h[0].supplier)}</b><div class="text-[11px] text-slate-500 whitespace-nowrap">${rs(r._h[0].rate)} · ${esc(PK.u.fmtDate(`${r._h[0].date}T00:00:00`).split(',')[0])}${r._h.length > 1 ? ` · +${nf(r._h.length - 1)} aur` : ''}</div></button>`
+              : num(r.purchase_rate) > 0 ? `<span class="text-[11px] text-slate-500">kharid ${rs(r.purchase_rate)}</span>` : '<span class="text-[11px] text-slate-400">—</span>') },
           { key: 'act', label: '', text: () => '', csv: () => '', html: (r) => `<div class="flex justify-end gap-2"><button data-restock="${esc(r.id)}" class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 hover:bg-emerald-100 whitespace-nowrap">+ Maal aaya</button><button data-edit="${esc(r.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button>${canDelete() ? `<button data-del="${esc(r.id)}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100">Delete</button>` : ''}</div>` },
         ],
       });
@@ -80,6 +84,7 @@
         const dl = e.target.closest('[data-del]'); if (dl) return deleteItem(S.items.find((i) => String(i.id) === dl.dataset.del));
         const r = e.target.closest('[data-restock]'); if (r) return restock(S.items.find((i) => String(i.id) === r.dataset.restock));
         const ed = e.target.closest('[data-edit]'); if (ed) return itemForm(S.items.find((i) => String(i.id) === ed.dataset.edit));
+        const hs = e.target.closest('[data-hist]'); if (hs) { const it = S.items.find((i) => String(i.id) === hs.dataset.hist); return it && histModal(it, hist.get(String(it.id)) || []); }
       });
       $('#sw-addwh').onclick = () => warehouseForm(null);
       $('#sw-additem').onclick = () => itemForm(null);
@@ -87,6 +92,31 @@
   });
 
   const refresh = async () => { await PK.loadClientData(); PK.show('stock'); };
+
+  /* v57: purchase history per item (supplier, rate, date) from the purchase bills */
+  let HC = { key: '', at: 0, map: new Map() };
+  async function buyHistory() {
+    const id = PK.state.clientId; if (!id) return new Map();
+    if (HC.key === String(id) && Date.now() - HC.at < 30000) return HC.map;
+    const { data, error } = await PK.sb.from('purchase_lines').select('item_ref,item_name,qty,rate,unit,purchases(ref_no,supplier_name,purchase_date,currency,fx_rate)').eq('client_id', id).order('id', { ascending: false }).limit(5000);
+    const map = new Map();
+    if (!error) for (const l of data || []) {
+      const p = l.purchases || {}; if (!l.item_ref) continue;
+      const k = String(l.item_ref); if (!map.has(k)) map.set(k, []);
+      map.get(k).push({ supplier: p.supplier_name || '—', date: p.purchase_date || '', ref: p.ref_no || '', qty: num(l.qty), unit: l.unit || '', rate: r2(num(l.rate) * (p.currency === 'CNY' ? num(p.fx_rate) || 1 : 1)) });
+    }
+    for (const v of map.values()) v.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    HC = { key: String(id), at: Date.now(), map };
+    return map;
+  }
+  PK.on('purchase:saved', () => { HC.at = 0; });
+  function histModal(it, h) {
+    const sups = [...new Set(h.map((x) => x.supplier))];
+    PK.modal({ title: `${it.name} — kisse kharida`, wide: true, body: `
+      <p class="text-sm text-slate-600 mb-3">${nf(h.length)} purchase · ${nf(sups.length)} supplier: <b>${esc(sups.join(', '))}</b></p>
+      <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">Date</th><th class="${PK.cls.th}">Supplier</th><th class="${PK.cls.th}">Purchase</th><th class="${PK.cls.th} text-right">Qty</th><th class="${PK.cls.th} text-right">Rate</th></tr></thead>
+      <tbody>${h.map((x) => `<tr class="border-b border-slate-100"><td class="${PK.cls.td} whitespace-nowrap">${esc(PK.u.fmtDate(`${x.date}T00:00:00`).split(',')[0])}</td><td class="${PK.cls.td} font-semibold">${esc(x.supplier)}</td><td class="${PK.cls.td} font-mono text-xs">${esc(x.ref)}</td><td class="${PK.cls.td} text-right">${nf(x.qty)} ${esc(x.unit)}</td><td class="${PK.cls.td} text-right">${rs(x.rate)}</td></tr>`).join('')}</tbody></table></div>` });
+  }
 
   function warehouseForm(w = null) {
     const edit = !!w;
@@ -152,20 +182,20 @@
     });
   }
 
-  function itemForm(item, after) {
+  function itemForm(item, after, preset = {}) {   // v57: preset = { name, stock, rate } when opened from a bill row
     const S = PK.state;
     const edit = !!item;
     const m = PK.modal({ title: edit ? `Edit – ${item.name}` : 'Naya Item / Add New Item', body: `
       <form class="space-y-3">
-        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Item ka naam / Name</span><input name="name" required class="${PK.cls.input}" value="${esc(item ? item.name : '')}" placeholder="e.g. Ultratech Cement"></label>
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Item ka naam / Name</span><input name="name" required class="${PK.cls.input}" value="${esc(item ? item.name : preset.name || '')}" placeholder="e.g. Ultratech Cement"></label>
         <div class="grid grid-cols-2 gap-3">
           <label class="block col-span-2"><span class="block text-sm font-semibold text-slate-600 mb-1">Warehouse</span><select name="warehouse_id" class="${PK.cls.input}">${S.warehouses.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}</select></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Unit</span><select name="unit" class="${PK.cls.input}">${[...new Set([...(item ? [item.unit] : []), ...PK.C.UNITS])].map((x) => `<option>${esc(x)}</option>`).join('')}</select></label>
-          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Bechne ka rate (₹) <span class="font-normal text-slate-400">(optional)</span></span><input name="rate" type="number" min="0" step="any" class="${PK.cls.input}" placeholder="Bill par bolkar bhi" value="${item && num(item.rate) > 0 ? esc(item.rate) : ''}"></label>
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Bechne ka rate (₹) <span class="font-normal text-slate-400">(optional)</span></span><input name="rate" type="number" min="0" step="any" class="${PK.cls.input}" placeholder="Bill par bolkar bhi" value="${item && num(item.rate) > 0 ? esc(item.rate) : !item && num(preset.rate) > 0 ? esc(preset.rate) : ''}"></label>
           <label class="block ${(PK.client() || {}).gst_enabled ? '' : 'hidden'}"><span class="block text-sm font-semibold text-slate-600 mb-1">GST %</span><select name="gst_percent" class="${PK.cls.input}">${PK.C.GSTS.map((g) => `<option value="${g}">${g}%</option>`).join('')}</select></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">HSN code <span class="font-normal text-slate-400">(E-Way ke liye)</span></span><input name="hsn_code" inputmode="numeric" pattern="\\d{4,8}" class="${PK.cls.input}" value="${esc(item ? item.hsn_code || '' : '')}" placeholder="e.g. 2523"></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">GST unit (UQC)</span><select name="uqc" class="${PK.cls.input}"><option value="">Auto from unit</option>${PK.C.UQCS.map((x) => `<option>${x}</option>`).join('')}</select></label>
-          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">${edit ? 'Stock qty (abhi)' : 'Opening stock'}</span><input name="stock" type="number" min="0" step="any" required class="${PK.cls.input}" value="${edit ? esc(item.stock) : ''}"></label>
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">${edit ? 'Stock qty (abhi)' : 'Opening stock'}</span><input name="stock" type="number" min="0" step="any" required class="${PK.cls.input}" value="${edit ? esc(item.stock) : preset.stock !== undefined ? esc(preset.stock) : ''}"></label>${!edit && preset.hint ? `<p class="col-span-2 text-xs text-slate-500">${esc(preset.hint)}</p>` : ''}
         </div>
         <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">${edit ? 'Save changes' : 'Save Item'}</button>
       </form>` });
@@ -185,14 +215,16 @@
           if (newStock < 0) { f.querySelector('button').disabled = false; return PK.toast('Stock minus nahi ho sakta', 'warn'); }
           await PK.db.run(PK.sb.from('items').update({ ...row, stock: newStock }).eq('id', item.id).select('id'));
         }
-        else await PK.db.run(PK.sb.from('items').insert({ ...row, client_id: PK.state.clientId, stock: num(f.elements.stock.value) }));
-        m.close(); PK.toast(edit ? 'Item update ho gaya' : `${row.name} add ho gaya`); if (after) { await PK.loadClientData(); after(); } else refresh();
+        let made = null;
+        if (!edit) { const ins = await PK.db.run(PK.sb.from('items').insert({ ...row, client_id: PK.state.clientId, stock: num(f.elements.stock.value) }).select('id')); made = ins && ins[0]; }
+        m.close(); PK.toast(edit ? 'Item update ho gaya' : `${row.name} add ho gaya`);
+        if (after) { await PK.loadClientData(); after(made ? (PK.state.items || []).find((x) => String(x.id) === String(made.id)) || null : null); } else refresh();
       } catch (err) { f.querySelector('button').disabled = false; }
     };
   }
 
   /* v13: the History page edits / deletes items with the same forms */
-  PK.itemTools = { edit: (it, after) => itemForm(it, after), remove: (it, after) => deleteItem(it, after), canDelete };
+  PK.itemTools = { edit: (it, after, preset) => itemForm(it, after, preset), remove: (it, after) => deleteItem(it, after), canDelete };
 
   function restock(item) {
     const m = PK.modal({ title: `Maal aaya – ${item.name}`, body: `

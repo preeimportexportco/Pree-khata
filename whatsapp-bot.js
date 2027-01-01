@@ -121,9 +121,16 @@
       </div>
       <div class="flex flex-wrap gap-2 mt-4 no-print">
         <button data-print class="${PK.cls.btn} bg-ink text-white hover:bg-slate-700">Print Bill</button>
-        ${party && party.phone ? `<a class="${PK.cls.btn} bg-emerald-600 text-white hover:bg-emerald-700" target="_blank" rel="noopener" href="https://wa.me/91${esc(String(party.phone).replace(/\D/g, '').slice(-10))}?text=${encodeURIComponent(share)}">Send on WhatsApp</a>` : ''}
+        ${PK.share ? PK.share.buttons('sbill') : party && party.phone ? `<a class="${PK.cls.btn} bg-emerald-600 text-white hover:bg-emerald-700" target="_blank" rel="noopener" href="https://wa.me/91${esc(String(party.phone).replace(/\D/g, '').slice(-10))}?text=${encodeURIComponent(share)}">Send on WhatsApp</a>` : ''}
       </div>` });
     m.el.querySelector('[data-print]').onclick = () => window.print();
+    if (PK.share) PK.share.bind(m.el, 'sbill', { text: () => share, phone: party && party.phone,   // v57: WhatsApp text + PDF of the bill
+      pdf: () => ({ title: `${g.gst > 0 ? 'Tax Invoice' : 'Bill'} ${b0.invoice_no || PK.u.shortId(b0.id)}`, subtitle: `Bill To: ${b0.party_name}${party && party.gstin ? ` · GSTIN ${party.gstin}` : ''}`,
+        lines: [`Date: ${PK.u.fmtDate(b0.sale_date)}`, `${label}${paid > 0 && ps.status !== 'paid' ? ` · Mila ${rs(paid)}` : ''}${b0.created_by_name ? ` · By ${b0.created_by_name}` : ''}`],
+        head: ['#', 'Item', 'Qty', 'Rate', ...(g.gst > 0 ? ['Taxable', 'GST'] : []), 'Amount'],
+        body: lines.map((l, i) => [String(i + 1), l.b.item_name, PK.qtyU(l.b), lr(l), ...(g.gst > 0 ? [rs(l.taxable), `${l.pct}% · ${rs(l.gst)}`] : []), la(l)]),
+        foot: ['', 'Kul / Total', '', '', ...(g.gst > 0 ? [rs(taxable), rs(g.gst)] : []), gt], right: g.gst > 0 ? [2, 3, 4, 5, 6] : [2, 3, 4],
+        note: FX ? '' : `Amount in words: ${PK.u.inWords(g.total)}`, fileName: `Bill-${b0.invoice_no || PK.u.shortId(b0.id)}` }) });
   };
   PK.showBill = async (b) => {
     if (!b) return;
@@ -492,7 +499,11 @@
           try { const { data } = await PK.sb.rpc('pk_next_invoice', { p_client: String(c.id) }); nextNoVal = (data && data.invoice_no) || ''; } catch (e) { nextNoVal = ''; }
         }
         if (!nextNoVal) return;
-        for (const b of msgsEl.querySelectorAll('[data-billno]')) { const m = chats[key][Number(b.dataset.billno)]; if (m && m.data) m.data.nextNo = nextNoVal; b.placeholder = `${nextNoVal} (apne aap)`; }
+        for (const b of msgsEl.querySelectorAll('[data-billno]')) {   // v57: the number is written in the box; tap = select all, type your own
+          const m = chats[key][Number(b.dataset.billno)]; if (m && m.data) m.data.nextNo = nextNoVal;
+          b.placeholder = 'Apne aap agla number';
+          if (!b.value || b.dataset.auto) { if (document.activeElement !== b) { b.value = nextNoVal; b.dataset.auto = '1'; } }
+        }
       }
       const chip = (attrs, label, tone = 'blue') => `<button type="button" ${attrs} class="text-xs font-semibold rounded-full px-2.5 py-1 border ${tone === 'blue' ? 'border-blue-200 bg-blue-50 text-wa-dark hover:bg-blue-100' : tone === 'green' ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}">${label}</button>`;
 
@@ -582,7 +593,7 @@
           <div>${d.lines.map((l, li) => lineBlock(d, l, li, idx, gstOn)).join('')}</div>
           ${linesOk ? `<div class="flex justify-between font-bold border-t border-slate-200 pt-1"><span>Kul / Total</span><span>${rs(total)}</span></div>` : ''}
           ${m.status === 'pending' ? `<label class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Bill no.:</span>
-            <input data-billno="${idx}" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false" class="h-8 w-40 px-2 rounded-lg border border-slate-300 text-sm font-mono" value="${esc(d.billNo || '')}" placeholder="${esc(d.nextNo ? `${d.nextNo} (apne aap)` : 'Apne aap agla number')}">
+            <input data-billno="${idx}" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false" class="h-8 w-40 px-2 rounded-lg border border-slate-300 text-sm font-mono" value="${esc(d.billNo || d.nextNo || '')}" ${d.billNo ? '' : 'data-auto="1"'} placeholder="Apne aap agla number">
             <span class="text-slate-400">khali chhodo = apne aap</span></label>` : ''}
           <div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Payment:</span>
             ${chip(`data-act="mode" data-m="full" data-i="${idx}"`, `${d.payMode === 'full' ? '● ' : ''}Poora mila`, d.payMode === 'full' ? 'green' : 'gray')}
@@ -1374,8 +1385,10 @@
         const m = chats[key][Number(t.dataset.billno)]; if (!m || !m.data) return;
         const v = t.value.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 30);   // v22.1: any format the shop writes
         if (v !== t.value) { const p = t.selectionStart; t.value = v; try { t.setSelectionRange(p, p); } catch (x) { /* */ } }
-        m.data.billNo = v;
+        delete t.dataset.auto;
+        m.data.billNo = v === m.data.nextNo ? '' : v;   // the shown automatic number is not a custom one
       });
+      msgsEl.addEventListener('focusin', (e) => { const t = e.target.closest && e.target.closest('[data-billno]'); if (t && t.value) setTimeout(() => { try { t.select(); } catch (x) { /* */ } }, 0); });
       // v12.1: Marg-style list picks
       msgsEl.addEventListener('pk-pick', (e) => {
         const t = e.target, d0 = e.detail || {};
