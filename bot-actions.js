@@ -141,7 +141,7 @@
     html(d, idx, env) {
       const items = d.ids.map((id) => env.S.items.find((i) => String(i.id) === id)).filter(Boolean);   // live values
       const shown = items.slice(0, 40);
-      const value = items.reduce((s, i) => s + num(i.stock) * num(i.rate), 0);
+      const value = items.reduce((s, i) => s + num(i.stock) * (num(i.purchase_rate) > 0 ? num(i.purchase_rate) : num(i.rate)), 0);
       const low = items.filter((i) => num(i.stock) < LOW()).length;
       return `${head('📦', esc(d.title), d)}
         ${items.length ? list(shown.map((i) => row(`<b>${esc(i.name)}</b><span class="block text-[11px] text-slate-500">${esc(PK.whName(i.warehouse_id))} · ${rs(i.rate)}/${esc(i.unit || 'unit')}${i.purchase_rate ? ` · kharid ${rs(i.purchase_rate)}` : ''}</span>`,
@@ -287,7 +287,7 @@
       const S = env.S;
       const rows = S.warehouses.map((w) => {
         const its = S.items.filter((i) => String(i.warehouse_id) === String(w.id));
-        return row(`<b>${esc(w.name)}</b><span class="block text-[11px] text-slate-500">${esc(w.location || '—')}</span>`, `${nf(its.length)} item<span class="block text-[11px] text-slate-500">${rs(its.reduce((s, i) => s + num(i.stock) * num(i.rate), 0))}</span>`);
+        return row(`<b>${esc(w.name)}</b><span class="block text-[11px] text-slate-500">${esc(w.location || '—')}</span>`, `${nf(its.length)} item<span class="block text-[11px] text-slate-500">${rs(its.reduce((s, i) => s + num(i.stock) * (num(i.purchase_rate) > 0 ? num(i.purchase_rate) : num(i.rate)), 0))}</span>`);
       });
       return `${head('🏬', `Godown / Warehouses (${nf(S.warehouses.length)})`, d)}
         ${rows.length ? list(rows) : '<p class="text-sm text-slate-600">Abhi koi godown nahi.</p>'}

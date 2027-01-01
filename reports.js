@@ -166,10 +166,10 @@
 
       if (F.tab === 'stock') {
         const items = await fetchItems();
-        const value = items.reduce((s, i) => s + num(i.stock) * num(i.rate), 0);
+        const value = items.reduce((s, i) => s + num(i.stock) * (num(i.purchase_rate) > 0 ? num(i.purchase_rate) : num(i.rate)), 0);
         const low = items.filter((i) => num(i.stock) < PK.C.LOW_STOCK).length;
-        root.querySelector('#r-kpis').innerHTML = kpi('Items', nf(items.length)) + kpi('Stock value (at rate)', rs(value)) + kpi('Low stock items', nf(low), `below ${PK.C.LOW_STOCK} qty`) + kpi('Warehouses', nf(new Set(items.map((i) => i.warehouse_id)).size));
-        const rows = items.map((i) => ({ ...i, wh: whName(i.warehouse_id), cl: clientName(i.client_id), value: r2(num(i.stock) * num(i.rate)), _rowCls: num(i.stock) < PK.C.LOW_STOCK ? 'bg-red-50' : '' }));
+        root.querySelector('#r-kpis').innerHTML = kpi('Items', nf(items.length)) + kpi('Stock value (kharid rate)', rs(value)) + kpi('Low stock items', nf(low), `below ${PK.C.LOW_STOCK} qty`) + kpi('Warehouses', nf(new Set(items.map((i) => i.warehouse_id)).size));
+        const rows = items.map((i) => ({ ...i, wh: whName(i.warehouse_id), cl: clientName(i.client_id), value: r2(num(i.stock) * (num(i.purchase_rate) > 0 ? num(i.purchase_rate) : num(i.rate))), _rowCls: num(i.stock) < PK.C.LOW_STOCK ? 'bg-red-50' : '' }));
         dataTable(body, {
           id: 'stock', rows, csvName: `warehouse-stock-${F.to}.csv`, empty: 'Is filter mein koi item nahi.',
           cols: [

@@ -39,7 +39,7 @@
               <div class="${PK.cls.card} p-4 ${SW.wh === String(w.id) ? 'ring-2 ring-wa' : ''}">
                 <button data-wh="${esc(w.id)}" class="text-left w-full">
                   <div class="font-head text-lg font-bold">${esc(w.name)}</div><div class="text-xs text-slate-500">${esc(w.location || '—')}</div>
-                  <div class="mt-2 text-sm">${nf(it.length)} items · <b>${rs(it.reduce((s, i) => s + num(i.stock) * num(i.rate), 0))}</b></div>
+                  <div class="mt-2 text-sm">${nf(it.length)} items · <b>${rs(it.reduce((s, i) => s + num(i.stock) * (num(i.purchase_rate) > 0 ? num(i.purchase_rate) : num(i.rate)), 0))}</b></div>
                   ${low ? `<div class="mt-1">${PK.badge('red', low + ' low stock')}</div>` : ''}
                 </button>
                 <div class="flex gap-2 mt-3 pt-3 border-t border-slate-100">
@@ -64,7 +64,11 @@
       root.querySelectorAll('[data-whedit]').forEach((b) => (b.onclick = () => warehouseForm(whById(b.dataset.whedit))));
       root.querySelectorAll('[data-whdel]').forEach((b) => (b.onclick = () => deleteWarehouse(whById(b.dataset.whdel))));
 
-      const hist = await moveHistory();   // v59: kharid (purchase bills) + bikri (sale bills) per item
+      // v59: kharid (purchase bills) + bikri (sale bills) per item · v60: slow network → the table shows first, history fills in after
+      const histP = moveHistory().catch(() => ({ buy: new Map(), sell: new Map() }));
+      let late = false;
+      const hist = await Promise.race([histP, new Promise((ok) => setTimeout(() => { late = true; ok({ buy: new Map(), sell: new Map(), late: true }); }, 5000))]);
+      if (late) histP.then(() => { if (PK.state.view === 'stock' && document.body.contains(root)) PK.show('stock'); }).catch(() => {});
       const rows = S.items.filter((i) => SW.wh === 'all' || String(i.warehouse_id) === SW.wh).map((i) => {
         const h = hist.buy.get(String(i.id)) || [], sl = hist.sell.get(String(i.id)) || [];
         const cost = num(i.purchase_rate) > 0 ? num(i.purchase_rate) : num(i.rate);   // v59: stock value at kharid rate (sale rate if none)
@@ -107,10 +111,11 @@
     if (HC.key === String(id) && Date.now() - HC.at < 30000) return HC.v;
     const byName = new Map((PK.state.items || []).map((i) => [String(i.name).trim().toLowerCase(), String(i.id)]));
     const keyOf = (ref, name) => (ref && (PK.state.items || []).some((i) => String(i.id) === String(ref)) ? String(ref) : byName.get(String(name || '').trim().toLowerCase()) || (ref ? String(ref) : ''));
-    const [pq, sales] = await Promise.all([
+    const [pq0, sales] = await Promise.all([
       PK.sb.from('purchase_lines').select('item_ref,item_name,qty,rate,unit,purchase_id,purchases(id,ref_no,supplier_name,purchase_date,currency,fx_rate)').eq('client_id', id).order('id', { ascending: false }).limit(5000),
       PK.db.all(() => PK.sb.from('bills').select('id,invoice_no,sale_date,party_name,item_ref,item_name,qty,rate,total_amount,currency').eq('client_id', id).order('sale_date', { ascending: false }), 20000).catch(() => []),
     ]);
+    const pq = pq0 || { data: [] };
     const buy = new Map(), sell = new Map(), add = (m, k, v) => { if (!k) return; if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
     if (!pq.error) for (const l of pq.data || []) {
       const p = l.purchases || {};
