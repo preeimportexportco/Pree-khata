@@ -58,7 +58,7 @@
       didDrawPage: () => {
         const H = doc.internal.pageSize.getHeight();
         doc.setFont(font, 'normal'); doc.setFontSize(8); doc.setTextColor(130);
-        doc.text(`Bolta Sunta Khata · khata.preetech.in · ${new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}`, M, H - 20);
+        doc.text(`Bolta Sunta Khata · khata.preetech.in · ${PK.u.fmtDate(new Date().toISOString())}`, M, H - 20);
         doc.text(`Page ${doc.internal.getNumberOfPages()}`, W - M, H - 20, { align: 'right' });
       },
     };

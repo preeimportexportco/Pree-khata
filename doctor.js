@@ -68,7 +68,7 @@
     const s = Math.max(0, (Date.now() - new Date(t).getTime()) / 1000);
     return s < 60 ? 'abhi' : s < 3600 ? `${Math.floor(s / 60)} min pehle` : s < 86400 ? `${Math.floor(s / 3600)} ghante pehle` : `${Math.floor(s / 86400)} din pehle`;
   };
-  const when = (t) => new Date(t).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const when = (t) => { try { return PK.u.fmtDate(new Date(t).toISOString()); } catch (e) { return ''; } };
   const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
   const CATS = [
     ['security', 'Suraksha (Security)', 'Logins, data access, keys aur permissions'],

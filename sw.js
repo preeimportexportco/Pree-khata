@@ -9,22 +9,23 @@
      Doctor), other websites (Supabase, Google Fonts). Admin files are stored only for admins
      who open them, never put on shop phones in advance.
    ===================================================================== */
-const BUILD = '63';
+const BUILD = '64';
 const CACHE = `pk-app-${BUILD}`;
 const SHELL = [
   './',
   'icons/favicon-64.png',
   'manifest.webmanifest',
   'icons/apple-touch-icon.png',
-  'app.css?v=63',
+  'app.css?v=64',
   'brand/pree-bolta-sunta-khata-450.webp',
   'theme.js',
   'vendor/supabase-2.120.0.js',
   'session-guard.js',
-  'pk-build.js?v=63',
+  'pk-build.js?v=64',
   'boot-logo.js',
   'icons/icon-192.png',
   'config.js',
+  'pk-inputs.js',
   'branding.js',
   'perf.js',
   'speak.js',
@@ -53,12 +54,12 @@ const SHELL = [
   'plan-days.js',
   'pw-manager.js',
   'ai-setup.js',
-  'admin-push.js?v=63',
-  'doctor.js?v=63',
-  'pwa.js?v=63',
-  'push.js?v=63',
-  'voicenote.js?v=63',
-  'pk-boot.js?v=63',
+  'admin-push.js?v=64',
+  'doctor.js?v=64',
+  'pwa.js?v=64',
+  'push.js?v=64',
+  'voicenote.js?v=64',
+  'pk-boot.js?v=64',
   'offline.html',
   'icons/icon-512.png',
   'icons/icon-maskable-192.png',
