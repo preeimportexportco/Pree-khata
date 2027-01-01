@@ -84,11 +84,10 @@
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Mode</span><select data-mf="mode" class="${PK.cls.input}"><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="other">Other</option></select></label>
           <div class="col-span-2 self-end text-sm text-slate-600 pb-3" data-part-left></div>
         </div>
-        <div class="overflow-x-auto -mx-1 px-1">
-          <table class="w-full text-sm min-w-[560px]">
-            <thead><tr class="border-b border-slate-200"><th class="${PK.cls.th} w-8">#</th><th class="${PK.cls.th}">Item</th><th class="${PK.cls.th} w-24">Qty</th><th class="${PK.cls.th} w-28">Rate ₹</th>${G ? `<th class="${PK.cls.th} w-16">GST</th>` : ''}<th class="${PK.cls.th} text-right w-28">Amount</th><th class="w-10"></th></tr></thead>
-            <tbody data-rows></tbody>
-          </table>
+        <div>
+          <div class="hidden sm:flex items-end gap-2 pb-1 border-b border-slate-200 text-xs font-bold uppercase tracking-wide text-slate-500">
+            <span class="w-6">#</span><span class="flex-1">Item</span><span class="w-24">Qty</span><span class="w-28">Rate ₹</span>${G ? '<span class="w-12">GST</span>' : ''}<span class="w-28 text-right">Amount</span><span class="w-9"></span></div>
+          <div data-rows></div>
         </div>
         <button type="button" data-mb="addrow" class="${PK.cls.btnSm} bg-blue-50 text-wa-dark border border-blue-200">+ Aur item (Enter)</button>
         <div class="flex flex-wrap items-end justify-between gap-3 border-t border-slate-200 pt-3">
@@ -110,15 +109,16 @@
     const drawRows = () => {
       body.innerHTML = D.rows.map((r, i) => {
         const L = lineCalc(r), short = L.it && L.qty > num(L.it.stock);
-        return `<tr class="border-b border-slate-100 align-top" data-r="${i}">
-          <td class="py-2 pr-2 text-slate-400 font-semibold">${i + 1}</td>
-          <td class="py-2 pr-2"><div class="relative" data-ta-host><input data-rf="name" data-ta="item" enterkeyhint="next" class="w-full h-10 px-2 rounded-lg border ${r.name && !L.it ? 'border-amber-400' : 'border-slate-300'} bg-white" placeholder="Item search kariye" value="${esc(r.name)}" aria-label="Item ${i + 1}"></div>
-            <div class="text-[11px] mt-0.5 ${short ? 'text-red-600 font-semibold' : 'text-slate-500'}">${L.it ? `${esc(PK.whName ? PK.whName(L.it.warehouse_id) : '')} · stock ${nf(L.it.stock)} ${esc(L.it.unit || '')}${short ? ` — ${nf(r2(L.qty - num(L.it.stock)))} kam (save par add karne ko poochhenge)` : ''}` : r.name ? 'List mein se item chuniye (ya “+ Naya item”)' : ''}</div></td>
-          <td class="py-2 pr-2"><input data-rf="qty" type="number" min="0" step="any" inputmode="decimal" enterkeyhint="next" class="w-full h-10 px-2 rounded-lg border border-slate-300 bg-white" value="${esc(r.qty)}" aria-label="Qty ${i + 1}">${L.it && L.it.unit ? `<div class="text-[11px] text-slate-500 mt-0.5">${esc(L.it.unit)}</div>` : ''}</td>
-          <td class="py-2 pr-2"><input data-rf="rate" type="number" min="0" step="any" inputmode="decimal" enterkeyhint="next" class="w-full h-10 px-2 rounded-lg border ${L.it && !(num(r.rate) > 0) && num(r.qty) > 0 ? 'border-red-400' : 'border-slate-300'} bg-white" value="${esc(r.rate)}" aria-label="Rate ${i + 1}" placeholder="rate"></td>
-          ${G ? `<td class="py-2 pr-2 text-slate-600">${L.it ? `${nf(L.pct)}%` : ''}</td>` : ''}
-          <td class="py-2 pr-2 text-right font-semibold whitespace-nowrap" data-amt>${L.it && L.qty > 0 ? rs(L.total) : ''}</td>
-          <td class="py-2 text-right"><button type="button" data-rm="${i}" class="w-9 h-9 rounded-lg text-red-600 hover:bg-red-50 text-lg" aria-label="Row ${i + 1} hatao">✕</button></td></tr>`;
+        return `<div class="flex flex-wrap sm:flex-nowrap items-start gap-x-2 gap-y-1.5 py-2 border-b border-slate-100" data-r="${i}">
+          <span class="order-1 w-6 pt-2.5 text-sm text-slate-400 font-semibold">${i + 1}</span>
+          <div class="order-1 flex-1 min-w-0"><div class="relative" data-ta-host><input data-rf="name" data-ta="item" enterkeyhint="next" class="w-full h-10 px-2 rounded-lg border ${r.name && !L.it ? 'border-amber-400' : 'border-slate-300'} bg-white" placeholder="Item search kariye" value="${esc(r.name)}" aria-label="Item ${i + 1}"></div>
+            <div class="text-[11px] mt-0.5 ${short ? 'text-red-600 font-semibold' : 'text-slate-500'}">${L.it ? `${esc(PK.whName ? PK.whName(L.it.warehouse_id) : '')} · stock ${nf(L.it.stock)} ${esc(L.it.unit || '')}${short ? ` — ${nf(r2(L.qty - num(L.it.stock)))} kam (save par add karne ko poochhenge)` : ''}` : r.name ? 'List mein se item chuniye (ya “+ Naya item”)' : ''}</div></div>
+          <button type="button" data-rm="${i}" tabindex="-1" class="order-2 sm:order-last w-9 h-10 rounded-lg text-red-600 hover:bg-red-50 text-lg" aria-label="Row ${i + 1} hatao">✕</button>
+          <span class="order-3 basis-full h-0 sm:hidden" aria-hidden="true"></span>
+          <div class="order-4 w-20 sm:w-24 ml-8 sm:ml-0"><input data-rf="qty" type="number" min="0" step="any" inputmode="decimal" enterkeyhint="next" class="w-full h-10 px-2 rounded-lg border border-slate-300 bg-white" value="${esc(r.qty)}" aria-label="Qty ${i + 1}" placeholder="qty">${L.it && L.it.unit ? `<div class="text-[11px] text-slate-500 mt-0.5">${esc(L.it.unit)}</div>` : ''}</div>
+          <div class="order-4 w-24 sm:w-28"><input data-rf="rate" type="number" min="0" step="any" inputmode="decimal" enterkeyhint="next" class="w-full h-10 px-2 rounded-lg border ${L.it && !(num(r.rate) > 0) && num(r.qty) > 0 ? 'border-red-400' : 'border-slate-300'} bg-white" value="${esc(r.rate)}" aria-label="Rate ${i + 1}" placeholder="rate ₹"></div>
+          ${G ? `<span class="order-4 w-12 pt-2.5 text-sm text-slate-600">${L.it ? `${nf(L.pct)}%` : ''}</span>` : ''}
+          <span class="order-4 flex-1 sm:flex-none sm:w-28 pt-2.5 text-right font-semibold whitespace-nowrap" data-amt>${L.it && L.qty > 0 ? rs(L.total) : ''}</span></div>`;
       }).join('');
       drawSum();
     };
