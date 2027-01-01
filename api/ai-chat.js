@@ -71,7 +71,39 @@ export const TOOLS = [
   { name: 'reply', description: 'Answer greetings, questions or ask ONE short clarifying question when nothing else fits. Reply in the user\'s language (Hinglish in Roman script by default).',
     parameters: { type: 'OBJECT', properties: { text: S('Short reply') }, required: ['text'] } },
 ];
-const NAMES = new Set(TOOLS.map((t) => t.name));
+/* v55: Purchase tab (AI side) — goods BOUGHT from a supplier. Only these two functions there. */
+export const PURCHASE_TOOLS = [
+  { name: 'create_purchase', description: 'Record a PURCHASE bill: goods bought FROM a supplier (stock goes up).',
+    parameters: { type: 'OBJECT', properties: {
+      supplier_name: S('Supplier / seller the goods were bought FROM ("Sharma Traders se liya" → "Sharma Traders"). Use the exact KNOWN SUPPLIERS name when it clearly refers to one.'),
+      supplier_bill_no: S('Bill / invoice number printed on the supplier\'s bill, only if said'),
+      items: { type: 'ARRAY', description: 'Goods bought', items: { type: 'OBJECT', properties: {
+        item_name: S('Product. Use the exact SHOP ITEMS name when it clearly refers to one, else the spoken name.'),
+        qty: N('Quantity bought'), unit: S('Unit spoken (carton, piece, kg...)'),
+        rate: N('Purchase price PER UNIT in the bill currency, only if spoken'),
+        line_total: N('Whole amount for this line if spoken as a total') }, required: ['item_name'] } },
+      currency: S('INR for rupees (default); CNY when the prices are in yuan / RMB / ¥ / "chinese paisa"', { enum: ['INR', 'CNY'] }),
+      fx_rate: N('Rupees for ONE yuan, only if said ("rate 12.10", "1 yuan = 12 rupaye", "12.1 ke hisaab se yuan")'),
+      payment_mode: S('paid = whole bill paid to the supplier now; unpaid = nothing paid / baaki / udhaar; partial = some paid now; unspecified = not said', { enum: ['paid', 'unpaid', 'partial', 'unspecified'] }),
+      amount_paid: N('Money paid to the supplier now, only for partial payment (in the bill currency)') }, required: ['items'] } },
+  TOOLS.find((t) => t.name === 'reply'),
+];
+const NAMES = new Set([...TOOLS, ...PURCHASE_TOOLS].map((t) => t.name));
+export function purchasePrompt(ctx) {
+  const today = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' });
+  return `You record PURCHASE bills (goods the Indian shop "${ctx.shop}" BOUGHT from a supplier) inside its billing app. Today is ${today}.
+Messages are short, often voice-typed in Hindi (Devanagari), Hinglish or English, with typos.
+ALWAYS answer by calling a function. Use create_purchase for any purchase; reply only to ask ONE short question when nothing can be understood.
+Rules:
+- "X se liya / kharida / mangwaya / aaya / purchase kiya", "X ka maal aaya", "bought from X" → supplier_name X. Never treat the supplier as a customer.
+- Numbers: ek=1, do=2, teen=3, char=4, paanch=5, das=10, bees=20, pachas=50, sau=100, hazaar=1000, lakh=100000. A number right BEFORE a product is its qty.
+- One entry in items PER product, never merge or drop one. Item names: brand + product only. Map to the exact SHOP ITEMS name when it clearly is one; else keep the spoken name.
+- Prices in yuan / RMB / ¥ / "yuan mein" → currency CNY, rates in yuan. "rate 12.10" / "1 yuan 12 rupaye" next to yuan = fx_rate (rupees per yuan), never an item price. No yuan words → INR.
+- Never invent rates, qty or fx_rate that were not said.
+- payment: "poora de diya / paid / payment kar diya" → paid; "baaki / udhaar / abhi nahi diya" → unpaid; "500 de diye" → partial with amount_paid 500; not said → unspecified.
+SHOP ITEMS (name | unit | sale rate | godown | stock): ${JSON.stringify(ctx.items)}
+KNOWN SUPPLIERS: ${JSON.stringify(ctx.parties)}`;
+}
 
 export function systemPrompt(ctx) {
   const today = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' });
@@ -119,6 +151,16 @@ export function sanitizeCall(name, a) {
       out.paid_full = b(a.paid_full) || undefined;
       out.udhaar_amount = a.udhaar_amount === 0 || a.udhaar_amount === '0' ? 0 : n(a.udhaar_amount);
       { const ph = String(a.phone ?? '').replace(/\D/g, '').replace(/^(?:91|0)(?=\d{10}$)/, ''); out.phone = /^[6-9]\d{9}$/.test(ph) ? ph : undefined; }
+      break;
+    case 'create_purchase':
+      out.supplier_name = s(a.supplier_name, 80);
+      out.supplier_bill_no = s(a.supplier_bill_no, 40);
+      out.items = (Array.isArray(a.items) ? a.items : []).slice(0, 50).filter((l) => l && l.item_name).map((l) => ({ item_name: cleanItemName(s(l.item_name, 100), l.qty), qty: n(l.qty) || 1, unit: s(l.unit, 20), rate: n(l.rate), line_total: n(l.line_total) }));
+      out.currency = a.currency === 'CNY' ? 'CNY' : 'INR';
+      out.fx_rate = out.currency === 'CNY' ? n(a.fx_rate) : undefined;
+      if (out.fx_rate !== undefined && out.fx_rate > 1000) delete out.fx_rate;
+      out.payment_mode = ['paid', 'unpaid', 'partial', 'unspecified'].includes(a.payment_mode) ? a.payment_mode : 'unspecified';
+      out.amount_paid = n(a.amount_paid);
       break;
     case 'confirm': out.yes = !(a.yes === false || a.yes === 'false'); break;
     case 'set_payment':
@@ -368,12 +410,13 @@ export default handler(async (req, body) => {
   const role = caller.profile.role;
   const cid = role === 'admin' ? body.client_id : caller.profile.client_id;
   const known = cid !== undefined && cid !== null && cid !== '';
+  const PUR = body.purpose === 'purchase';   // v55: Purchase tab → suppliers instead of customers, purchase function only
   const [client, wh, it, pa, bl] = await Promise.all([
     resolveShop(sb, caller, body),
     known ? sb.from('warehouses').select('id,name').eq('client_id', cid).limit(100) : { data: [] },
     known ? sb.from('items').select('name,unit,rate,stock,warehouse_id').eq('client_id', cid).limit(500) : { data: [] },
-    known ? sb.from('parties').select('name').eq('client_id', cid).limit(500) : { data: [] },
-    known ? sb.from('bills').select('invoice_no,party_name,total_amount').eq('client_id', cid).not('invoice_no', 'is', null).order('sale_date', { ascending: false }).limit(60) : { data: [] },
+    known ? (PUR ? sb.from('suppliers').select('name').eq('client_id', cid).limit(500).then((r) => (r.error ? { data: [] } : r)) : sb.from('parties').select('name').eq('client_id', cid).limit(500)) : { data: [] },
+    known && !PUR ? sb.from('bills').select('invoice_no,party_name,total_amount').eq('client_id', cid).not('invoice_no', 'is', null).order('sale_date', { ascending: false }).limit(60) : { data: [] },
   ]);
   if (client.ai_enabled === false) throw aiOffError();
   const wallet = walletOf(caller, client);
@@ -394,22 +437,23 @@ export default handler(async (req, body) => {
   };
 
   try {
-    const system = systemPrompt(ctx);
+    const system = PUR ? purchasePrompt(ctx) : systemPrompt(ctx);
+    const tools = PUR ? PURCHASE_TOOLS : TOOLS;
     const res = await runJob(sb, setup, 'brain', async (p) => {
-      if (p.kind !== 'gemini') { const r = await openAiChat(p, { system, message, tools: TOOLS }); return { raw: r, model: r.model, tokens: r.tokens }; }
+      if (p.kind !== 'gemini') { const r = await openAiChat(p, { system, message, tools }); return { raw: r, model: r.model, tokens: r.tokens }; }
       const { model, json } = await geminiGenerate({
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: [{ text: message }] }],
-        tools: [{ functionDeclarations: TOOLS }],
+        tools: [{ functionDeclarations: tools }],
         toolConfig: { functionCallingConfig: { mode: 'ANY' } },
         generationConfig: { temperature: 0 },
       }, { key: p.key, models: geminiModelsFor(p, 'brain', geminiModels()) });
       return { json, model };
     });
     const model = res.model;
-    const calls = fixSale(callsFrom(res.json, res.raw), message);
+    const calls = PUR ? callsFrom(res.json, res.raw).filter((c) => c.name === 'create_purchase' || c.name === 'reply') : fixSale(callsFrom(res.json, res.raw), message);
     const who = `${(caller.profile.display_name || '').trim() || caller.profile.login_id}${caller.profile.role === 'staff' ? ' (staff)' : caller.profile.role === 'admin' ? ' (admin)' : ''}`;
-    const note = `${res.backup ? '[Gemini backup] ' : ''}${message}`.slice(0, 120);
+    const note = `${res.backup ? '[Gemini backup] ' : ''}${PUR ? '[Kharid] ' : ''}${message}`.slice(0, 120);
     const usage = res.json
       ? await logUsage(sb, { clientId: client.id, userId: caller.user.id, userName: who, note, kind: 'chat', model, json: res.json, free: !wallet.charged })   // real Gemini cost
       : await logUsageCost(sb, { clientId: client.id, userId: caller.user.id, userName: who, note, kind: 'chat', model, free: !wallet.charged, tokens: res.tokens, cost: await costOfProvider(sb, res.provider, { tokens: res.tokens }) });

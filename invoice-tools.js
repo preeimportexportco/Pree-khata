@@ -86,10 +86,11 @@
   I.edit = (g, done) => (ewbActive(g) ? transportForm(g, done) : fullForm(g, done));
 
   function fullForm(g, done) {
-    const S = PK.state, c = PK.client() || {}, gstOn = !!c.gst_enabled;
+    const S = PK.state, c = PK.client() || {}, FX = g.rows[0] && g.rows[0].currency === 'CNY', fx = FX ? num(g.rows[0].fx_rate) : 1, gstOn = !!c.gst_enabled && !FX;   // v55: ¥ bill → rates in ¥
+    const mon = (v) => (FX ? PK.money(v, 'CNY') : rs(v));
     const paid = (() => { const r0 = g.rows[0]; const st = r0.payment_status; return st === 'paid' && !num(r0.paid_amount) ? g.total : num(r0.paid_amount); })();
     const dateVal = PK.u.dayKey(g.sale_date);
-    const lines = g.rows.map((r) => { const tx = num(r.total_amount) - num(r.gst_amount); return { id: String(r.id), name: r.item_name, unit: PK.unitOf ? PK.unitOf(r) : '', qty: num(r.qty), rate: num(r.rate), pct: tx > 0 ? (num(r.gst_amount) / tx) * 100 : 0 }; });
+    const lines = g.rows.map((r) => { const tx = num(r.total_amount) - num(r.gst_amount); return { id: String(r.id), name: r.item_name, unit: PK.unitOf ? PK.unitOf(r) : '', qty: num(r.qty), rate: FX ? num(r.rate_fc) : num(r.rate), pct: FX ? 0 : tx > 0 ? (num(r.gst_amount) / tx) * 100 : 0 }; });
     const itemOpts = S.items.map((i) => `<option value="${esc(i.id)}">${esc(i.name)} · ${esc(PK.whName(i.warehouse_id))} · stock ${nf(i.stock)} ${esc(i.unit || '')}</option>`).join('');
     const m = PK.modal({ title: `Edit bill ${g.invoice_no || ''}`, wide: true, body: `
       <form class="space-y-3">
@@ -98,12 +99,13 @@
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Date</span><input name="date" type="date" class="${PK.cls.input}" value="${esc(dateVal)}"></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Party</span><div class="relative" data-ta-host><input name="party" data-ta="party" autocomplete="off" class="${PK.cls.input}" value="${esc(g.party_name)}"></div></label>
         </div>
-        <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">Item</th><th class="${PK.cls.th}">Qty</th><th class="${PK.cls.th}">Rate (₹)</th><th class="${PK.cls.th} text-right">Total</th><th></th></tr></thead><tbody data-lines></tbody></table></div>
+        <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">Item</th><th class="${PK.cls.th}">Qty</th><th class="${PK.cls.th}">Rate (${FX ? '¥' : '₹'})</th><th class="${PK.cls.th} text-right">Total</th><th></th></tr></thead><tbody data-lines></tbody></table></div>
         <div class="flex flex-wrap items-end gap-2 bg-slate-50 rounded-xl p-2">
           <label class="block flex-1 min-w-[200px]"><span class="block text-xs font-semibold text-slate-500 mb-1">+ Item jodo</span><select data-additem class="${PK.cls.input} !h-10"><option value="">— item chuniye —</option>${itemOpts}</select></label>
           <button type="button" data-addbtn class="${PK.cls.btnSm} bg-white border border-slate-300 h-10">Add line</button>
         </div>
         <div class="flex justify-between font-bold text-lg"><span>Naya total</span><span data-total></span></div>
+        ${FX ? `<p class="text-xs text-slate-500">¥ bill · 1 ¥ = ₹${nf(fx)} · ₹ value apne aap banegi</p>` : ''}
         ${paid > 0 ? `<p class="text-xs text-slate-500">Is bill par ${rs(paid)} mil chuke hain — total isse kam nahi ho sakta.</p>` : ''}
         <p class="text-xs text-slate-500">Stock aur udhaar apne aap adjust honge. Invoice number badla to purana number naye bill ke liye free ho jata hai.</p>
         <p data-err class="text-sm text-red-700 hidden" role="alert"></p>
@@ -124,9 +126,9 @@
       body.querySelectorAll('[data-i]').forEach((tr) => {
         const l = lines[Number(tr.dataset.i)];
         l.qty = num(tr.querySelector('[data-q]').value); l.rate = num(tr.querySelector('[data-r]').value);
-        const tx = r2(l.qty * l.rate), v = r2(tx + r2((tx * l.pct) / 100)); tr.querySelector('[data-t]').textContent = rs(v); t += v;
+        const tx = r2(l.qty * l.rate), v = r2(tx + r2((tx * l.pct) / 100)); tr.querySelector('[data-t]').textContent = mon(v); t += v;
       });
-      m.el.querySelector('[data-total]').textContent = rs(t);
+      m.el.querySelector('[data-total]').textContent = FX ? `${mon(t)} (${rs(r2(t * fx))})` : rs(t);
     };
     body.addEventListener('input', recalc);
     body.addEventListener('click', (e) => { const b = e.target.closest('[data-rm]'); if (b && lines.length > 1) { recalc(); lines.splice(Number(b.dataset.rm), 1); draw(); } });
@@ -134,7 +136,7 @@
       const id = m.el.querySelector('[data-additem]').value; if (!id) return;
       const it = S.items.find((x) => String(x.id) === id); if (!it) return;
       recalc();
-      lines.push({ item_id: String(it.id), name: it.name, unit: it.unit || '', qty: 1, rate: num(it.rate), pct: gstOn ? num(it.gst_percent) : 0 });
+      lines.push({ item_id: String(it.id), name: it.name, unit: it.unit || '', qty: 1, rate: FX ? (fx > 0 ? r2(num(it.rate) / fx) : 0) : num(it.rate), pct: gstOn ? num(it.gst_percent) : 0 });
       m.el.querySelector('[data-additem]').value = ''; draw();
     };
     draw();
@@ -143,7 +145,7 @@
       if (lines.some((l) => l.qty <= 0)) { err.textContent = 'Qty 0 se zyada honi chahiye (item hatana ho to ✕ dabaiye)'; err.classList.remove('hidden'); return; }
       const invIn = f.elements.inv.value.trim();   // v21.1: same number in other case = unchanged (K/Bag/508 stays as it is)
       const data = { invoice_no: !invIn || invIn.toUpperCase() === String(g.invoice_no || '').toUpperCase() ? null : invIn, sale_date: f.elements.date.value || null, party_name: f.elements.party.value.trim(),
-        lines: lines.map((l) => (l.item_id ? { item_id: l.item_id, qty: l.qty, rate: l.rate } : { id: l.id, qty: l.qty, rate: l.rate })) };
+        lines: lines.map((l) => { const rate = FX ? l.rate * fx : l.rate; return l.item_id ? { item_id: l.item_id, qty: l.qty, rate } : { id: l.id, qty: l.qty, rate }; }) };
       if (data.sale_date === dateVal) delete data.sale_date;
       const btn = f.querySelector('button:not([type=button])'); btn.disabled = true;
       const { data: r, error } = await PK.sb.rpc('pk_edit_bill', { p_client: String(PK.state.clientId), p_invoice: g.invoice_no || null, p_bill_id: g.invoice_no ? null : String(g.rows[0].id), p_data: data });

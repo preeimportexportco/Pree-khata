@@ -17,6 +17,7 @@
     party: () => (PK.state.parties || []).map((p) => ({ id: p.id, name: p.name, sub: [p.phone, Number(p.udhaar_balance) > 0 ? `udhaar ${PK.u.rs(p.udhaar_balance)}` : ''].filter(Boolean).join(' · ') })),
     item: () => (PK.state.items || []).map((i) => ({ id: i.id, name: i.name, sub: `${PK.u.rs(i.rate)} / ${i.unit || ''} · stock ${PK.u.nf(i.stock)}${PK.whName ? ` · ${PK.whName(i.warehouse_id)}` : ''}` })),
     bill: () => [...SRC.party().map((x) => ({ ...x, id: `p${x.id}`, sub: `party${x.sub ? ` · ${x.sub}` : ''}` })), ...SRC.item().map((x) => ({ ...x, id: `i${x.id}`, sub: `item · ${x.sub}` }))],
+    supplier: () => (PK.state.suppliers || []).map((x) => ({ id: x.id, name: x.name, sub: [x.phone, Number(x.due_inr) > 0 ? `dena ${PK.u.rs(x.due_inr)}` : '', Number(x.due_cny) > 0 ? `dena ¥${PK.u.nf(x.due_cny)}` : ''].filter(Boolean).join(' · ') })),   // v55
     wh: () => (PK.state.warehouses || []).map((w) => ({ id: w.id, name: w.name, sub: `${(PK.state.items || []).filter((i) => String(i.warehouse_id) === String(w.id)).length} items` })),
   };
   /* v15: "same word" match — "deep moisturizing vaseline" ↔ "Vaseline", "vasline" ↔ "Vaseline" (1 letter off),
@@ -90,7 +91,7 @@
       inp.setAttribute('aria-expanded', 'true');
     }
     at = Math.min(at, list.length - 1);
-    const label = { party: 'Party', item: 'Item', wh: 'Godown', bill: 'Party / item' }[kind] || '';
+    const label = { party: 'Party', item: 'Item', wh: 'Godown', bill: 'Party / item', supplier: 'Supplier' }[kind] || '';
     box.innerHTML = `<div class="px-3 py-1 text-[11px] font-semibold text-slate-500 bg-emerald-50 sticky top-0">${esc(label)} — ${list.length} mile</div>${list.map((x, k) => `
       <button type="button" role="option" data-ta-i="${k}" aria-selected="${k === at}" class="w-full text-left px-3 py-2 border-t border-slate-100 flex items-baseline justify-between gap-2 ${k === at ? 'bg-emerald-100' : 'hover:bg-emerald-50'}">
         <span class="min-w-0 break-words">${hl(x.name, inp.value)}</span>${x.sub ? `<span class="text-[11px] text-slate-500 text-right flex-none max-w-[55%]">${esc(x.sub)}</span>` : ''}</button>`).join('')}`;

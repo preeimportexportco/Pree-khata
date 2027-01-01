@@ -38,7 +38,7 @@
     const sb = $('sidebar');
     if (sb && !sb.classList.contains('-translate-x-full') && window.innerWidth < 1024) { setDrawer(false); return arm(); }
     if (PK.state.view && PK.state.view !== 'bot' && !(PK.isAdmin() && !PK.state.clientId)) { PK.show('bot'); return arm(); }
-    if ((PK.botPending && PK.botPending()) || (PK.manual && PK.manual.dirty && PK.manual.dirty())) { PK.toast('Bill abhi khula hai — save ya cancel kariye. (Bill chat mein rakha hai)', 'warn'); return arm(); }
+    if ((PK.botPending && PK.botPending()) || (PK.manual && PK.manual.dirty && PK.manual.dirty() && !(PK.purchase && PK.purchase.tab() === 'purchase')) || (PK.purchase && PK.purchase.dirty && PK.purchase.dirty())) { PK.toast('Bill abhi khula hai — save ya cancel kariye. (Bill chat mein rakha hai)', 'warn'); return arm(); }
     if (Date.now() - exitAt < 2500) { try { history.back(); } catch (e) { /* ignore */ } return; }
     exitAt = Date.now(); PK.toast('Bahar jaane ke liye dobara Back dabaiye'); arm();
   });
