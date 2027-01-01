@@ -9,6 +9,7 @@
 // limited to their own shop — any client_id they send is ignored.
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { handler, getCaller, serviceClient, HttpError, planPaused, planPausedError } from './_lib/common.js';
@@ -399,7 +400,7 @@ export async function sarvamTTS(key, speaker, text) {
 }
 /* v66: the same sentence in the same voice is made ONCE — kept on the server (memory + disk, 30 days) and on the phone.
    A reply that comes from the cache costs nothing to make and is not charged to the shop. */
-const TTS_DIR = process.env.PK_TTS_CACHE || path.join(os.tmpdir(), 'pk-tts');
+const TTS_DIR = process.env.PK_TTS_CACHE || (existsSync('/opt/pree-khata') ? '/opt/pree-khata/tts-cache' : path.join(os.tmpdir(), 'pk-tts'));   // VPS: survives restarts
 const memTTS = new Map();
 const ttsKey = (voice, text) => crypto.createHash('sha1').update(`${voice}|${text}`).digest('hex');
 async function ttsGet(k) {
