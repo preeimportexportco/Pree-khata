@@ -10,7 +10,7 @@ import { requireApproval } from './_lib/guard.js';
 import { sendPush, pushConf, vapidKeys, resetPushCache, NO_SQL as PUSH_NO_SQL } from './_lib/push.js';
 import { loadSetup, publicView, saveProvider, usable, resetAiSetup, openAiChat, speechToText, silentWav, geminiModelsFor, CATALOG } from './_lib/ai-providers.js';
 import { geminiGenerate, geminiModels } from './_lib/gemini.js';
-import { TOOLS, callsFrom, fixSale, systemPrompt } from './ai-chat.js';
+import { TOOLS, callsFrom, fixSale, RULES, userTurn } from './ai-chat.js';
 
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 /** 'Gupta Traders' → 'GT' (first letter of each word, max 3) */
@@ -316,17 +316,18 @@ export default handler(async (req, body) => {
           const r = await speechToText(p, { buf: wav, mime: 'audio/wav', lang: 'hi-IN' });
           return { ok: true, ms: Date.now() - t0, model: r.model, detail: 'Key sahi hai — voice → text chal raha hai (1 second khamoshi bheji)' };
         }
-        const system = systemPrompt({ shop: 'Test Shop', role: 'client', history: '', pending: '', items: ['Cement | Bori | 380 | Main | 100', 'Sugar | Kg | 45 | Main | 200'], parties: ['Ramesh', 'Gupta Traders'], warehouses: ['Main'], bills: [] });   // v26.1: the same instructions real messages get
-        const message = 'Ramesh ko 2 bori cement 380 ka diya';
-        let calls, model;
+        const system = RULES;   // v66: the same static rules + data-in-the-user-turn as real messages
+        const tctx = { shop: 'Test Shop', role: 'client', history: '', pending: '', items: ['Cement|Bori', 'Sugar|Kg'], parties: ['Ramesh', 'Gupta Traders'], warehouses: ['Main'], bills: [] };
+        const message = 'Ramesh ko 2 bori cement 380 ka diya', turn = userTurn(tctx, message);
+        let calls, model, tokens = null;
         if (p.kind === 'gemini') {
-          const r = await geminiGenerate({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: message }] }], tools: [{ functionDeclarations: TOOLS }], toolConfig: { functionCallingConfig: { mode: 'ANY' } }, generationConfig: { temperature: 0 } }, { key: p.key, models: geminiModelsFor(p, 'brain', geminiModels()) });
-          calls = fixSale(callsFrom(r.json), message); model = r.model;
-        } else { const r = await openAiChat(p, { system, message, tools: TOOLS }); calls = fixSale(callsFrom(null, r), message); model = r.model; }
+          const r = await geminiGenerate({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: turn }] }], tools: [{ functionDeclarations: TOOLS }], toolConfig: { functionCallingConfig: { mode: 'ANY' } }, generationConfig: { temperature: 0 } }, { key: p.key, models: geminiModelsFor(p, 'brain', geminiModels()) });
+          calls = fixSale(callsFrom(r.json), message); model = r.model; tokens = (r.json && r.json.usageMetadata) || null;
+        } else { const r = await openAiChat(p, { system, message: turn, tools: TOOLS }); calls = fixSale(callsFrom(null, r), message); model = r.model; tokens = r.tokens; }
         const sale = calls.find((c) => c.name === 'create_sale');
         const line = sale && sale.args.items && sale.args.items[0];
         const good = !!(sale && /ramesh/i.test(sale.args.party_name || '') && line && /cement/i.test(line.item_name) && Number(line.qty) === 2 && Number(line.rate) === 380);
-        return { ok: true, ms: Date.now() - t0, model, good,
+        return { ok: true, ms: Date.now() - t0, model, good, tokens,
           detail: good ? `Sahi samjha ✓ — "${message}" → bill: ${sale.args.party_name}, ${line.qty} ${line.unit || ''} ${line.item_name} @ ₹${line.rate}`
             : `Key chal rahi hai, par jawab poora sahi nahi: ${calls.map((c) => `${c.name} ${JSON.stringify(c.args).slice(0, 120)}`).join(' · ') || '(kuch nahi)'}` };
       } catch (e) {

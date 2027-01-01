@@ -21,7 +21,8 @@
     const rate = c && c.speak_rate !== undefined && c.speak_rate !== null && c.speak_rate !== '' ? Number(c.speak_rate) : Number(s.rate ?? 0.05);
     const gst = Number(s.gst ?? 18);
     const voice = String(s.voice || 'device'), premium = voice.startsWith('sarvam:');   // v48: Super Admin picks the voice
-    const r = premium ? Number(s.premiumRate ?? 0.10) : rate;
+    const own = c && c.speak_rate !== undefined && c.speak_rate !== null && c.speak_rate !== '' ? Number(c.speak_rate) : null;
+    const r = premium ? (own ?? Number(s.premiumRate ?? 0.10)) : rate;   // v66: the shop's own fee, for the natural voice too
     return { master: !!s.enabled, shopOn: !!c && c.speak_enabled !== false, rate: r, gst, fee: Math.round(r * (1 + gst / 100) * 10000) / 10000, greeting: s.greeting || '', shop: c, voice, premium };
   };
   V.supported = () => !!synth();
@@ -35,7 +36,25 @@
   let player = null;   // v48: one <audio> for Sarvam voices (unlocked by the login tap)
   const audioEl = () => { if (!player && typeof Audio !== 'undefined') player = new Audio(); return player; };
   V.stop = () => { const s = synth(); if (s) { try { s.cancel(); } catch (e) { /* ignore */ } } if (player) { try { player.pause(); } catch (e) { /* ignore */ } } };
-  const playB64 = (b64) => { const a = audioEl(); if (!a) return false; V.stop(); a.src = `data:audio/wav;base64,${b64}`; a.play().catch(() => {}); return true; };
+  const playB64 = (b64, mime = 'audio/wav') => { const a = audioEl(); if (!a) return false; V.stop(); a.src = `data:${mime};base64,${b64}`; a.play().catch(() => {}); return true; };
+
+  /* v66: a sentence already spoken in this voice is kept on the phone → played again for free (no server call, no charge) */
+  const TC = 'pk-tts-v1', TMAX = 250;
+  const hash = (str) => { let h1 = 0x811c9dc5, h2 = 0x1000193; for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 2246822519); } return `${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`; };
+  const tUrl = (voice, text) => `${location.origin}/__pk-tts/${encodeURIComponent(voice)}/${hash(text)}`;
+  async function tGet(voice, text) {
+    try { if (!window.caches) return null; const c = await caches.open(TC), r = await c.match(tUrl(voice, text)); if (!r) return null; const j = await r.json(); return j && j.t === text && j.a ? j : null; } catch (e) { return null; }
+  }
+  async function tPut(voice, text, audio, mime) {
+    try {
+      if (!window.caches || !audio || audio.length > 600000) return;
+      const c = await caches.open(TC);
+      await c.put(tUrl(voice, text), new Response(JSON.stringify({ t: text, a: audio, m: mime }), { headers: { 'Content-Type': 'application/json' } }));
+      const keys = await c.keys(); for (let i = 0; i < keys.length - TMAX; i++) await c.delete(keys[i]);   // oldest first
+    } catch (e) { /* storage full / private mode → just no cache */ }
+  }
+  /** the natural voice is paid per character → speak the first sentences only (~240 letters) */
+  const short = (t, n = 240) => { if (t.length <= n) return t; const cut = t.slice(0, n), i = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '), cut.lastIndexOf('। ')); return i > 60 ? cut.slice(0, i + 1) : `${cut.replace(/\s+\S*$/, '')}…`; };
 
   /* ---------- voice ---------- */
   let voice = null;
@@ -97,8 +116,15 @@
     if (k.premium) {   // v48: natural Sarvam voice — the server makes the audio and charges once
       try {
         const g = (V.VOICES.find((x) => x[0] === k.voice) || [])[2];
-        const r = await PK.api('ai-chat', { action: 'speak', voice: k.voice, client_id: k.shop ? String(k.shop.id) : undefined, text: (g === 'f' ? fem(t) : t).slice(0, 400), greet: charge ? undefined : true });
-        if (r && r.audio) { playB64(r.audio); if (r.balance !== null && r.balance !== undefined && k.shop && PK.updateClientLocal) PK.updateClientLocal(k.shop.id, { wallet_balance: r.balance }); return true; }
+        const say = short(g === 'f' ? fem(t) : t);
+        const hit = await tGet(k.voice, say);
+        if (hit) { playB64(hit.a, hit.m || 'audio/wav'); return true; }   // v66: spoken before → free
+        const r = await PK.api('ai-chat', { action: 'speak', voice: k.voice, client_id: k.shop ? String(k.shop.id) : undefined, text: say, greet: charge ? undefined : true });
+        if (r && r.audio) {
+          playB64(r.audio, r.mime || 'audio/wav'); tPut(k.voice, say, r.audio, r.mime || 'audio/wav');
+          if (r.balance !== null && r.balance !== undefined && k.shop && PK.updateClientLocal) PK.updateClientLocal(k.shop.id, { wallet_balance: r.balance });
+          return true;
+        }
         // no Sarvam key / Sarvam down → phone voice (normal charge below)
       } catch (e) {
         if (e.code === 'WALLET_EMPTY') { stopped = 'wallet'; if (k.shop && PK.updateClientLocal) PK.updateClientLocal(k.shop.id, { wallet_balance: 0 }); notice(`🔇 ${e.message}`); PK.emit('voice:changed'); return false; }
@@ -139,7 +165,7 @@
   V.preview = async (text, voice) => {
     const v = voice || V.cfg().voice;
     if (String(v).startsWith('sarvam:')) {
-      try { const g = (V.VOICES.find((x) => x[0] === v) || [])[2]; const r = await PK.api('ai-chat', { action: 'speak', voice: v, preview: true, text: (g === 'f' ? fem(V.clean(text)) : V.clean(text)).slice(0, 300) }); if (r && r.audio) { audioEl(); playB64(r.audio); return; } PK.toast(r && r.error ? `${r.error} — phone ki awaaz se suna rahe hain` : 'Sarvam awaaz nahi chali', 'warn'); }
+      try { const g = (V.VOICES.find((x) => x[0] === v) || [])[2]; const r = await PK.api('ai-chat', { action: 'speak', voice: v, preview: true, text: (g === 'f' ? fem(V.clean(text)) : V.clean(text)).slice(0, 300) }); if (r && r.audio) { audioEl(); playB64(r.audio, r.mime || 'audio/wav'); return; } PK.toast(r && r.error ? `${r.error} — phone ki awaaz se suna rahe hain` : 'Sarvam awaaz nahi chali', 'warn'); }
       catch (e) { PK.toast(e.message, 'error'); return; }
     }
     if (!synth()) return PK.toast('Is browser mein bolne ki suvidha (speech) nahi hai', 'warn'); pickVoice(); utter(V.clean(text));

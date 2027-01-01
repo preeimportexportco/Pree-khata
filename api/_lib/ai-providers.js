@@ -217,11 +217,29 @@ async function postJson(url, headers, body, timeoutMs) {
 const errText = (j, r) => clip((j && (j.error && (j.error.message || j.error.code || (typeof j.error === 'string' && j.error)) || j.message || j.detail)) || `HTTP ${r.status}`, 240);
 const authHeaders = (p) => (p.kind === 'sarvam' ? { 'api-subscription-key': p.key, Authorization: `Bearer ${p.key}` } : { Authorization: `Bearer ${p.key}` });
 /** → { calls: [{name, args}], text, tokens, model } (raw — the caller sanitizes) */
-export async function openAiChat(p, { system, message, tools, timeoutMs = 25000 }) {
+/* v66: no "thinking" for bill commands — the answer is one short function call.
+   Sarvam 105B: reasoning_effort null · OpenRouter: reasoning.effort "none" · others: reasoning_effort "none".
+   A provider / model that rejects it is remembered (per server, 6 h) and called without it. */
+const NO_THINK_BAD = new Map();
+function noThink(p) {
+  const k = `${p.id}|${p.brain_model}`, at = NO_THINK_BAD.get(k);
+  if (at && Date.now() - at < 6 * 3600e3) return null;
+  if (p.kind === 'sarvam') return /conversations/.test(String(p.brain_model)) ? null : { reasoning_effort: null };
+  if (/openrouter\.ai/i.test(p.base)) return { reasoning: { effort: 'none', exclude: true } };
+  return { reasoning_effort: 'none' };
+}
+const thinkRejected = (r, j) => (r.status === 400 || r.status === 422) && /reason|think|effort|unrecognized|unsupported|not support|extra/i.test(errText(j, r));
+export async function openAiChat(p, { system, message, tools, timeoutMs = 25000, maxTokens = 800 }) {
   const url = `${p.base}/chat/completions`;
-  const body = { model: p.brain_model, messages: [{ role: 'system', content: system }, { role: 'user', content: message }], tools: toOpenAiTools(tools), tool_choice: 'required', temperature: 0, max_tokens: 2048 };
+  const nt = noThink(p);
+  // v66: static system text first (cacheable), the shop's data + message in the user turn
+  const base = { model: p.brain_model, messages: [{ role: 'system', content: system }, { role: 'user', content: message }], tools: toOpenAiTools(tools), tool_choice: 'required', temperature: 0, max_tokens: maxTokens };
+  let body = nt ? { ...base, ...nt } : base;
   let { r, j } = await postJson(url, authHeaders(p), body, timeoutMs);
+  if (nt && thinkRejected(r, j)) { NO_THINK_BAD.set(`${p.id}|${p.brain_model}`, Date.now()); body = base; ({ r, j } = await postJson(url, authHeaders(p), body, timeoutMs)); }
   if (r.status === 400 && /tool_choice|required/i.test(errText(j, r))) ({ r, j } = await postJson(url, authHeaders(p), { ...body, tool_choice: 'auto' }, timeoutMs));
+  // thinking ate the whole budget (model cannot switch it off) → one retry with more room
+  if (r.ok && j.choices && j.choices[0] && j.choices[0].finish_reason === 'length' && !((j.choices[0].message || {}).tool_calls || []).length) ({ r, j } = await postJson(url, authHeaders(p), { ...body, max_tokens: 2048 }, timeoutMs));
   if (!r.ok) {
     const e = new Error(`${p.label}: ${errText(j, r)}`); e.status = r.status;
     if (r.status === 401 || r.status === 403) e.code = 'AI_KEY';
