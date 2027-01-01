@@ -180,7 +180,7 @@
           ${field(idx, 'stock', 'Opening stock', v.stock, { type: 'number' })}
           ${field(idx, 'rate', 'Bechne ka rate ₹ (optional)', v.rate, { type: 'number' })}
           ${field(idx, 'purchase', 'Kharid rate ₹ (optional)', v.purchase, { type: 'number' })}
-          ${select(idx, 'gst', 'GST', PK.C.GSTS.map((g) => [g, `${g}%`]), v.gst)}
+          ${(PK.client() || {}).gst_enabled ? select(idx, 'gst', 'GST', PK.C.GSTS.map((g) => [g, `${g}%`]), v.gst) : ''}
           ${field(idx, 'hsn', 'HSN (optional)', v.hsn, { max: 8 })}
           ${select(idx, 'wh', 'Godown', S.warehouses.map((w) => [w.id, w.name]), v.wh, { wrap: 'col-span-2' })}
         </div>
