@@ -167,7 +167,12 @@
     f.addEventListener('change', (e) => {
       const t = e.target;
       if (t.dataset.mf === 'pay') { el.querySelector('[data-part]').classList.toggle('hidden', t.value !== 'part'); if (t.value === 'part') setTimeout(() => F('paid').focus(), 30); }
-      if (t.dataset.rf === 'qty' || t.dataset.rf === 'rate') drawRows();
+      if (t.dataset.rf === 'qty' || t.dataset.rf === 'rate') setTimeout(() => {   // redraw after focus has moved, then put the cursor back
+        const a = document.activeElement, ar = a && a.closest && a.closest('[data-r]');
+        const keep = ar && body.contains(ar) && a.dataset.rf ? [Number(ar.dataset.r), a.dataset.rf] : null;
+        drawRows();
+        if (keep) { const x = body.querySelector(`[data-r="${keep[0]}"] [data-rf="${keep[1]}"]`); if (x) x.focus(); }
+      }, 0);
     });
     /* picked from the list */
     f.addEventListener('pk-pick', (e) => {
