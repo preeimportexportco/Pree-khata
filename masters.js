@@ -223,8 +223,94 @@
     };
   }
 
+  /* v58: a name typed on a bill is not in the list → "Naya item?" — similar items first (pick or edit one),
+     then a toggle to add it: name, unit, opening stock (optional), purchase / sale rate (optional).
+     o = { ctx: 'purchase' | 'sale', rate, unit, after(item) } */
+  function askNewItem(typed, o = {}) {
+    const S = PK.state, pur = o.ctx !== 'sale', name0 = String(typed || '').trim();
+    const sims = ((PK.typeaheadRank && name0 ? PK.typeaheadRank('item', name0) : []) || []).map((x) => (S.items || []).find((i) => String(i.id) === String(x.id))).filter(Boolean).slice(0, 6);
+    const units = [...new Set([...(o.unit ? [o.unit] : []), ...PK.C.UNITS, ...(S.items || []).map((i) => i.unit).filter(Boolean)])];
+    const many = (S.warehouses || []).length > 1, G = !!(PK.client() || {}).gst_enabled;
+    const simRow = (it) => `<div class="flex flex-wrap items-center gap-2 p-2.5">
+        <div class="flex-1 min-w-[150px]"><div class="font-semibold leading-tight">${esc(it.name)}</div>
+          <div class="text-xs text-slate-500">${nf(it.stock)} ${esc(it.unit || '')} stock${num(it.purchase_rate) > 0 ? ` · kharid ${rs(it.purchase_rate)}` : ''}${num(it.rate) > 0 ? ` · bikri ${rs(it.rate)}` : ''}${many ? ` · ${esc(PK.whName(it.warehouse_id))}` : ''}</div></div>
+        <button type="button" data-use="${esc(it.id)}" class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100">Yahi hai</button>
+        <button type="button" data-editit="${esc(it.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">✏️ Edit</button></div>`;
+    const m = PK.modal({ title: 'Naya item?', body: `
+      <div class="space-y-4">
+        <p class="text-sm text-slate-600"><b class="text-ink">“${esc(name0)}”</b> aapki item list mein nahi mila.</p>
+        ${sims.length ? `<div><div class="text-sm font-semibold mb-1.5">Milte-julte items — inmein se koi hai?</div>
+          <div class="border border-slate-200 rounded-xl divide-y divide-slate-100">${sims.map(simRow).join('')}</div></div>` : ''}
+        <button type="button" role="switch" aria-checked="false" data-newt class="w-full flex items-center justify-between gap-3 rounded-xl border border-slate-300 p-3 text-left hover:bg-slate-50">
+          <span><span class="block font-semibold">Haan, yeh naya item hai</span><span class="block text-xs text-slate-500">On kariye — naam, unit daal kar list mein add karo</span></span>
+          <span data-track class="relative flex-none w-12 h-7 rounded-full bg-slate-300 transition-colors"><span data-knob class="absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform"></span></span>
+        </button>
+        <form data-nf class="space-y-3 hidden" autocomplete="off">
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Item ka naam</span><input name="name" required maxlength="120" class="${PK.cls.input}" value="${esc(name0)}"></label>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Unit</span><select name="unit" class="${PK.cls.input}">${units.map((x) => `<option>${esc(x)}</option>`).join('')}</select></label>
+            <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Opening stock <span class="font-normal text-slate-400">(optional)</span></span><input name="stock" type="number" min="0" step="any" inputmode="decimal" class="${PK.cls.input}" placeholder="0"></label>
+            <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Kharid rate ₹ <span class="font-normal text-slate-400">(optional)</span></span><input name="prate" type="number" min="0" step="any" inputmode="decimal" class="${PK.cls.input}" value="${pur && num(o.rate) > 0 ? esc(o.rate) : ''}"></label>
+            <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Bechne ka rate ₹ <span class="font-normal text-slate-400">(optional)</span></span><input name="rate" type="number" min="0" step="any" inputmode="decimal" class="${PK.cls.input}" value="${!pur && num(o.rate) > 0 ? esc(o.rate) : ''}"></label>
+            ${many ? `<label class="block col-span-2"><span class="block text-sm font-semibold text-slate-600 mb-1">Warehouse</span><select name="warehouse_id" class="${PK.cls.input}">${S.warehouses.map((w) => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}</select></label>` : ''}
+            ${G ? `<label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">GST %</span><select name="gst_percent" class="${PK.cls.input}">${PK.C.GSTS.map((g) => `<option value="${g}">${g}%</option>`).join('')}</select></label>` : ''}
+          </div>
+          <p class="text-xs text-slate-500">${pur ? 'Purchase save hone par is bill ki qty stock mein apne aap jud jayegi.' : 'Bill save hone par stock apne aap kam hoga.'} HSN baad mein Stock page se daal sakte hain.</p>
+          <p data-nerr class="text-sm text-red-700 hidden" role="alert"></p>
+          <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">Item add karo</button>
+        </form>
+      </div>` });
+    const el = m.el, f = el.querySelector('[data-nf]'), sw = el.querySelector('[data-newt]');
+    if (o.unit && f.elements.unit) f.elements.unit.value = o.unit;
+    if (G && f.elements.gst_percent) f.elements.gst_percent.value = '18';
+    if (many && f.elements.warehouse_id) { const w = (o.warehouseId && String(o.warehouseId)) || (SW.wh !== 'all' ? SW.wh : ''); if (w) f.elements.warehouse_id.value = w; }
+    const setOn = (on) => {
+      sw.setAttribute('aria-checked', String(on));
+      sw.classList.toggle('border-wa', on); sw.classList.toggle('bg-wa-light', on);
+      el.querySelector('[data-track]').classList.toggle('bg-wa', on); el.querySelector('[data-track]').classList.toggle('bg-slate-300', !on);
+      el.querySelector('[data-knob]').classList.toggle('translate-x-5', on);
+      f.classList.toggle('hidden', !on);
+      if (on) setTimeout(() => { const x = f.elements.unit; if (x) x.focus(); }, 30);
+    };
+    setOn(!sims.length);   // nothing similar → the add form is open straight away
+    sw.onclick = () => setOn(sw.getAttribute('aria-checked') !== 'true');
+    const done = (it) => { if (o.after) o.after(it || null); };
+    el.addEventListener('click', (e) => {
+      const u = e.target.closest('[data-use]');
+      if (u) { const it = (S.items || []).find((x) => String(x.id) === u.dataset.use); m.close(); return done(it); }
+      const ed = e.target.closest('[data-editit]');
+      if (ed) {
+        const it = (S.items || []).find((x) => String(x.id) === ed.dataset.editit); if (!it) return;
+        m.close();
+        itemForm(it, () => done((PK.state.items || []).find((x) => String(x.id) === String(it.id)) || it));
+      }
+    });
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const err = el.querySelector('[data-nerr]'), bad = (t) => { err.textContent = t; err.classList.remove('hidden'); };
+      const nm = f.elements.name.value.replace(/\s+/g, ' ').trim();
+      if (!nm) return bad('Item ka naam likhiye');
+      const dup = (S.items || []).find((x) => x.name.trim().toLowerCase() === nm.toLowerCase());
+      if (dup) { m.close(); PK.toast(`${dup.name} pehle se list mein hai — wahi laga diya`); return done(dup); }
+      const stock = num(f.elements.stock.value), prate = num(f.elements.prate.value), rate = num(f.elements.rate.value);
+      if (stock < 0 || prate < 0 || rate < 0) return bad('Minus number nahi chalega');
+      const wh = many && f.elements.warehouse_id ? f.elements.warehouse_id.value : (S.warehouses[0] && S.warehouses[0].id);
+      if (!wh) return bad('Pehle Stock page par ek warehouse banaiye');
+      const row = { client_id: PK.state.clientId, name: nm, warehouse_id: wh, unit: f.elements.unit.value, rate, gst_percent: G && f.elements.gst_percent ? num(f.elements.gst_percent.value) : 0, stock };
+      if (prate > 0) row.purchase_rate = prate;
+      const btn = f.querySelector('button:not([type=button])'); btn.disabled = true; btn.textContent = 'Add ho raha hai…';
+      try {
+        const ins = await PK.db.run(PK.sb.from('items').insert(row).select('id'));
+        const id = ins && ins[0] && ins[0].id;
+        await PK.loadClientData();
+        m.close(); PK.toast(`✅ ${nm} item list mein add ho gaya`);
+        done((PK.state.items || []).find((x) => String(x.id) === String(id)) || (PK.state.items || []).find((x) => x.name.trim().toLowerCase() === nm.toLowerCase()));
+      } catch (x) { btn.disabled = false; btn.textContent = 'Item add karo'; bad((x && x.message) || 'Item add nahi hua'); }
+    };
+  }
+
   /* v13: the History page edits / deletes items with the same forms */
-  PK.itemTools = { edit: (it, after, preset) => itemForm(it, after, preset), remove: (it, after) => deleteItem(it, after), canDelete };
+  PK.itemTools = { edit: (it, after, preset) => itemForm(it, after, preset), remove: (it, after) => deleteItem(it, after), canDelete, ask: (name, o) => askNewItem(name, o) };
 
   function restock(item) {
     const m = PK.modal({ title: `Maal aaya – ${item.name}`, body: `

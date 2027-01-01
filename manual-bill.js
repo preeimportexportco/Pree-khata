@@ -83,8 +83,8 @@
           <label class="block sm:col-span-3"><span class="block text-sm font-semibold text-slate-600 mb-1">Payment</span>
             <select data-mf="pay" class="${PK.cls.input}"><option value="full">Poora mila</option><option value="udhaar">Sab udhaar</option><option value="part">Kuch mila</option></select></label>
         </div>
-        <div data-part class="grid grid-cols-2 sm:grid-cols-4 gap-3 ${D.pay === 'part' ? '' : 'hidden'}">
-          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Kitna mila ${sym()}</span><input data-mf="paid" type="number" min="0" step="any" inputmode="decimal" class="${PK.cls.input}" value="${esc(D.paid)}"></label>
+        <div data-part class="grid grid-cols-2 sm:grid-cols-4 gap-3 ${D.pay === 'udhaar' ? 'hidden' : ''}">
+          <label class="block ${D.pay === 'part' ? '' : 'hidden'}" data-paidbox><span class="block text-sm font-semibold text-slate-600 mb-1">Kitna mila ${sym()}</span><input data-mf="paid" type="number" min="0" step="any" inputmode="decimal" class="${PK.cls.input}" value="${esc(D.paid)}"></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Mode</span><select data-mf="mode" class="${PK.cls.input}"><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="other">Other</option></select></label>
           <div class="col-span-2 self-end text-sm text-slate-600 pb-3" data-part-left></div>
         </div>
@@ -148,7 +148,7 @@
       el.querySelector('[data-inr]').textContent = CNY() ? (num(D.fx) > 0 ? `= ${rs(r2(total * num(D.fx)))} (1 ¥ = ₹${nf(num(D.fx))})` : '₹ rate likhiye') : '';
       el.querySelector('[data-sum]').innerHTML = `<div>${nf(n)} item</div>${G && tax > 0 ? `<div>Taxable ${rs(sub)} · GST ${rs(tax)}</div>` : ''}`;
       const left = el.querySelector('[data-part-left]');
-      if (left) left.textContent = D.pay === 'part' ? `Baaki udhaar: ${money(Math.max(0, r2(total - num(D.paid))))}` : '';
+      if (left) left.textContent = D.pay === 'part' ? `Baaki udhaar: ${money(Math.max(0, r2(total - num(D.paid))))}` : D.pay === 'full' ? `Mila: ${money(total)} · poora` : '';
       const p = partyOf(D.party), info = el.querySelector('[data-party-info]');
       info.innerHTML = p ? `Udhaar abhi ${rs(p.udhaar_balance)}${p.phone ? ` · ${esc(p.phone)}` : ''}` : D.party.trim() ? '<span class="text-amber-700">Nayi party — bill save par add ho jayegi</span>' : '';
       return total;
@@ -187,7 +187,7 @@
     f.addEventListener('change', (e) => {
       const t = e.target;
       if (t.dataset.mf === 'fx') { D.rows.forEach((r) => { const it = itemOf(r.itemId); if (it && !(num(r.rate) > 0)) r.rate = defRate(it); }); saveDraft(); drawRows(); const x = F('fx'); if (x) x.classList.toggle('border-red-400', !(num(D.fx) > 0)); }
-      if (t.dataset.mf === 'pay') { el.querySelector('[data-part]').classList.toggle('hidden', t.value !== 'part'); if (t.value === 'part') setTimeout(() => F('paid').focus(), 30); }
+      if (t.dataset.mf === 'pay') { el.querySelector('[data-part]').classList.toggle('hidden', t.value === 'udhaar'); el.querySelector('[data-paidbox]').classList.toggle('hidden', t.value !== 'part'); drawSum(); if (t.value === 'part') setTimeout(() => F('paid').focus(), 30); }
       if ((t.dataset.rf === 'qty' || t.dataset.rf === 'rate') && t.closest('[data-r]')) updateRow(t.closest('[data-r]'));
     });
     /* picked from the list */
@@ -195,6 +195,7 @@
     f.addEventListener('pk-new', (e) => {
       const tr = e.target.closest('[data-r]'); if (!tr || (e.detail || {}).kind !== 'item' || !PK.itemTools) return;
       const i = Number(tr.dataset.r), r = D.rows[i];
+      if (PK.itemTools.ask) { r.name = e.detail.name || r.name; PK.itemTools.ask(r.name, { ctx: 'sale', rate: r.rate, after: (it) => { if (it) { setItem(i, it); focusRow(i, 'qty'); } else drawRows(); } }); return; }   // v58
       PK.itemTools.edit(null, (it) => { if (it) { setItem(i, it); focusRow(i, 'qty'); } else drawRows(); },
         { name: e.detail.name, rate: num(r.rate) > 0 ? r.rate : '', hint: 'Opening stock kitna hai likhiye — bill save hone par stock apne aap kam hoga.' });
     });
@@ -219,6 +220,7 @@
       if (t.dataset.rf === 'name') {
         if (!String(D.rows[i].name).trim() && D.rows.some((r) => r.itemId)) { if (D.rows.length > 1 && !D.rows[i].itemId) { D.rows.splice(i, 1); saveDraft(); drawRows(); } return submit(false); }   // empty row + Enter = done
         if (resolveItem(i)) return focusRow(i, 'qty');
+        if (PK.itemTools && PK.itemTools.ask) { const r = D.rows[i]; PK.itemTools.ask(r.name, { ctx: 'sale', rate: r.rate, after: (it) => { if (it) { setItem(i, it); focusRow(i, 'qty'); } else drawRows(); } }); return; }   // v58
         return showErr('Item list mein nahi mila — “+ Naya item” se add kariye');
       }
       if (t.dataset.rf === 'qty') return focusRow(i, 'rate');
@@ -303,7 +305,8 @@
       const p = D.partyId ? (PK.state.parties || []).find((x) => String(x.id) === D.partyId) || partyOf(party) : partyOf(party);
       const paid = num(D.paid);
       const payMode = D.pay === 'udhaar' ? 'udhaar' : D.pay === 'part' ? (paid >= total ? 'full' : paid <= 0 ? 'udhaar' : 'due') : 'full';
-      const d = { party: p ? { match: p } : { newName: party }, raw: 'Manual bill', billNo: String(D.billNo || '').trim(), payMode, dueAmt: payMode === 'due' ? r2(total - paid) : null, payHint: D.mode || 'cash',
+      const fullNow = payMode === 'full' && !CNY() && total > 0;   // v58: "Poora mila" is saved as a payment with its mode (Cash / UPI …)
+      const d = { party: p ? { match: p } : { newName: party }, raw: 'Manual bill', billNo: String(D.billNo || '').trim(), payMode: fullNow ? 'due' : payMode, dueAmt: fullNow ? 0 : payMode === 'due' ? r2(total - paid) : null, payHint: D.mode || 'cash',
         lines: rows.map((r) => ({ item: itemOf(r.itemId), qty: num(r.qty), amount: num(r.rate), kindOverride: 'rate', spoken: r.name })) };
       if (d.billNo) {
         const ex = await PK.sb.from('bills').select('invoice_no').eq('client_id', PK.state.clientId).ilike('invoice_no', d.billNo.replace(/[%_\\]/g, (ch) => `\\${ch}`)).limit(1);

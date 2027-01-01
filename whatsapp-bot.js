@@ -227,7 +227,7 @@
       const paidNow = r2(num(data.total) - due);
       const { error: e2 } = await PK.sb.rpc('pk_record_payment', { p_client: String(c.id), p_invoice: data.invoice_no, p_party_name: data.party_name || partyName, p_amount: Math.max(0, paidNow), p_mode: d.payHint || 'cash', p_note: d.raw || null });
       if (e2) throw new Error(`Bill ban gaya (${data.invoice_no}) par payment save nahi hua: ${e2.message}`);
-      writes = 2; data.status = paidNow > 0 ? 'partial' : 'udhaar'; data.paid_now = Math.max(0, paidNow); data.due = due;
+      writes = 2; data.status = due <= 0.005 ? 'paid' : paidNow > 0 ? 'partial' : 'udhaar'; data.paid_now = Math.max(0, paidNow); data.due = due;
     }
     if (pay === 'paid') data.status = 'paid';
     data.handled = pay !== 'pending' || due !== null;
