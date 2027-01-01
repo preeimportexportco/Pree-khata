@@ -73,24 +73,56 @@
   const loadDraft = () => { try { const o = JSON.parse(LS.get(K.draft()) || 'null'); return o && Array.isArray(o.rows) ? o : null; } catch (e) { return null; } };
   const saveDraft = () => { if (D) LS.set(K.draft(), JSON.stringify(D)); };
   const clearDraft = () => LS.del(K.draft());
-  P.dirty = () => !!(D && P.tab() === 'purchase' && (D.editId || String(D.supplier).trim() || D.rows.some((r) => r.itemId || String(r.name).trim())));
 
   const itemOf = (id) => (PK.state.items || []).find((i) => String(i.id) === String(id)) || null;
   const gstShop = () => !!(PK.client() || {}).gst_enabled;
-  const gstOn = () => gstShop() && D.cur === 'INR' && D.gst !== false;
-  const fxOf = () => (D.cur === 'CNY' ? num(D.fx) : 1);
-  const lineCalc = (r) => {
+  const gstOn = (d = D) => gstShop() && d.cur === 'INR' && d.gst !== false;
+  const fxOf = (d = D) => (d.cur === 'CNY' ? num(d.fx) : 1);
+  const lineCalc = (r, d = D) => {
     const it = itemOf(r.itemId), qty = num(r.qty), rate = num(r.rate), taxable = r2(qty * rate);
-    const pct = gstOn() && it ? num(it.gst_percent) : 0, tax = r2((taxable * pct) / 100);
+    const pct = gstOn(d) && it ? num(it.gst_percent) : 0, tax = r2((taxable * pct) / 100);
     return { it, qty, rate, taxable, pct, tax, total: r2(taxable + tax) };
   };
   /** default purchase rate of an item in the bill currency */
-  const defRate = (it) => {
+  const defRate = (it, d = D) => {
     const pr = num(it && it.purchase_rate);
     if (!(pr > 0)) return '';
-    if (D.cur === 'CNY') { const fx = num(D.fx); return fx > 0 ? String(r2(pr / fx)) : ''; }
+    if (d.cur === 'CNY') { const fx = num(d.fx); return fx > 0 ? String(r2(pr / fx)) : ''; }
     return String(r2(pr));
   };
+  /** checks a draft (form or chat card) → { err, field } or { data, total } ready for the database */
+  function checkDraft(d) {
+    const rows = d.rows.filter((r) => r.itemId || String(r.name).trim() || num(r.qty) > 0);
+    const sup = String(d.supplier || '').trim();
+    if (!sup) return { err: 'Supplier ka naam likhiye', field: 'supplier' };
+    if (!rows.length) return { err: 'Kam se kam ek item daaliye', field: 'item' };
+    const bad = rows.find((r) => !itemOf(r.itemId));
+    if (bad) return { err: `“${bad.name}” stock list mein nahi hai — list se chuniye ya “+ Naya item” dabaiye`, field: 'item' };
+    const noQty = rows.find((r) => !(num(r.qty) > 0)); if (noQty) return { err: `${itemOf(noQty.itemId).name} ki qty likhiye`, field: 'qty' };
+    const noRate = rows.find((r) => !(num(r.rate) > 0)); if (noRate) return { err: `${itemOf(noRate.itemId).name} ka rate likhiye`, field: 'rate' };
+    if (d.cur === 'CNY' && !(num(d.fx) > 0)) return { err: '1 ¥ = ₹ kitna — rate likhiye (jaise 12.10)', field: 'fx' };
+    const total = r2(rows.reduce((t, r) => t + lineCalc(r, d).total, 0));
+    const paid = d.editId ? 0 : d.pay === 'paid' ? total : d.pay === 'part' ? num(d.paid) : 0;
+    if (!d.editId && d.pay === 'part' && !(paid > 0)) return { err: 'Kitna diya — amount likhiye', field: 'paid' };
+    if (paid > total + 0.01) return { err: `Diya hua amount bill (${money(total, d.cur)}) se zyada hai`, field: 'paid' };
+    const data = { supplier_name: sup, supplier_bill_no: String(d.billNo || '').trim(), purchase_date: d.date || PK.u.today(), currency: d.cur, fx_rate: d.cur === 'CNY' ? num(d.fx) : 1,
+      gst: gstOn(d), update_cost: d.cost !== false, note: String(d.note || '').trim(), message: d.message || 'Manual purchase',
+      lines: rows.map((r) => ({ item_id: String(r.itemId), qty: num(r.qty), rate: num(r.rate), name: itemOf(r.itemId).name })) };
+    if (!d.editId) { data.paid = r2(paid); data.pay_mode = d.mode || 'cash'; }
+    return { data, total };
+  }
+  /** saves a checked draft → the database result */
+  async function sendDraft(d, data) {
+    const res = d.editId
+      ? await PK.sb.rpc('pk_edit_purchase', { p_client: shop(), p_id: Number(d.editId), p_data: data })
+      : await PK.sb.rpc('pk_create_purchase', { p_client: shop(), p_data: data });
+    if (res.error) throw new Error(/function .* does not exist|schema cache/i.test(res.error.message) ? 'Purchase ka database update abhi baaki hai (v27) — Pree Khata team se kahiye.' : res.error.message);
+    if (d.cur === 'CNY') P.saveFx(d.fx);
+    const r = res.data || {};
+    if (PK.emit) PK.emit('purchase:saved', r);
+    return r;
+  }
+  const savedText = (r, edited) => `✅ Purchase ${r.ref_no || ''} ${edited ? 'update' : 'save'} · ${money(r.total, r.currency)}${r.currency === 'CNY' ? ` (${rs(r.total_inr)})` : ''}${r.status === 'paid' ? ' · Paid' : ` · ${money(r.due, r.currency)} baaki`} · stock badh gaya`;
 
   /* ---------------- the Purchase tab ---------------- */
   let host = null, envRef = {}, list = [], filter = '30', search = '';
@@ -102,9 +134,8 @@
     if (!D.fx) D.fx = P.lastFx();
     const AI = P.aiOn();
     el.innerHTML = `
-      <div data-pkpi class="grid grid-cols-1 sm:grid-cols-3 gap-4"></div>
-      ${AI ? `<section data-pai class="${PK.cls.card} p-4 sm:p-5"></section>` : ''}
-      <section data-pform class="${PK.cls.card} p-4 sm:p-5"></section>
+      <div data-pkpi class="grid grid-cols-3 gap-2 sm:gap-4"></div>
+      ${AI ? `<section data-pai class="${PK.cls.card} overflow-hidden flex flex-col"></section>` : `<section data-pform class="${PK.cls.card} p-4 sm:p-5"></section>`}
       <section class="${PK.cls.card} p-4 sm:p-5">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h2 class="font-head text-lg font-bold">Purchase Bills</h2>
@@ -123,10 +154,10 @@
     el.querySelector('[data-pg="suppliers"]').onclick = () => suppliersModal();
     el.querySelector('[data-pg="paysup"]').onclick = () => payForm(null, null);
     drawKpis();
-    if (AI) drawAI(el.querySelector('[data-pai]'));
-    drawForm();
+    if (AI) drawChat(el.querySelector('[data-pai]')); else drawForm();
     try { await P.loadSuppliers(); } catch (e) { PK.toast(e.message, 'error'); }
     drawKpis();
+    if (AI && chatRedraw) chatRedraw();   // supplier list loaded → card hints
     if (P.missing) { el.querySelector('[data-plist]').innerHTML = `<div class="py-8 text-center text-amber-800 font-semibold">Purchase ka database update abhi baaki hai (v27) — Pree Khata team se kahiye.</div>`; return; }
     drawForm();
     await loadList();
@@ -139,112 +170,271 @@
     const dueInr = r2(sups.reduce((s, x) => s + num(x.due_inr), 0)), dueCny = r2(sups.reduce((s, x) => s + num(x.due_cny), 0));
     const today = list.filter((p) => PK.u.dayKey(p.purchase_date) === PK.u.today());
     const todayInr = r2(today.reduce((s, p) => s + num(p.total_inr), 0));
-    const card = (bg, label, value, sub, act) => `<button type="button" ${act ? `data-pk="${act}"` : ''} class="text-left rounded-2xl p-5 ${bg} border border-white hover:shadow-md transition">
-        <div class="text-sm font-semibold text-slate-600">${label}</div>
-        <div class="font-head font-extrabold mt-3 leading-none whitespace-nowrap" style="font-size:clamp(22px,3vw,30px)">${value}</div>
-        <div class="text-xs text-slate-500 mt-2 truncate">${sub}</div></button>`;
-    box.innerHTML = card('bg-violet-50', "Aaj ki Kharid / Today's Purchase", rs(todayInr), `${nf(today.length)} purchase bill aaj`, '') +
-      card('bg-red-50', 'Supplier ko dena / Payable', dueInr > 0 || !(dueCny > 0) ? rs(dueInr) : yen(dueCny), dueCny > 0 && dueInr > 0 ? `+ ${yen(dueCny)} · ${nf(sups.filter((s) => num(s.due_inr) > 0 || num(s.due_cny) > 0).length)} supplier` : `${nf(sups.filter((s) => num(s.due_inr) > 0 || num(s.due_cny) > 0).length)} supplier ko dena hai`, 'suppliers') +
-      card('bg-emerald-50', 'Suppliers', nf(sups.length), 'List, dues, payment', 'suppliers');
+    const card = (bg, label, value, sub, act) => `<button type="button" ${act ? `data-pk="${act}"` : ''} class="text-left rounded-2xl p-2.5 sm:p-4 ${bg} border border-white hover:shadow-md transition min-w-0">
+        <div class="text-[11px] sm:text-sm font-semibold text-slate-600 leading-tight truncate">${label}</div>
+        <div class="font-head font-extrabold mt-1 sm:mt-2 leading-none whitespace-nowrap truncate text-base sm:text-2xl">${value}</div>
+        <div class="text-[10px] sm:text-xs text-slate-500 mt-1 truncate">${sub}</div></button>`;
+    const nDue = sups.filter((s) => num(s.due_inr) > 0 || num(s.due_cny) > 0).length;
+    box.innerHTML = card('bg-violet-50', 'Aaj ki Kharid', rs(todayInr), `${nf(today.length)} bill aaj`, '') +
+      card('bg-red-50', 'Supplier ko dena', dueInr > 0 || !(dueCny > 0) ? rs(dueInr) : yen(dueCny), dueCny > 0 && dueInr > 0 ? `+ ${yen(dueCny)}` : `${nf(nDue)} supplier`, 'suppliers') +
+      card('bg-emerald-50', 'Suppliers', nf(sups.length), 'List · dues · pay', 'suppliers');
     box.querySelectorAll('[data-pk="suppliers"]').forEach((b) => (b.onclick = () => suppliersModal()));
   }
 
-  /* ---------------- AI box: speak / type → AI fills the form ---------------- */
-  function drawAI(box) {
+  /* ---------------- AI side: a chat — speak / type, the AI answers with a purchase card ---------------- */
+  const chatKey = () => `pk.pchat.${uid()}.${shop()}`;
+  let chat = null, chatRedraw = null;
+  const loadChat = () => {
+    try { const o = JSON.parse(LS.get(chatKey()) || 'null'); if (o && Array.isArray(o.list) && Date.now() - o.at < 3 * 24 * 3600 * 1000) return o.list.map((m) => (m.status === 'saving' ? { ...m, status: 'pending' } : m)); } catch (e) { /* ignore */ }
+    return null;
+  };
+  const saveChat = () => { if (chat) LS.set(chatKey(), JSON.stringify({ at: Date.now(), list: chat.slice(-40) })); };
+  const hello = () => ({ from: 'bot', time: hhmm(), text: 'Namaste! 🛒 Kharid ka bill bolkar ya likhkar bataiye — supplier, maal, qty, rate (₹ ya ¥ yuan).\nJaise: “Guangzhou Trading se 500 piece bottle 3.5 yuan, rate 12.10, payment baaki”.\nMain card banaunga — check karke ✅ Save dabaiye.' });
+  const hhmm = () => new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  const pendingCard = () => { if (!chat) return -1; for (let i = chat.length - 1; i >= 0; i--) if (chat[i].kind === 'card' && chat[i].status === 'pending') return i; return -1; };
+  P.dirty = () => P.tab() === 'purchase' && (P.aiOn() ? pendingCard() >= 0 : !!(D && (D.editId || String(D.supplier).trim() || D.rows.some((r) => r.itemId || String(r.name).trim()))));
+
+  function drawChat(box) {
     if (!box) return;
+    chat = chat && chat._shop === shop() ? chat : Object.assign(loadChat() || [hello()], { _shop: shop() });
+    if (!chat.length) chat.push(hello());
     box.innerHTML = `
-      <div class="flex items-center gap-3 mb-3">
+      <div class="px-4 py-3 border-b border-slate-100 flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl bg-violet-50 text-violet-700 grid place-items-center text-lg" aria-hidden="true">🤖</div>
-        <div class="flex-1"><h2 class="font-head text-lg font-bold leading-tight">AI Kharid — bolo ya likho</h2>
-          <div class="text-xs text-slate-500">AI neeche ka form bhar dega · check karke Save dabaiye</div></div>
+        <div class="flex-1 min-w-0"><div class="font-head font-bold leading-tight">AI Kharid Chat</div><div class="text-xs text-slate-500 truncate">Bolo ya likho — AI purchase card banayega</div></div>
+        <button type="button" data-cclear class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200">Chat saaf</button>
       </div>
-      <div class="flex items-end gap-2">
-        <textarea data-ait rows="2" autocomplete="off" class="flex-1 min-h-[52px] max-h-40 py-3 px-4 rounded-2xl border border-slate-300 text-base leading-6 bg-white resize-none focus:outline-none focus:ring-2 focus:ring-violet-300 focus:border-violet-400"
-          placeholder="Jaise: Guangzhou Trading se 500 piece bottle 3.5 yuan, rate 12.10, abhi payment baaki">${esc(D.message || '')}</textarea>
-        <button type="button" data-aimic aria-label="Bolkar likho" class="w-12 h-12 rounded-full grid place-items-center flex-none bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">
+      <div data-cmsgs class="chatbg h-[58vh] min-h-[340px] max-h-[640px] overflow-y-auto p-3 space-y-2" aria-live="polite"></div>
+      <div class="border-t border-slate-100 bg-white px-3 pt-2 pb-1 flex gap-2 overflow-x-auto">${['Sharma Traders se 20 carton bottle 450 ka liya, payment baaki', 'Guangzhou se 1000 piece cap 0.8 yuan rate 12.1', 'Gupta ji se 10 bori cement 360, 2000 de diye'].map((t) => `<button type="button" data-cex class="flex-none text-xs font-semibold rounded-full px-3 py-1.5 border border-violet-200 bg-violet-50 text-violet-800 whitespace-nowrap hover:bg-violet-100">${esc(t)}</button>`).join('')}</div>
+      <div data-crec class="hidden px-3 pt-2"></div>
+      <form data-cform class="flex items-end gap-1.5 sm:gap-2 p-3">
+        <textarea data-cin rows="1" autocomplete="off" enterkeyhint="send" aria-label="Message" class="flex-1 min-h-[48px] max-h-36 py-3 px-4 rounded-3xl border border-slate-300 text-base leading-6 bg-white resize-none focus:outline-none focus:ring-2 focus:ring-violet-300 focus:border-violet-400" placeholder="Bolo ya likho: supplier, maal, qty, rate…"></textarea>
+        <button type="button" data-cmic aria-label="Bolkar bhejo" class="w-12 h-12 rounded-full grid place-items-center flex-none bg-white border border-slate-300 text-slate-700 hover:bg-slate-50">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-        <button type="button" data-aigo aria-label="AI se form bharo" class="h-12 px-4 rounded-full bg-violet-600 text-white font-bold flex-none hover:bg-violet-700">Bharo ➤</button>
-      </div>
-      <div data-airec class="hidden mt-2"></div>
-      <div class="flex gap-2 overflow-x-auto mt-2 pb-1">${['Sharma Traders se 20 carton bottle 450 ka liya, payment baaki', 'Guangzhou se 1000 piece cap 0.8 yuan rate 12.1', 'Gupta ji se 10 bori cement 360, 2000 de diye'].map((t) => `<button type="button" data-aiex class="text-xs font-semibold rounded-full px-3 py-1.5 border border-violet-200 bg-violet-50 text-violet-800 whitespace-nowrap hover:bg-violet-100">${esc(t)}</button>`).join('')}</div>
-      <p data-aimsg class="text-sm mt-2 hidden" role="status" aria-live="polite"></p>`;
-    const ta = box.querySelector('[data-ait]'), msg = box.querySelector('[data-aimsg]'), go = box.querySelector('[data-aigo]');
-    const say = (t, tone = 'info') => { msg.textContent = t || ''; msg.className = `text-sm mt-2 ${t ? '' : 'hidden'} ${tone === 'error' ? 'text-red-700 font-semibold' : tone === 'ok' ? 'text-emerald-700 font-semibold' : 'text-slate-600'}`; };
-    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); run(); } });
-    box.querySelectorAll('[data-aiex]').forEach((b) => (b.onclick = () => { ta.value = b.textContent; ta.focus(); }));
-    go.onclick = () => run();
+        <button type="submit" data-csend aria-label="Bhejo" class="w-12 h-12 rounded-full bg-violet-600 text-white grid place-items-center flex-none hover:bg-violet-700">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+      </form>`;
+    const msgs = box.querySelector('[data-cmsgs]'), form = box.querySelector('[data-cform]'), inp = box.querySelector('[data-cin]');
+    const fit = () => { inp.style.height = 'auto'; inp.style.height = `${Math.min(inp.scrollHeight, 144)}px`; };
+    inp.addEventListener('input', fit);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+    form.addEventListener('submit', (e) => { e.preventDefault(); send(); });
+    box.querySelectorAll('[data-cex]').forEach((b) => (b.onclick = () => { inp.value = b.textContent; fit(); inp.focus(); }));
+    box.querySelector('[data-cclear]').onclick = async () => {
+      if (pendingCard() >= 0 && !(await PK.confirm({ title: 'Chat saaf karein?', html: 'Bina save kiya purchase card bhi hat jayega.', okLabel: 'Haan, saaf karo', danger: false }))) return;
+      chat = Object.assign([hello()], { _shop: shop() }); saveChat(); draw();
+    };
+    const push = (m) => { chat.push({ time: hhmm(), ...m }); saveChat(); draw(); };
+
+    /* ---- drawing ---- */
+    function draw() {
+      msgs.innerHTML = chat.map((m, i) => `
+        <div class="flex ${m.from === 'me' ? 'justify-end' : 'justify-start'}">
+          <div class="max-w-[94%] rounded-2xl px-3 py-2 shadow-sm ${m.from === 'me' ? 'bg-violet-600 text-white rounded-tr-md' : 'bg-white rounded-tl-md'}">
+            ${m.kind === 'card' ? cardHTML(m, i) : m.kind === 'typing' ? '<p class="text-sm text-slate-500 inline-flex items-center gap-1.5"><span class="pk-dots"><i></i><i></i><i></i></span>Samajh raha hoon…</p>' : `<p class="text-[15px] whitespace-pre-wrap">${esc(m.text)}</p>`}
+            <div class="text-[11px] ${m.from === 'me' ? 'text-violet-100' : 'text-slate-400'} text-right mt-0.5">${esc(m.time || '')}</div>
+          </div></div>`).join('');
+      msgs.scrollTop = msgs.scrollHeight;
+    }
+    const chip = (attrs, label, on, tone = 'violet') => `<button type="button" ${attrs} class="text-xs font-semibold rounded-full px-2.5 py-1 border ${on ? (tone === 'green' ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-violet-300 bg-violet-50 text-violet-800') : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}">${on ? '● ' : ''}${label}</button>`;
+    function cardHTML(m, i) {
+      const d = m.d;
+      if (m.status === 'done') return `<div class="text-[15px] space-y-1.5 min-w-[240px]"><div class="font-semibold text-emerald-700">${esc(m.result || 'Save ho gaya')}</div>
+        <div class="text-sm text-slate-600">${esc(d.supplier)} · ${d.rows.filter((r) => r.itemId).map((r) => `${nf(num(r.qty))} × ${esc((itemOf(r.itemId) || {}).name || r.name)}`).join(', ')}</div>
+        ${m.pid ? `<div class="flex gap-1.5 pt-1"><button type="button" data-cprint="${m.pid}" class="${PK.cls.btnSm} bg-blue-50 text-wa-dark">🖨 Print</button></div>` : ''}</div>`;
+      if (m.status === 'cancelled') return `<p class="text-sm text-slate-500">Purchase card cancel kiya (${esc(d.supplier || '—')}) <button type="button" data-cundo="${i}" class="${PK.cls.btnSm} ml-1 bg-amber-50 border border-amber-300 text-amber-800">↩ Wapas lao</button></p>`;
+      const sup = supplierOf(d.supplier), G = gstOn(d), fx = fxOf(d);
+      let sub = 0, tax = 0;
+      const lines = d.rows.map((r, li) => {
+        const L = lineCalc(r, d);
+        if (!L.it) {
+          const cands = (((PK.typeahead && PK.typeahead.rank('item', r.name)) || []).slice(0, 3));
+          return `<div class="rounded-xl bg-amber-50 border border-amber-200 p-2 text-sm space-y-1.5">
+            <div><b>“${esc(r.name)}”</b> ${nf(num(r.qty))} — ${cands.length ? 'kaunsa item?' : 'stock list mein nahi hai'}</div>
+            <div class="flex flex-wrap gap-1.5">${cands.map((x) => chip(`data-cpick="${i}-${li}" data-iid="${esc(x.id)}"`, esc(x.name), false)).join('')}
+              ${chip(`data-cnew="${i}-${li}"`, '+ Naya item add karo', true, 'green')}${chip(`data-cdrop="${i}-${li}"`, '✕ Hatao', false)}</div></div>`;
+        }
+        sub += L.taxable; tax += L.tax;
+        return `<div class="text-sm py-1.5 border-b border-slate-100 last:border-0" data-cl="${i}-${li}">
+          <div class="flex flex-wrap items-center gap-1.5"><span class="font-semibold">${esc(L.it.name)}</span>
+            <input data-cqty="${i}-${li}" type="number" min="0" step="any" inputmode="decimal" aria-label="${esc(L.it.name)} qty" class="w-16 h-8 px-1.5 border border-slate-300 rounded-md text-sm font-semibold bg-white" value="${esc(r.qty)}"><span class="text-xs text-slate-500">${esc(L.it.unit || '')} ×</span>
+            <span class="text-xs font-bold">${sym(d.cur)}</span><input data-crate="${i}-${li}" type="number" min="0" step="any" inputmode="decimal" aria-label="${esc(L.it.name)} rate" placeholder="rate?" class="w-20 h-8 px-1.5 border ${num(r.rate) > 0 ? 'border-slate-300' : 'border-red-500 ring-2 ring-red-100'} rounded-md text-sm font-semibold bg-white" value="${esc(r.rate)}">
+            <b class="ml-auto whitespace-nowrap" data-camt="${i}-${li}">${money(L.total, d.cur)}</b>
+            <button type="button" data-cdrop="${i}-${li}" class="w-7 h-7 rounded-full text-red-600 hover:bg-red-50" aria-label="${esc(L.it.name)} hatao">✕</button></div>
+          <div class="text-[11px] text-slate-500">stock ${nf(L.it.stock)} → ${nf(r2(num(L.it.stock) + L.qty))}${G ? ` · GST ${nf(L.pct)}%` : ''}${num(L.it.purchase_rate) > 0 ? ` · pichhla kharid ${rs(L.it.purchase_rate)}` : ''}</div></div>`;
+      }).join('');
+      const total = r2(sub + tax), chk = checkDraft(d);
+      return `<div class="text-[15px] space-y-2 min-w-[250px]" data-card="${i}">
+        <div class="text-[11px] font-bold text-violet-600">🛒 PURCHASE · AI se samjha</div>
+        <div class="text-sm"><span class="text-slate-500">Supplier:</span> <b>${esc(d.supplier || '—')}</b> ${sup ? (dueText(sup) ? `<span class="text-xs text-slate-500">(pehle se dena ${esc(dueText(sup))})</span>` : '') : d.supplier ? '<span class="text-xs text-amber-700">(naya — save par add hoga)</span>' : ''}
+          ${chip(`data-csup="${i}"`, 'badlo', false)}</div>
+        ${d.billNo ? `<div class="text-xs text-slate-500">Supplier bill: <b class="font-mono">${esc(d.billNo)}</b></div>` : ''}
+        <div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Currency:</span>${chip(`data-ccur="${i}" data-v="INR"`, '₹', d.cur === 'INR')}${chip(`data-ccur="${i}" data-v="CNY"`, '¥ Yuan', d.cur === 'CNY')}
+          ${d.cur === 'CNY' ? `<span class="text-slate-500 ml-1">1 ¥ = ₹</span><input data-cfx="${i}" type="number" min="0" step="any" inputmode="decimal" aria-label="1 yuan kitne rupaye" class="w-20 h-8 px-1.5 border ${fx > 0 ? 'border-slate-300' : 'border-red-500 ring-2 ring-red-100'} rounded-md text-sm font-semibold bg-white" value="${esc(d.fx)}" placeholder="12.10">` : ''}</div>
+        <div>${lines}</div>
+        <div class="flex justify-between font-bold border-t border-slate-200 pt-1"><span>Kul / Total</span><span data-ctot="${i}">${money(total, d.cur)}${d.cur === 'CNY' && fx > 0 ? ` <span class="text-xs font-semibold text-slate-500">(${rs(r2(total * fx))})</span>` : ''}</span></div>
+        <div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-slate-500">Payment:</span>
+          ${chip(`data-cpay="${i}" data-v="paid"`, 'Poora diya', d.pay === 'paid', 'green')}${chip(`data-cpay="${i}" data-v="unpaid"`, 'Sab baaki', d.pay === 'unpaid')}${chip(`data-cpay="${i}" data-v="part"`, 'Kuch diya', d.pay === 'part')}
+          ${d.pay === 'part' ? `<input data-cpaid="${i}" type="number" min="0" step="any" inputmode="decimal" aria-label="Kitna diya" class="w-24 h-8 px-1.5 border border-slate-300 rounded-md text-sm font-semibold bg-white" value="${esc(d.paid)}" placeholder="${sym(d.cur)} kitna">` : ''}</div>
+        ${m.status === 'saving' ? '<p class="text-sm text-slate-500">Save ho raha hai…</p>' : `
+        <div class="grid grid-cols-3 gap-1.5 pt-1">
+          <button type="button" data-csave="${i}" ${chk.err ? 'disabled' : ''} class="${PK.cls.btn} !px-1 min-h-[42px] text-[13px] bg-wa text-white hover:bg-wa-dark disabled:opacity-50">✅ Save</button>
+          <button type="button" data-cform="${i}" class="${PK.cls.btn} !px-1 min-h-[42px] text-[13px] bg-white border border-slate-300">✏️ Form</button>
+          <button type="button" data-cno="${i}" class="${PK.cls.btn} !px-1 min-h-[42px] text-[13px] bg-white border border-slate-300">✕ Cancel</button></div>
+        <div data-cerr="${i}" class="text-[11px] font-semibold text-amber-700 ${chk.err ? '' : 'hidden'}">⚠ ${esc(chk.err || '')}</div>
+        <div class="text-[11px] text-slate-500">“Haan” / “save” likhkar bhi save kar sakte hain</div>`}
+      </div>`;
+    }
+    /* totals of one card updated in place while typing (boxes are not redrawn — cursor stays) */
+    function updateCard(i) {
+      const m = chat[i]; if (!m || !m.d) return;
+      const d = m.d; let sub = 0, tax = 0;
+      d.rows.forEach((r, li) => { const L = lineCalc(r, d); if (!L.it) return; sub += L.taxable; tax += L.tax; const a = msgs.querySelector(`[data-camt="${i}-${li}"]`); if (a) a.textContent = money(L.total, d.cur);
+        const rt = msgs.querySelector(`[data-crate="${i}-${li}"]`); if (rt) { rt.classList.toggle('border-red-500', !(num(r.rate) > 0)); rt.classList.toggle('ring-2', !(num(r.rate) > 0)); } });
+      const total = r2(sub + tax), fx = fxOf(d), t = msgs.querySelector(`[data-ctot="${i}"]`);
+      if (t) t.innerHTML = `${money(total, d.cur)}${d.cur === 'CNY' && fx > 0 ? ` <span class="text-xs font-semibold text-slate-500">(${rs(r2(total * fx))})</span>` : ''}`;
+      const chk = checkDraft(d), sb = msgs.querySelector(`[data-csave="${i}"]`), er = msgs.querySelector(`[data-cerr="${i}"]`);
+      if (sb) sb.disabled = !!chk.err;
+      if (er) { er.textContent = chk.err ? `⚠ ${chk.err}` : ''; er.classList.toggle('hidden', !chk.err); }
+    }
+    msgs.addEventListener('input', (e) => {
+      const t = e.target, key = t.dataset.cqty || t.dataset.crate;
+      if (key) { const [i, li] = key.split('-').map(Number); const r = chat[i] && chat[i].d.rows[li]; if (!r) return; if (t.dataset.cqty) r.qty = t.value; else r.rate = t.value; saveChat(); updateCard(i); return; }
+      if (t.dataset.cfx !== undefined) { const i = Number(t.dataset.cfx), d = chat[i].d; d.fx = t.value; P.saveFx(t.value); d.rows.forEach((r) => { const it = itemOf(r.itemId); if (it && !(num(r.rate) > 0)) r.rate = defRate(it, d); }); saveChat(); updateCard(i); return; }
+      if (t.dataset.cpaid !== undefined) { const i = Number(t.dataset.cpaid); chat[i].d.paid = t.value; saveChat(); updateCard(i); }
+    });
+    msgs.addEventListener('change', (e) => { if (e.target.dataset.cfx !== undefined) { saveChat(); draw(); } });
+    msgs.addEventListener('click', async (e) => {
+      const at = (attr) => { const b = e.target.closest(`[${attr}]`); return b ? b : null; };
+      let b;
+      if ((b = at('data-cprint'))) return printPurchase(b.dataset.cprint);
+      if ((b = at('data-cundo'))) { const m = chat[Number(b.dataset.cundo)]; if (m) { m.status = 'pending'; saveChat(); draw(); } return; }
+      if ((b = at('data-csave'))) return saveCard(Number(b.dataset.csave));
+      if ((b = at('data-cno'))) { const m = chat[Number(b.dataset.cno)]; if (m) { m.status = 'cancelled'; push({ from: 'bot', text: 'Theek hai, purchase card cancel kar diya. Galti se hua ho to “↩ Wapas lao” dabaiye.' }); } return; }
+      if ((b = at('data-cform'))) return toForm(Number(b.dataset.cform));
+      const card = (k) => { const [i, li] = String(k).split('-').map(Number); return { i, li, m: chat[i] }; };
+      if ((b = at('data-cdrop'))) { const { i, li, m } = card(b.dataset.cdrop); if (m && m.status === 'pending') { m.d.rows.splice(li, 1); if (!m.d.rows.length) m.d.rows.push(blankRow()); saveChat(); draw(); } return; }
+      if ((b = at('data-cpick'))) { const { li, m } = card(b.dataset.cpick); const it = itemOf(b.dataset.iid); if (m && it) { const r = m.d.rows[li]; r.itemId = String(it.id); r.name = it.name; if (!(num(r.rate) > 0)) r.rate = defRate(it, m.d); saveChat(); draw(); } return; }
+      if ((b = at('data-cnew'))) {
+        const { li, m } = card(b.dataset.cnew); if (!m || !PK.itemTools) return;
+        const want = String(m.d.rows[li].name || '').trim().toLowerCase();
+        PK.itemTools.edit(null, () => {
+          const items = (PK.state.items || []).slice().sort((x, y) => String(y.created_at || '').localeCompare(String(x.created_at || '')) || Number(y.id) - Number(x.id));
+          const it = items.find((x) => x.name.trim().toLowerCase() === want) || items[0];
+          if (it) { const r = m.d.rows[li]; r.itemId = String(it.id); r.name = it.name; if (!(num(r.rate) > 0)) r.rate = defRate(it, m.d); }
+          saveChat(); draw();
+        });
+        return;
+      }
+      if ((b = at('data-ccur'))) { const i = Number(b.dataset.ccur), d = chat[i].d; if (d.cur === b.dataset.v) return; d.cur = b.dataset.v; if (d.cur === 'CNY' && !num(d.fx)) d.fx = P.lastFx(); d.rows.forEach((r) => { const it = itemOf(r.itemId); if (it) r.rate = defRate(it, d); }); saveChat(); draw(); return; }
+      if ((b = at('data-cpay'))) { const i = Number(b.dataset.cpay); chat[i].d.pay = b.dataset.v; saveChat(); draw(); if (b.dataset.v === 'part') setTimeout(() => { const x = msgs.querySelector(`[data-cpaid="${i}"]`); if (x) x.focus(); }, 30); return; }
+      if ((b = at('data-csup'))) {
+        const i = Number(b.dataset.csup), d = chat[i].d;
+        const mm = PK.modal({ title: 'Supplier chuniye', body: `<form class="space-y-3" autocomplete="off"><div class="relative" data-ta-host><input name="s" data-ta="supplier" class="${PK.cls.input}" value="${esc(d.supplier)}" placeholder="Naam likhiye — list aayegi"></div><button class="${PK.cls.btn} w-full bg-wa text-white">OK</button></form>` });
+        const f = mm.el.querySelector('form');
+        const done = () => { const v = f.elements.s.value.trim(); if (!v) return; const ex = supplierOf(v); d.supplier = ex ? ex.name : v; mm.close(); saveChat(); draw(); };
+        f.onsubmit = (ev) => { ev.preventDefault(); done(); }; f.addEventListener('pk-pick', done);
+      }
+    });
+
+    /* ---- actions ---- */
+    async function saveCard(i) {
+      const m = chat[i]; if (!m || m.status !== 'pending') return;
+      const chk = checkDraft(m.d);
+      if (chk.err) { updateCard(i); PK.toast(chk.err, 'warn'); return; }
+      m.status = 'saving'; draw();
+      try {
+        const r = await sendDraft(m.d, chk.data);
+        m.status = 'done'; m.pid = r.id; m.result = savedText(r, false);
+        push({ from: 'bot', text: 'Stock badh gaya 👍 Agla purchase boliye ya likhiye.' });
+        refresh();
+      } catch (x) { m.status = 'pending'; saveChat(); draw(); push({ from: 'bot', text: `❌ Save nahi hua: ${x.message || x}` }); }
+    }
+    function toForm(i) {
+      const m = chat[i]; if (!m) return;
+      D = { ...blank(), ...JSON.parse(JSON.stringify(m.d)), shop: shop(), editId: null };
+      saveDraft(); m.status = 'cancelled'; saveChat();
+      P.setAi(false); PK.toast('Card Manual form mein khul gaya — wahan badlaav karke Save kariye'); PK.show('bot');
+    }
     let busy = false;
-    async function run(textIn) {
-      const text = String(textIn ?? ta.value).trim();
-      if (!text) { say('Pehle boliye ya likhiye — supplier, maal, qty, rate', 'error'); ta.focus(); return; }
-      if (busy) return; busy = true; go.disabled = true; go.textContent = 'Samajh raha…'; say('');
+    async function send(textIn) {
+      const text = String(textIn ?? inp.value).trim(); if (!text || busy) return;
+      inp.value = ''; fit();
+      push({ from: 'me', text });
+      const pc = pendingCard();
+      if (pc >= 0 && /^(haan|haa|ha|han|hanji|yes|ok|okay|save|save karo|theek|thik|pakka|kar do|kardo|done|1)\b[\s.!]*$/i.test(text)) return saveCard(pc);
+      if (pc >= 0 && /^(nahi|nahin|na|no|cancel|mat karo|rehne do|2)\b[\s.!]*$/i.test(text)) { chat[pc].status = 'cancelled'; push({ from: 'bot', text: 'Theek hai, purchase card cancel kar diya.' }); return; }
+      busy = true;
+      const typing = { from: 'bot', kind: 'typing' }; chat.push(typing); draw();
       try {
         const r = await Promise.race([PK.api('ai-chat', { message: text, client_id: shop(), history: [], purpose: 'purchase' }),
-          new Promise((_, rej) => setTimeout(() => rej(new Error('AI ne time par jawab nahi diya — dobara try kariye ya form khud bhariye')), 25000))]);
+          new Promise((_, rej) => setTimeout(() => rej(new Error('AI ne time par jawab nahi diya — dobara bhejiye ya Manual switch use kariye')), 25000))]);
         const calls = Array.isArray(r.calls) ? r.calls : [];
         const call = calls.find((x) => x.name === 'create_purchase');
-        if (!call) { const rep = calls.find((x) => x.name === 'reply'); say(rep && rep.args && rep.args.text ? rep.args.text : 'Samajh nahi aaya — supplier, maal, qty aur rate boliye.', 'error'); return; }
-        const n = fillFromAI(call.args || {}, text);
-        ta.value = '';
-        drawForm();
-        say(`✅ AI ne form bhar diya — ${n.ok} item mile${n.miss ? `, ${n.miss} item list mein nahi (peele box — list se chuniye ya “+ Naya item”)` : ''}. Check karke Save dabaiye.`, n.miss ? 'info' : 'ok');
-        const f = host.querySelector('[data-pform]'); if (f && f.scrollIntoView) f.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        chat.splice(chat.indexOf(typing), 1);
+        if (!call) { const rep = calls.find((x) => x.name === 'reply'); push({ from: 'bot', text: rep && rep.args && rep.args.text ? rep.args.text : 'Samajh nahi aaya — supplier, maal, qty aur rate boliye.' }); return; }
+        if (pc >= 0) chat[pc].status = 'cancelled';           // a new purchase replaces the unsaved card
+        const d = draftFromAI(call.args || {}, text);
+        push({ from: 'bot', kind: 'card', status: 'pending', d });
       } catch (e) {
+        const i0 = chat.indexOf(typing); if (i0 >= 0) chat.splice(i0, 1);
         const off = ['WALLET_EMPTY', 'NO_AI', 'AI_OFF_CLIENT', 'AI_KEY'].includes(e.code) || e.status === 501 || e.status === 402;
-        say(off ? `${e.message} — neeche ka form khud bhar sakte hain (Manual).` : e.message, 'error');
-      } finally { busy = false; go.disabled = false; go.textContent = 'Bharo ➤'; }
+        push({ from: 'bot', text: off ? `${e.message}\nTab tak upar switch se Manual par jaakar form bhariye.` : `❌ ${e.message}` });
+      } finally { busy = false; }
     }
-    /* mic: ● timer · 🗑 · ■ (text box mein) · ➤ (seedha bharo) */
-    const micBtn = box.querySelector('[data-aimic]'), recBox = box.querySelector('[data-airec]');
+
+    /* ---- mic: ● timer · 🗑 · ■ (text box mein) · ➤ (seedha bhejo) ---- */
+    const micBtn = box.querySelector('[data-cmic]'), recBox = box.querySelector('[data-crec]');
     let rec = null, chunks = [], stream = null, t0 = 0, tick = null, sendAfter = false, cancelled = false;
     const stopAll = () => { clearInterval(tick); tick = null; if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; recBox.classList.add('hidden'); recBox.innerHTML = ''; micBtn.disabled = false; };
     const drawRec = () => {
-      const s = Math.floor((Date.now() - t0) / 1000);
+      const sec = Math.floor((Date.now() - t0) / 1000);
       recBox.classList.remove('hidden');
       recBox.innerHTML = `<div class="flex items-center gap-2 rounded-2xl bg-red-50 border border-red-200 p-2">
-        <span class="w-3 h-3 rounded-full bg-red-600 animate-pulse" aria-hidden="true"></span><b class="font-mono text-red-700 min-w-[44px]">${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}</b>
+        <span class="w-3 h-3 rounded-full bg-red-600 animate-pulse" aria-hidden="true"></span><b class="font-mono text-red-700 min-w-[44px]">${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}</b>
         <span class="flex-1 text-sm text-slate-600">Bol rahe hain…</span>
         <button type="button" data-rc="trash" class="w-10 h-10 rounded-full bg-white border border-slate-300" aria-label="Recording delete karo">🗑</button>
-        <button type="button" data-rc="stop" class="h-10 px-3 rounded-full bg-white border border-slate-300 font-semibold text-sm" aria-label="Rok kar text likho">■ Likho</button>
-        <button type="button" data-rc="send" class="w-10 h-10 rounded-full bg-violet-600 text-white font-bold" aria-label="Rok kar seedha form bharo">➤</button></div>`;
+        <button type="button" data-rc="stop" class="h-10 px-3 rounded-full bg-white border border-slate-300 font-semibold text-sm" aria-label="Rok kar text box mein likho">■ Likho</button>
+        <button type="button" data-rc="send" class="w-10 h-10 rounded-full bg-violet-600 text-white font-bold" aria-label="Rok kar seedha bhejo">➤</button></div>`;
     };
     recBox.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-rc]'); if (!b || !rec) return;
-      cancelled = b.dataset.rc === 'trash'; sendAfter = b.dataset.rc === 'send';
+      const rb = e.target.closest('[data-rc]'); if (!rb || !rec) return;
+      cancelled = rb.dataset.rc === 'trash'; sendAfter = rb.dataset.rc === 'send';
       try { rec.stop(); } catch (x) { stopAll(); }
     });
     micBtn.onclick = async () => {
       if (rec) return;
-      if (!navigator.mediaDevices || !window.MediaRecorder) return say('Is browser mein mic recording nahi hai — likhkar bhejiye', 'error');
-      if (!envRef.transcribe) return say('Voice abhi tayyar nahi — page dobara kholiye', 'error');
+      if (!navigator.mediaDevices || !window.MediaRecorder) return push({ from: 'bot', text: 'Is browser mein mic recording nahi hai — likhkar bhejiye.' });
+      if (!envRef.transcribe) return push({ from: 'bot', text: 'Voice abhi tayyar nahi — page dobara kholiye.' });
       try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-      catch (e) { return say('Mic ki permission nahi mili — browser settings mein mic allow kariye', 'error'); }
+      catch (e) { return push({ from: 'bot', text: 'Mic ki permission nahi mili — browser settings mein mic allow kariye.' }); }
       chunks = []; cancelled = false; sendAfter = false;
-      try { rec = new MediaRecorder(stream); } catch (e) { stopAll(); return say('Mic shuru nahi hua', 'error'); }
+      try { rec = new MediaRecorder(stream); } catch (e) { stopAll(); return push({ from: 'bot', text: 'Mic shuru nahi hua.' }); }
       rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
       rec.onstop = async () => {
         const took = Date.now() - t0, blob = new Blob(chunks, { type: (rec && rec.mimeType) || 'audio/webm' });
         rec = null; stopAll();
-        if (cancelled) { say('🗑 Recording delete kar di'); return; }
-        if (took < 600 || !blob.size) { say('Recording bahut chhoti thi — dobara boliye', 'error'); return; }
-        say('Sun raha hoon…');
+        if (cancelled) { PK.toast('🗑 Recording delete kar di'); return; }
+        if (took < 600 || !blob.size) { PK.toast('Recording bahut chhoti thi — dobara boliye', 'warn'); return; }
+        const typing = { from: 'bot', kind: 'typing' }; chat.push(typing); draw();
         try {
           const r = await envRef.transcribe(blob, took);
+          chat.splice(chat.indexOf(typing), 1); draw();
           const t = String((r && r.text) || '').trim();
-          if (!t) { say('Aawaz samajh nahi aayi — dobara boliye', 'error'); return; }
-          ta.value = (ta.value.trim() ? `${ta.value.trim()} ` : '') + t;
-          if (sendAfter) run(); else { say('Text check karke “Bharo ➤” dabaiye'); ta.focus(); }
-        } catch (e) { say(e.message || 'Voice nahi chali', 'error'); }
+          if (!t) { push({ from: 'bot', text: 'Aawaz samajh nahi aayi — dobara boliye.' }); return; }
+          if (sendAfter) send(t); else { inp.value = (inp.value.trim() ? `${inp.value.trim()} ` : '') + t; fit(); inp.focus(); }
+        } catch (e) { const i0 = chat.indexOf(typing); if (i0 >= 0) chat.splice(i0, 1); push({ from: 'bot', text: `❌ ${e.message || 'Voice nahi chali'}` }); }
       };
       t0 = Date.now(); rec.start(250); micBtn.disabled = true; drawRec(); tick = setInterval(drawRec, 500);
       setTimeout(() => { if (rec && Date.now() - t0 > 119000) { sendAfter = false; try { rec.stop(); } catch (x) { /* ignore */ } } }, 120000);
     };
+    chatRedraw = draw;
     stopRecNow = () => { if (rec) { cancelled = true; try { rec.stop(); } catch (e) { /* ignore */ } } stopAll(); };   // (PK.onLeave keeps one handler — the chat's — so not used here)
+    draw();
   }
-  /** AI result → the draft. Returns { ok, miss } item counts. */
-  function fillFromAI(a, text) {
-    const base = D.editId ? D : { ...blank(), shop: shop(), fx: D.fx || P.lastFx() };
-    const d = { ...base };
+  /** AI result → a new purchase draft (for a chat card) */
+  function draftFromAI(a, text) {
+    const d = { ...blank(), shop: shop() };
     if (a.supplier_name) {
       const ex = supplierOf(a.supplier_name);
       const best = ex || ((PK.typeahead && PK.typeahead.rank('supplier', a.supplier_name)) || []).find((x) => x.r <= 1);
@@ -252,28 +442,25 @@
     }
     if (a.supplier_bill_no) d.billNo = a.supplier_bill_no;
     d.cur = a.currency === 'CNY' ? 'CNY' : /\b(yuan|yuwan|rmb|cny)\b|¥|युआन/i.test(text) ? 'CNY' : 'INR';
-    if (d.cur === 'CNY' && num(a.fx_rate) > 0) d.fx = String(num(a.fx_rate));
-    const rows = []; let ok = 0, miss = 0;
+    d.fx = d.cur === 'CNY' && num(a.fx_rate) > 0 ? String(num(a.fx_rate)) : P.lastFx();
+    const rows = [];
     for (const l of a.items || []) {
       const name = String(l.item_name || '').trim(); if (!name) continue;
       const exact = (PK.state.items || []).find((i) => i.name.trim().toLowerCase() === name.toLowerCase());
-      const best = exact || (((PK.typeahead && PK.typeahead.rank('item', name)) || []).find((x) => x.r <= 2) || null);
+      const best = exact || (((PK.typeahead && PK.typeahead.rank('item', name)) || []).find((x) => x.r <= 1) || null);
       const it = best ? itemOf(best.id) : null;
       const qty = num(l.qty) > 0 ? num(l.qty) : 1;
       let rate = num(l.rate) > 0 ? num(l.rate) : num(l.line_total) > 0 ? r2(num(l.line_total) / qty) : 0;
-      D = d; if (!(rate > 0) && it) rate = num(defRate(it));
+      if (!(rate > 0) && it) rate = num(defRate(it, d));
       rows.push({ itemId: it ? String(it.id) : '', name: it ? it.name : name, qty: String(qty), rate: rate > 0 ? String(rate) : '' });
-      if (it) ok++; else miss++;
     }
     d.rows = rows.length ? rows : [blankRow()];
-    if (!d.editId) {
-      if (a.payment_mode === 'paid') d.pay = 'paid';
-      else if (a.payment_mode === 'unpaid') d.pay = 'unpaid';
-      else if (a.payment_mode === 'partial') { d.pay = 'part'; d.paid = num(a.amount_paid) > 0 ? String(num(a.amount_paid)) : ''; }
-    }
+    if (a.payment_mode === 'paid') d.pay = 'paid';
+    else if (a.payment_mode === 'unpaid') d.pay = 'unpaid';
+    else if (a.payment_mode === 'partial') { d.pay = 'part'; d.paid = num(a.amount_paid) > 0 ? String(num(a.amount_paid)) : ''; }
+    else d.pay = 'unpaid';
     d.message = text.slice(0, 480);
-    D = d; saveDraft();
-    return { ok, miss };
+    return d;
   }
 
   /* ---------------- the purchase form (Manual, and what AI fills) ---------------- */
@@ -494,36 +681,16 @@
       if (busy) return;
       showErr('');
       D.rows.forEach((r, i) => resolveItem(i));
-      const rows = D.rows.filter((r) => r.itemId || String(r.name).trim() || num(r.qty) > 0);
-      const sup = String(D.supplier || '').trim();
-      if (!sup) { showErr('Supplier ka naam likhiye'); F('supplier').focus(); return; }
-      if (!rows.length) { showErr('Kam se kam ek item daaliye'); focusRow(0, 'name'); return; }
-      const bad = rows.find((r) => !itemOf(r.itemId));
-      if (bad) { showErr(`“${bad.name}” stock list mein nahi hai — list se chuniye ya “+ Naya item” dabaiye`); return; }
-      const noQty = rows.find((r) => !(num(r.qty) > 0)); if (noQty) { showErr(`${itemOf(noQty.itemId).name} ki qty likhiye`); return; }
-      const noRate = rows.find((r) => !(num(r.rate) > 0)); if (noRate) { showErr(`${itemOf(noRate.itemId).name} ka rate likhiye`); return; }
-      if (D.cur === 'CNY' && !(num(D.fx) > 0)) { showErr('1 ¥ = ₹ kitna — rate likhiye (jaise 12.10)'); F('fx').focus(); return; }
-      const total = r2(rows.reduce((s, r) => s + lineCalc(r).total, 0));
-      const paid = D.editId ? 0 : D.pay === 'paid' ? total : D.pay === 'part' ? num(D.paid) : 0;
-      if (!D.editId && D.pay === 'part' && !(paid > 0)) { showErr('Kitna diya — amount likhiye'); F('paid').focus(); return; }
-      if (paid > total + 0.01) { showErr(`Diya hua amount bill (${money(total, D.cur)}) se zyada hai`); return; }
-      const data = { supplier_name: sup, supplier_bill_no: String(D.billNo || '').trim(), purchase_date: D.date || PK.u.today(), currency: D.cur, fx_rate: D.cur === 'CNY' ? num(D.fx) : 1,
-        gst: gstOn(), update_cost: D.cost !== false, note: String(D.note || '').trim(), message: D.message || (P.aiOn() ? '' : 'Manual purchase'),
-        lines: rows.map((r) => ({ item_id: String(r.itemId), qty: num(r.qty), rate: num(r.rate), name: itemOf(r.itemId).name })) };
-      if (!D.editId) { data.paid = r2(paid); data.pay_mode = D.mode || 'cash'; }
+      const chk = checkDraft(D);
+      if (chk.err) { showErr(chk.err); const fx = chk.field === 'item' || chk.field === 'qty' || chk.field === 'rate' ? null : F(chk.field); if (fx) fx.focus(); else if (chk.field === 'item') focusRow(0, 'name'); return; }
+      const data = chk.data;
       busy = true;
       const sb = el.querySelector('[data-psave]'); sb.disabled = true; sb.textContent = 'Save ho raha hai…';
       try {
-        const res = D.editId
-          ? await PK.sb.rpc('pk_edit_purchase', { p_client: shop(), p_id: Number(D.editId), p_data: data })
-          : await PK.sb.rpc('pk_create_purchase', { p_client: shop(), p_data: data });
-        if (res.error) throw new Error(/function .* does not exist|schema cache/i.test(res.error.message) ? 'Purchase ka database update abhi baaki hai (v27) — Pree Khata team se kahiye.' : res.error.message);
-        const r = res.data || {};
-        if (D.cur === 'CNY') P.saveFx(D.fx);
-        PK.toast(`✅ Purchase ${r.ref_no || ''} ${D.editId ? 'update' : 'save'} · ${money(r.total, r.currency)}${r.currency === 'CNY' ? ` (${rs(r.total_inr)})` : ''}${r.status === 'paid' ? ' · Paid' : ` · ${money(r.due, r.currency)} baaki`} · stock badh gaya`);
+        const r = await sendDraft(D, data);
+        PK.toast(savedText(r, !!D.editId));
         D = { ...blank(), shop: shop() }; clearDraft();
         drawForm();
-        PK.emit && PK.emit('purchase:saved', r);
         await refresh();
         if (print && r.id) printPurchase(r.id);
         setTimeout(() => { const x = host && host.querySelector('[data-f="supplier"]'); if (x) x.focus(); }, 60);
@@ -578,14 +745,17 @@
   }
   async function startEdit(p) {
     if (!p) return;
-    if (P.dirty() && !D.editId && !(await PK.confirm({ title: 'Form mein likha hat jayega', html: 'Abhi ke form mein likha sab hat kar ye purchase edit ke liye khulega.', okLabel: 'Theek hai', danger: false }))) return;
+    const formDirty = !!(D && !D.editId && (String(D.supplier).trim() || D.rows.some((r) => r.itemId || String(r.name).trim())));
+    if (formDirty && !(await PK.confirm({ title: 'Form mein likha hat jayega', html: 'Abhi ke form mein likha sab hat kar ye purchase edit ke liye khulega.', okLabel: 'Theek hai', danger: false }))) return;
     const gst = (p.purchase_lines || []).some((l) => num(l.gst_amount) > 0) || !gstShop();
     D = { ...blank(), shop: shop(), editId: String(p.id), editRef: p.ref_no, editPaid: num(p.paid), supplier: p.supplier_name, billNo: p.supplier_bill_no || '', date: PK.u.dayKey(p.purchase_date),
       cur: p.currency, fx: p.currency === 'CNY' ? String(num(p.fx_rate)) : P.lastFx(), gst: p.currency === 'INR' ? gst : true, cost: true, note: p.note || '', message: p.message || '',
       rows: (p.purchase_lines || []).sort((a, b) => Number(a.id) - Number(b.id)).map((l) => { const it = (PK.state.items || []).find((i) => String(i.id) === String(l.item_ref)) || (PK.state.items || []).find((i) => i.name === l.item_name); return { itemId: it ? String(it.id) : '', name: it ? it.name : l.item_name, qty: String(num(l.qty)), rate: String(num(l.rate)) }; }) };
     if (!D.rows.length) D.rows = [blankRow()];
-    saveDraft(); drawForm();
-    const f = host.querySelector('[data-pform]'); if (f && f.scrollIntoView) f.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    saveDraft();
+    if (P.aiOn() || !host.querySelector('[data-pform]')) { P.setAi(false); PK.toast(`${p.ref_no} edit ke liye Manual form khula`); await PK.show('bot'); }
+    else drawForm();
+    const f = host && host.querySelector('[data-pform]'); if (f && f.scrollIntoView) f.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   async function removePurchase(p) {
     if (!p) return;
@@ -594,7 +764,7 @@
     if (!ok) return;
     const { error } = await PK.sb.rpc('pk_delete_purchase', { p_client: shop(), p_id: Number(p.id) });
     if (error) { PK.toast(error.message, 'error'); return; }
-    if (D && String(D.editId) === String(p.id)) { D = { ...blank(), shop: shop() }; clearDraft(); drawForm(); }
+    if (D && String(D.editId) === String(p.id)) { D = { ...blank(), shop: shop() }; clearDraft(); if (host && host.querySelector('[data-pform]')) drawForm(); }
     PK.toast(`Purchase ${p.ref_no} delete ho gaya · stock kam kar diya`);
     await refresh();
   }
