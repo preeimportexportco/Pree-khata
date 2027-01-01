@@ -309,7 +309,7 @@
     msgs.addEventListener('click', async (e) => {
       const at = (attr) => { const b = e.target.closest(`[${attr}]`); return b ? b : null; };
       let b;
-      if ((b = at('data-cprint'))) return printPurchase(b.dataset.cprint);
+      if ((b = at('data-cprint'))) return printPurchase(b.dataset.cprint, { print: true });
       if ((b = at('data-cundo'))) { const m = chat[Number(b.dataset.cundo)]; if (m) { m.status = 'pending'; saveChat(); draw(); } return; }
       if ((b = at('data-csave'))) return saveCard(Number(b.dataset.csave));
       if ((b = at('data-cno'))) { const m = chat[Number(b.dataset.cno)]; if (m) { m.status = 'cancelled'; push({ from: 'bot', text: 'Theek hai, purchase card cancel kar diya. Galti se hua ho to “↩ Wapas lao” dabaiye.' }); } return; }
@@ -713,7 +713,7 @@
         D = { ...blank(), shop: shop() }; clearDraft();
         drawForm();
         await refresh();
-        if (print && r.id) printPurchase(r.id);
+        if (print && r.id) printPurchase(r.id, { print: true });
         setTimeout(() => { const x = host && host.querySelector('[data-f="supplier"]'); if (x) x.focus(); }, 60);
       } catch (x) {
         showErr(x.message || String(x)); sb.disabled = false; sb.textContent = D.editId ? 'Changes save karo' : 'Save Purchase';
@@ -747,7 +747,7 @@
     box.innerHTML = `<div class="text-xs text-slate-500 mb-2">${nf(rows.length)} bill · kul ${rs(sumInr)}</div><table class="w-full"><thead><tr class="border-b border-slate-200">
       <th class="${PK.cls.th}">No.</th><th class="${PK.cls.th}">Supplier</th><th class="${PK.cls.th}">Items</th><th class="${PK.cls.th} text-right">Total</th><th class="${PK.cls.th}">Status</th><th class="${PK.cls.th}">By</th><th></th></tr></thead>
       <tbody>${rows.map((p) => { const [tone, label] = stateOf(p); const lines = p.purchase_lines || []; return `<tr class="border-b border-slate-100 align-top">
-        <td class="${PK.cls.td} whitespace-nowrap"><div class="font-mono text-xs font-semibold">${esc(p.ref_no)}</div><div class="text-xs text-slate-500">${esc(PK.u.fmtDate(p.purchase_date))}</div>${p.supplier_bill_no ? `<div class="text-[11px] text-slate-500">Bill ${esc(p.supplier_bill_no)}</div>` : ''}</td>
+        <td class="${PK.cls.td} whitespace-nowrap"><button type="button" data-pview="${p.id}" class="font-mono text-xs font-semibold text-wa-dark underline">${esc(p.ref_no)}</button><div class="text-xs text-slate-500">${esc(PK.u.fmtDate(p.purchase_date))}</div>${p.supplier_bill_no ? `<div class="text-[11px] text-slate-500">Bill ${esc(p.supplier_bill_no)}</div>` : ''}</td>
         <td class="${PK.cls.td} font-semibold">${esc(p.supplier_name)}</td>
         <td class="${PK.cls.td} text-slate-600">${lines.map((l) => `${esc(nf(l.qty))}${l.unit ? ' ' + esc(l.unit) : ''} × ${esc(l.item_name)}`).join('<br>')}</td>
         <td class="${PK.cls.td} text-right font-bold whitespace-nowrap">${money(p.total, p.currency)}${p.currency === 'CNY' ? `<div class="text-[11px] font-semibold text-slate-500">${rs(p.total_inr)} @ ${nf(p.fx_rate)}</div>` : ''}</td>
@@ -755,12 +755,14 @@
         <td class="${PK.cls.td} text-xs whitespace-nowrap">${esc(p.created_by_name || '—')}</td>
         <td class="${PK.cls.td} text-right"><div class="flex justify-end gap-1.5">
           ${p.payment_status !== 'paid' ? `<button type="button" data-ppay="${p.id}" class="${PK.cls.btnSm} bg-emerald-50 text-emerald-700 hover:bg-emerald-100">Pay</button>` : ''}
+          <button type="button" data-pview="${p.id}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Dekho</button>
           <button type="button" data-pprint="${p.id}" class="${PK.cls.btnSm} bg-blue-50 text-wa-dark hover:bg-blue-100">Print</button>
           ${canE ? `<button type="button" data-pedit="${p.id}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button>` : ''}
           ${canD ? `<button type="button" data-pdel="${p.id}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100">Delete</button>` : ''}</div></td></tr>`; }).join('')}</tbody></table>`;
     const byId = (id) => list.find((p) => String(p.id) === String(id));
     box.querySelectorAll('[data-ppay]').forEach((b) => (b.onclick = () => payForm(null, byId(b.dataset.ppay))));
-    box.querySelectorAll('[data-pprint]').forEach((b) => (b.onclick = () => printPurchase(b.dataset.pprint)));
+    box.querySelectorAll('[data-pprint]').forEach((b) => (b.onclick = () => printPurchase(b.dataset.pprint, { print: true })));
+    box.querySelectorAll('[data-pview]').forEach((b) => (b.onclick = () => printPurchase(b.dataset.pview)));
     box.querySelectorAll('[data-pedit]').forEach((b) => (b.onclick = () => startEdit(byId(b.dataset.pedit))));
     box.querySelectorAll('[data-pdel]').forEach((b) => (b.onclick = () => removePurchase(byId(b.dataset.pdel))));
   }
@@ -904,8 +906,11 @@
   }
 
   /* ---------------- print ---------------- */
-  async function printPurchase(id) {
-    const { data, error } = await PK.sb.from('purchases').select('*, purchase_lines(*)').eq('client_id', shop()).eq('id', Number(id)).maybeSingle();
+  /** v59: opens the full purchase bill (items, payments with mode, who made it) · o.print = open the print dialog too */
+  async function printPurchase(id, o = {}) {
+    const [{ data, error }, pq] = await Promise.all([PK.sb.from('purchases').select('*, purchase_lines(*)').eq('client_id', shop()).eq('id', Number(id)).maybeSingle(),
+      PK.sb.from('supplier_payments').select('amount,currency,mode,note,created_at,created_by_name').eq('client_id', shop()).eq('purchase_id', Number(id)).order('created_at')]);
+    const pays = (pq && !pq.error && pq.data) || [];
     if (error || !data) { PK.toast(error ? error.message : 'Purchase bill nahi mila', 'error'); return; }
     const p = data, c = PK.client() || {}, lines = (p.purchase_lines || []).sort((a, b) => Number(a.id) - Number(b.id));
     const s = (PK.state.suppliers || []).find((x) => String(x.id) === String(p.supplier_id));
@@ -939,6 +944,8 @@
         </div>
         <div class="mt-4 text-sm"><span class="text-slate-500">Entry by:</span> <b>${esc(p.created_by_name || '—')}</b>${p.edited_by_name ? ` · <span class="text-slate-500">Edited by</span> <b>${esc(p.edited_by_name)}</b>` : ''}</div>
         ${p.note ? `<div class="mt-1 text-xs text-slate-500">Note: ${esc(p.note)}</div>` : ''}
+        ${pays.length ? `<div class="mt-3 text-sm"><div class="font-semibold mb-1">Supplier ko payment</div>${pays.map((y) => `<div class="flex justify-between gap-2 border-t border-slate-100 py-1"><span>${esc(PK.u.fmtDate(y.created_at))} · <b>${esc(String(y.mode || 'cash').toUpperCase())}</b>${y.created_by_name ? ` · ${esc(y.created_by_name)}` : ''}${y.note ? ` · <span class="text-slate-500">${esc(y.note)}</span>` : ''}</span><b class="text-emerald-700 whitespace-nowrap">${money(y.amount, y.currency || p.currency)}</b></div>`).join('')}
+          <div class="flex justify-between gap-2 border-t border-slate-300 pt-1 font-semibold"><span>Baaki</span><span class="${num(p.total) - num(p.paid) > 0.004 ? 'text-red-700' : 'text-emerald-700'}">${money(Math.max(0, r2(num(p.total) - num(p.paid))), p.currency)}</span></div></div>` : ''}
       </div>
       <div class="flex flex-wrap gap-2 mt-4 no-print">
         <button type="button" data-print class="${PK.cls.btn} bg-ink text-white hover:bg-slate-700">Print</button>
@@ -956,7 +963,8 @@
       if (navigator.share) { try { await navigator.share({ text: share }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
       window.open(`https://wa.me/?text=${encodeURIComponent(share)}`, '_blank', 'noopener');
     };
-    setTimeout(() => { try { window.print(); } catch (e) { /* print not available */ } }, 350);
+    if (o.print) setTimeout(() => { try { window.print(); } catch (e) { /* print not available */ } }, 350);
   }
-  P.print = printPurchase;
+  P.print = (id) => printPurchase(id, { print: true });
+  P.view = (id) => printPurchase(id);
 })(window.PK);

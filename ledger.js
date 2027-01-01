@@ -40,13 +40,13 @@
     const paidOn = new Map();
     for (const y of pays) if (y.invoice_no) paidOn.set(y.invoice_no, r2((paidOn.get(y.invoice_no) || 0) + num(y.amount)));
     for (const g of inv.values()) {
-      out.push({ at: g.at, ord: 0, kind: 'bill', text: `Bill ${g.invoice_no || ''}`, sub: g.items.join(', '), dr: r2(g.total), cr: 0 });
+      out.push({ at: g.at, ord: 0, kind: 'bill', inv: g.invoice_no, text: `Bill ${g.invoice_no || ''}`, sub: g.items.join(', '), dr: r2(g.total), cr: 0 });
       /* v58: money taken with the bill ("Poora mila") that has no payment entry → show it, so the balance stays right */
       const paid = g.status === 'paid' && !(g.paidAmt > 0) ? r2(g.total) : g.paidAmt;
       const miss = r2(paid - (paidOn.get(g.invoice_no) || 0));
-      if (g.status !== 'pending' && miss > 0.01) out.push({ at: g.at, ord: 1, kind: 'pay', text: 'Payment mila · bill ke saath', sub: g.invoice_no ? `bill ${g.invoice_no}` : '', dr: 0, cr: miss });
+      if (g.status !== 'pending' && miss > 0.01) out.push({ at: g.at, ord: 1, kind: 'pay', inv: g.invoice_no, text: 'Payment mila · bill ke saath', sub: g.invoice_no ? `bill ${g.invoice_no}` : '', dr: 0, cr: miss });
     }
-    for (const y of pays) out.push({ at: y.created_at, ord: 1, kind: 'pay', text: `Payment mila · ${String(y.mode || 'cash').toUpperCase()}`, sub: [y.invoice_no ? `bill ${y.invoice_no}` : '', y.note || ''].filter(Boolean).join(' · '), dr: 0, cr: r2(num(y.amount)) });
+    for (const y of pays) out.push({ at: y.created_at, ord: 1, kind: 'pay', inv: y.invoice_no, text: `Payment mila · ${String(y.mode || 'cash').toUpperCase()}`, sub: [y.invoice_no ? `bill ${y.invoice_no}` : '', y.note || ''].filter(Boolean).join(' · '), dr: 0, cr: r2(num(y.amount)) });
     for (const u of (adds.error ? [] : adds.data || [])) out.push({ at: u.created_at, ord: 0, kind: 'add', text: 'Udhaar joda', sub: u.note || '', dr: r2(num(u.amount)), cr: 0 });
     out.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.ord - y.ord));
     // opening at "from" = today's balance − everything that happened since "from"
@@ -58,6 +58,11 @@
     const closing = shown.length ? shown[shown.length - 1].bal : opening;
     return { opening, closing, rows: shown, now: num(p.udhaar_balance), logMissing: !!adds.error };
   }
+
+  /* v59: a bill in the ledger opens the full bill */
+  const linv = (e) => (e.inv ? `<button type="button" data-linv="${esc(e.inv)}" class="text-left underline decoration-dotted underline-offset-2 hover:text-wa-dark">${esc(e.text)}</button>` : esc(e.text));
+  function bindInv(box, c) { box.querySelectorAll('[data-linv]').forEach((b) => (b.onclick = () => PK.showBill && PK.showBill({ client_id: c.id, invoice_no: b.dataset.linv }))); }
+  PK.ledgerBindInv = bindInv;
 
   function statementText(c, p, D) {
     const lines = D.rows.map((e) => `${fmt(e.at)} · ${e.text}${e.sub && e.kind === 'bill' ? ` (${e.sub})` : ''}${e.dr ? ` · +${rs(e.dr)}` : ''}${e.cr ? ` · −${rs(e.cr)}` : ''} · bal ${rs(e.bal)}`);
@@ -125,7 +130,7 @@
         ${D.logMissing ? '<p class="text-xs text-amber-700">“Udhaar jodo” wali entries alag se nahi dikh rahi (database upgrade v24 baaki) — woh opening mein jud gayi hain.</p>' : ''}
         <div class="sm:hidden divide-y divide-slate-100 border-y border-slate-200">
           <div class="flex justify-between py-2 bg-slate-50 px-1"><span class="text-sm"><b>Opening</b> · ${esc(day(L.from))}</span><b class="${tone(D.opening)}">${rs(D.opening)}</b></div>
-          ${D.rows.map((e) => `<div class="flex justify-between gap-3 py-2 px-1"><div class="min-w-0"><div class="text-sm font-semibold ${e.kind === 'pay' ? 'text-emerald-700' : e.kind === 'add' ? 'text-amber-700' : ''}">${esc(e.text)}</div>
+          ${D.rows.map((e) => `<div class="flex justify-between gap-3 py-2 px-1"><div class="min-w-0"><div class="text-sm font-semibold ${e.kind === 'pay' ? 'text-emerald-700' : e.kind === 'add' ? 'text-amber-700' : ''}">${linv(e)}</div>
               <div class="text-[11px] text-slate-500">${esc(fmt(e.at))}${e.sub ? ` · ${esc(e.sub)}` : ''}</div></div>
             <div class="text-right whitespace-nowrap"><div class="text-sm font-semibold ${e.cr ? 'text-emerald-700' : ''}">${e.dr ? `+${rs(e.dr)}` : `−${rs(e.cr)}`}</div><div class="text-[11px] ${tone(e.bal)}">bal ${rs(e.bal)}</div></div></div>`).join('')}
           ${D.rows.length ? '' : '<p class="text-sm text-slate-500 py-4 text-center">Is samay mein koi entry nahi.</p>'}
@@ -136,7 +141,7 @@
           <tbody>
             <tr class="border-b border-slate-100 bg-slate-50"><td class="${PK.cls.td}">${esc(day(L.from))}</td><td class="${PK.cls.td}"><b>Opening balance</b></td><td class="${PK.cls.td}"></td><td class="${PK.cls.td}"></td><td class="${PK.cls.td} text-right font-bold ${tone(D.opening)}">${rs(D.opening)}</td></tr>
             ${D.rows.map((e) => `<tr class="border-b border-slate-100"><td class="${PK.cls.td} whitespace-nowrap">${esc(fmt(e.at))}</td>
-              <td class="${PK.cls.td}"><span class="${e.kind === 'pay' ? 'text-emerald-700' : e.kind === 'add' ? 'text-amber-700' : ''} font-semibold">${esc(e.text)}</span>${e.sub ? `<div class="text-[11px] text-slate-500">${esc(e.sub)}</div>` : ''}</td>
+              <td class="${PK.cls.td}"><span class="${e.kind === 'pay' ? 'text-emerald-700' : e.kind === 'add' ? 'text-amber-700' : ''} font-semibold">${linv(e)}</span>${e.sub ? `<div class="text-[11px] text-slate-500">${esc(e.sub)}</div>` : ''}</td>
               <td class="${PK.cls.td} text-right whitespace-nowrap">${e.dr ? rs(e.dr) : ''}</td><td class="${PK.cls.td} text-right whitespace-nowrap text-emerald-700">${e.cr ? rs(e.cr) : ''}</td>
               <td class="${PK.cls.td} text-right whitespace-nowrap font-semibold ${tone(e.bal)}">${rs(e.bal)}</td></tr>`).join('')}
             ${D.rows.length ? '' : `<tr><td colspan="5" class="${PK.cls.td} text-center text-slate-500 py-6">Is samay mein koi entry nahi.</td></tr>`}
@@ -145,6 +150,7 @@
         </table></div>
       </div>`;
     const back = box.querySelector('[data-lback]'); if (back) back.onclick = () => { L.party = null; partyTab(body, c); };
+    bindInv(box, c);
     PK.share.bind(box, 'pled', {
       phone, text: () => statementText(c, p, D), print: () => printLedger(c, p, D),
       pdf: () => ({ title: `Party ledger: ${p.name}`, fileName: `khata-${p.name}-${L.from}-${L.to}`, subtitle: `${day(L.from)} – ${day(L.to)}${p.phone ? ` · ${p.phone}` : ''}`,
@@ -239,7 +245,7 @@
           ${P.length ? `<tfoot><tr class="border-t-2 border-slate-800 font-bold"><td class="${PK.cls.td}" colspan="4">Total</td><td class="${PK.cls.td} text-right">${rs(T.total)}</td><td class="${PK.cls.td} text-right">${rs(T.paid)}</td><td class="${PK.cls.td} text-right">${rs(T.due)}</td><td></td></tr></tfoot>` : ''}
         </table></div>
       </div>`;
-    box.querySelectorAll('[data-pv]').forEach((b) => (b.onclick = () => PK.purchase && PK.purchase.print && PK.purchase.print(b.dataset.pv)));
+    box.querySelectorAll('[data-pv]').forEach((b) => (b.onclick = () => PK.purchase && (PK.purchase.view || PK.purchase.print)(b.dataset.pv)));
     const text = () => `*${c.business_name || ''}*\nPurchase register · ${day(L.from)} – ${day(L.to)}\n\n${P.map((p) => `${day(p.purchase_date)} · ${p.ref_no} · ${p.supplier_name} · ${mon(p.total, p.currency)}${num(p.total) - num(p.paid) > 0.004 ? ` (baaki ${mon(r2(num(p.total) - num(p.paid)), p.currency)})` : ''}\n   ${p.purchase_lines.map((l) => lineTxt(l, p.currency)).join(', ')}`).join('\n')}\n\n*Kul kharid: ${rs(T.total)}* · Diya ${rs(T.paid)} · Baaki ${rs(T.due)}`;
     PK.share.bind(box, 'preg', {
       text,
@@ -288,7 +294,7 @@
         </div>
         ${P.some((x) => x.currency !== 'INR') ? '<p class="text-xs text-slate-500">Purane ¥ bills is khata mein nahi gine (unka hisaab Purchase tab mein hai).</p>' : ''}
       </div>`;
-    box.querySelectorAll('[data-pv]').forEach((b) => (b.onclick = () => PK.purchase && PK.purchase.print && PK.purchase.print(b.dataset.pv)));
+    box.querySelectorAll('[data-pv]').forEach((b) => (b.onclick = () => PK.purchase && (PK.purchase.view || PK.purchase.print)(b.dataset.pv)));
     const text = () => `*${c.business_name || ''}*\nSupplier khata: ${sup.name}\n${day(L.from)} se ${day(L.to)}\n\nOpening: ${rs(opening)}\n${rows.map((e) => `${fmt(e.at)} · ${e.text}${e.kind === 'pur' && e.sub ? ` (${e.sub})` : ''} · ${e.cr ? `+${rs(e.cr)}` : `−${rs(e.dr)}`} · baaki ${rs(e.bal)}`).join('\n')}\n\n*Dena baaki: ${rs(closing)}*`;
     PK.share.bind(box, 'sled', {
       phone: sup.phone, text,

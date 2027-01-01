@@ -64,8 +64,13 @@
       root.querySelectorAll('[data-whedit]').forEach((b) => (b.onclick = () => warehouseForm(whById(b.dataset.whedit))));
       root.querySelectorAll('[data-whdel]').forEach((b) => (b.onclick = () => deleteWarehouse(whById(b.dataset.whdel))));
 
-      const hist = await buyHistory();   // v57: which supplier each item came from
-      const rows = S.items.filter((i) => SW.wh === 'all' || String(i.warehouse_id) === SW.wh).map((i) => { const h = hist.get(String(i.id)) || []; return { ...i, wh: PK.whName(i.warehouse_id), value: r2(num(i.stock) * num(i.rate)), _rowCls: num(i.stock) < PK.C.LOW_STOCK ? 'bg-red-50' : '', _h: h, sup: h[0] ? h[0].supplier : '' }; });
+      const hist = await moveHistory();   // v59: kharid (purchase bills) + bikri (sale bills) per item
+      const rows = S.items.filter((i) => SW.wh === 'all' || String(i.warehouse_id) === SW.wh).map((i) => {
+        const h = hist.buy.get(String(i.id)) || [], sl = hist.sell.get(String(i.id)) || [];
+        const cost = num(i.purchase_rate) > 0 ? num(i.purchase_rate) : num(i.rate);   // v59: stock value at kharid rate (sale rate if none)
+        return { ...i, wh: PK.whName(i.warehouse_id), value: r2(num(i.stock) * cost), _rowCls: num(i.stock) < PK.C.LOW_STOCK ? 'bg-red-50' : '', _h: h, _s: sl, sup: h[0] ? h[0].who : '',
+          inQ: r2(h.reduce((t, x) => t + x.qty, 0)), outQ: r2(sl.reduce((t, x) => t + x.qty, 0)) };
+      });
       dataTable($('#sw-table'), {
         id: 'sw', rows, csvName: `stock-${PK.u.today()}.csv`, empty: 'Koi item nahi. "+ Add New Item" dabaiye.',
         cols: [
@@ -74,9 +79,11 @@
           money('rate', 'Rate'), { key: 'gst_percent', label: 'GST', num: true, fmt: (v) => `${num(v)}%`, sortVal: (r) => num(r.gst_percent) },
           { key: 'stock', label: 'Stock', num: true, sortVal: (r) => num(r.stock), html: (r) => `<b class="${num(r.stock) < PK.C.LOW_STOCK ? 'text-red-700' : ''}">${nf(r.stock)}</b>${num(r.stock) < PK.C.LOW_STOCK ? ' ' + PK.badge('red', 'Kam hai') : ''}`, csv: (r) => num(r.stock) },
           money('value', 'Value'),
-          { key: 'sup', label: 'Kharid / Supplier', text: (r) => r.sup, csv: (r) => (r._h[0] ? `${r._h[0].supplier} @ ${r._h[0].rate} on ${r._h[0].date}` : ''),
-            html: (r) => (r._h.length ? `<button data-hist="${esc(r.id)}" class="text-left"><b class="text-sm">${esc(r._h[0].supplier)}</b><div class="text-[11px] text-slate-500 whitespace-nowrap">${rs(r._h[0].rate)} · ${esc(PK.u.fmtDate(`${r._h[0].date}T00:00:00`).split(',')[0])}${r._h.length > 1 ? ` · +${nf(r._h.length - 1)} aur` : ''}</div></button>`
-              : num(r.purchase_rate) > 0 ? `<span class="text-[11px] text-slate-500">kharid ${rs(r.purchase_rate)}</span>` : '<span class="text-[11px] text-slate-400">—</span>') },
+          { key: 'sup', label: 'Kharid (aaya) / Bikri (gaya)', text: (r) => `${r.sup} ${r._s[0] ? r._s[0].who : ''}`, sortVal: (r) => r.inQ,
+            csv: (r) => `Kharid ${r.inQ}${r._h[0] ? ` (last ${r._h[0].who} @ ${r._h[0].rate})` : ''} · Bikri ${r.outQ}${r._s[0] ? ` (last ${r._s[0].who} @ ${r._s[0].rate})` : ''}`,
+            html: (r) => `<button data-hist="${esc(r.id)}" class="text-left text-xs leading-snug space-y-0.5 hover:underline">
+              <div class="whitespace-nowrap"><span class="inline-block rounded px-1 bg-emerald-100 text-emerald-800 font-bold text-[10px]">KHARID</span> ${r._h.length ? `<b>${nf(r.inQ)}</b> · ${esc(r._h[0].who)} <span class="text-slate-500">${rs(r._h[0].rate)}</span>` : num(r.purchase_rate) > 0 ? `<span class="text-slate-500">rate ${rs(r.purchase_rate)}</span>` : '<span class="text-slate-400">—</span>'}</div>
+              <div class="whitespace-nowrap"><span class="inline-block rounded px-1 bg-blue-100 text-blue-800 font-bold text-[10px]">BIKRI</span> ${r._s.length ? `<b>${nf(r.outQ)}</b> · ${esc(r._s[0].who)} <span class="text-slate-500">${rs(r._s[0].rate)}</span>` : '<span class="text-slate-400">—</span>'}</div></button>` },
           { key: 'act', label: '', text: () => '', csv: () => '', html: (r) => `<div class="flex justify-end gap-2"><button data-restock="${esc(r.id)}" class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 hover:bg-emerald-100 whitespace-nowrap">+ Maal aaya</button><button data-edit="${esc(r.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button>${canDelete() ? `<button data-del="${esc(r.id)}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100">Delete</button>` : ''}</div>` },
         ],
       });
@@ -84,7 +91,7 @@
         const dl = e.target.closest('[data-del]'); if (dl) return deleteItem(S.items.find((i) => String(i.id) === dl.dataset.del));
         const r = e.target.closest('[data-restock]'); if (r) return restock(S.items.find((i) => String(i.id) === r.dataset.restock));
         const ed = e.target.closest('[data-edit]'); if (ed) return itemForm(S.items.find((i) => String(i.id) === ed.dataset.edit));
-        const hs = e.target.closest('[data-hist]'); if (hs) { const it = S.items.find((i) => String(i.id) === hs.dataset.hist); return it && histModal(it, hist.get(String(it.id)) || []); }
+        const hs = e.target.closest('[data-hist]'); if (hs) { const it = S.items.find((i) => String(i.id) === hs.dataset.hist); return it && histModal(it, hist.buy.get(String(it.id)) || [], hist.sell.get(String(it.id)) || []); }
       });
       $('#sw-addwh').onclick = () => warehouseForm(null);
       $('#sw-additem').onclick = () => itemForm(null);
@@ -93,29 +100,53 @@
 
   const refresh = async () => { await PK.loadClientData(); PK.show('stock'); };
 
-  /* v57: purchase history per item (supplier, rate, date) from the purchase bills */
-  let HC = { key: '', at: 0, map: new Map() };
-  async function buyHistory() {
-    const id = PK.state.clientId; if (!id) return new Map();
-    if (HC.key === String(id) && Date.now() - HC.at < 30000) return HC.map;
-    const { data, error } = await PK.sb.from('purchase_lines').select('item_ref,item_name,qty,rate,unit,purchases(ref_no,supplier_name,purchase_date,currency,fx_rate)').eq('client_id', id).order('id', { ascending: false }).limit(5000);
-    const map = new Map();
-    if (!error) for (const l of data || []) {
-      const p = l.purchases || {}; if (!l.item_ref) continue;
-      const k = String(l.item_ref); if (!map.has(k)) map.set(k, []);
-      map.get(k).push({ supplier: p.supplier_name || '—', date: p.purchase_date || '', ref: p.ref_no || '', qty: num(l.qty), unit: l.unit || '', rate: r2(num(l.rate) * (p.currency === 'CNY' ? num(p.fx_rate) || 1 : 1)) });
+  /* v59: item movement — KHARID from purchase bills (supplier, rate, date) and BIKRI from sale bills (party, bill no., rate) */
+  let HC = { key: '', at: 0, v: { buy: new Map(), sell: new Map() } };
+  async function moveHistory() {
+    const id = PK.state.clientId; if (!id) return { buy: new Map(), sell: new Map() };
+    if (HC.key === String(id) && Date.now() - HC.at < 30000) return HC.v;
+    const byName = new Map((PK.state.items || []).map((i) => [String(i.name).trim().toLowerCase(), String(i.id)]));
+    const keyOf = (ref, name) => (ref && (PK.state.items || []).some((i) => String(i.id) === String(ref)) ? String(ref) : byName.get(String(name || '').trim().toLowerCase()) || (ref ? String(ref) : ''));
+    const [pq, sales] = await Promise.all([
+      PK.sb.from('purchase_lines').select('item_ref,item_name,qty,rate,unit,purchase_id,purchases(id,ref_no,supplier_name,purchase_date,currency,fx_rate)').eq('client_id', id).order('id', { ascending: false }).limit(5000),
+      PK.db.all(() => PK.sb.from('bills').select('id,invoice_no,sale_date,party_name,item_ref,item_name,qty,rate,total_amount,currency').eq('client_id', id).order('sale_date', { ascending: false }), 20000).catch(() => []),
+    ]);
+    const buy = new Map(), sell = new Map(), add = (m, k, v) => { if (!k) return; if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
+    if (!pq.error) for (const l of pq.data || []) {
+      const p = l.purchases || {};
+      add(buy, keyOf(l.item_ref, l.item_name), { who: p.supplier_name || '—', date: p.purchase_date || '', ref: p.ref_no || '', pid: p.id || l.purchase_id, qty: num(l.qty), unit: l.unit || '', rate: r2(num(l.rate) * (p.currency === 'CNY' ? num(p.fx_rate) || 1 : 1)) });
     }
-    for (const v of map.values()) v.sort((a, b) => String(b.date).localeCompare(String(a.date)));
-    HC = { key: String(id), at: Date.now(), map };
-    return map;
+    for (const b of sales || []) add(sell, keyOf(b.item_ref, b.item_name), { who: b.party_name || '—', date: String(b.sale_date || ''), ref: b.invoice_no || '', qty: num(b.qty), rate: num(b.rate), total: num(b.total_amount), billId: b.id });
+    for (const v of buy.values()) v.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    for (const v of sell.values()) v.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    HC = { key: String(id), at: Date.now(), v: { buy, sell } };
+    return HC.v;
   }
   PK.on('purchase:saved', () => { HC.at = 0; });
-  function histModal(it, h) {
-    const sups = [...new Set(h.map((x) => x.supplier))];
-    PK.modal({ title: `${it.name} — kisse kharida`, wide: true, body: `
-      <p class="text-sm text-slate-600 mb-3">${nf(h.length)} purchase · ${nf(sups.length)} supplier: <b>${esc(sups.join(', '))}</b></p>
-      <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b border-slate-200"><th class="${PK.cls.th}">Date</th><th class="${PK.cls.th}">Supplier</th><th class="${PK.cls.th}">Purchase</th><th class="${PK.cls.th} text-right">Qty</th><th class="${PK.cls.th} text-right">Rate</th></tr></thead>
-      <tbody>${h.map((x) => `<tr class="border-b border-slate-100"><td class="${PK.cls.td} whitespace-nowrap">${esc(PK.u.fmtDate(`${x.date}T00:00:00`).split(',')[0])}</td><td class="${PK.cls.td} font-semibold">${esc(x.supplier)}</td><td class="${PK.cls.td} font-mono text-xs">${esc(x.ref)}</td><td class="${PK.cls.td} text-right">${nf(x.qty)} ${esc(x.unit)}</td><td class="${PK.cls.td} text-right">${rs(x.rate)}</td></tr>`).join('')}</tbody></table></div>` });
+  PK.on('bill:saved', () => { HC.at = 0; });
+  const dOnly = (v) => { const s = String(v || ''); return PK.u.fmtDate(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T00:00:00` : s).split(',')[0]; };
+  function histModal(it, h, sl) {
+    const inQ = r2(h.reduce((t, x) => t + x.qty, 0)), outQ = r2(sl.reduce((t, x) => t + x.qty, 0));
+    const th = (l, r) => `<th class="${PK.cls.th} ${r ? 'text-right' : ''}">${l}</th>`;
+    const m = PK.modal({ title: `${it.name} — kharid aur bikri`, wide: true, body: `
+      <div class="grid grid-cols-3 gap-2 mb-4">
+        <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-3"><div class="text-xs text-emerald-800 font-semibold">KHARID (aaya)</div><div class="font-head text-xl font-extrabold">${nf(inQ)} <span class="text-sm font-semibold">${esc(it.unit || '')}</span></div><div class="text-[11px] text-slate-500">${nf(h.length)} purchase bill</div></div>
+        <div class="rounded-xl border border-blue-200 bg-blue-50 p-3"><div class="text-xs text-blue-800 font-semibold">BIKRI (gaya)</div><div class="font-head text-xl font-extrabold">${nf(outQ)} <span class="text-sm font-semibold">${esc(it.unit || '')}</span></div><div class="text-[11px] text-slate-500">${nf(new Set(sl.map((x) => x.ref)).size)} sale bill</div></div>
+        <div class="rounded-xl border border-slate-200 p-3"><div class="text-xs text-slate-600 font-semibold">STOCK (abhi)</div><div class="font-head text-xl font-extrabold">${nf(it.stock)} <span class="text-sm font-semibold">${esc(it.unit || '')}</span></div><div class="text-[11px] text-slate-500">${esc(PK.whName(it.warehouse_id))}</div></div>
+      </div>
+      <p class="text-xs text-slate-500 mb-2">Kisi bill par tap kariye — poora bill khulega.</p>
+      <h4 class="font-head font-bold text-emerald-800 mb-1">🟢 Kharid — kisse liya</h4>
+      ${h.length ? `<div class="overflow-x-auto mb-4"><table class="w-full text-sm"><thead><tr class="border-b border-slate-200">${th('Date')}${th('Supplier')}${th('Purchase bill')}${th('Qty', 1)}${th('Rate', 1)}</tr></thead>
+        <tbody>${h.map((x) => `<tr class="border-b border-slate-100"><td class="${PK.cls.td} whitespace-nowrap">${esc(dOnly(x.date))}</td><td class="${PK.cls.td} font-semibold">${esc(x.who)}</td><td class="${PK.cls.td}">${x.pid ? `<button type="button" data-hpur="${esc(x.pid)}" class="font-mono text-xs font-semibold text-wa-dark underline">${esc(x.ref)}</button>` : esc(x.ref)}</td><td class="${PK.cls.td} text-right whitespace-nowrap">${nf(x.qty)} ${esc(x.unit)}</td><td class="${PK.cls.td} text-right">${rs(x.rate)}</td></tr>`).join('')}</tbody></table></div>`
+        : '<p class="text-sm text-slate-500 mb-4">Abhi koi purchase bill nahi (opening stock / “Maal aaya” se stock aaya hoga).</p>'}
+      <h4 class="font-head font-bold text-blue-800 mb-1">🔵 Bikri — kisko becha</h4>
+      ${sl.length ? `<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b border-slate-200">${th('Date')}${th('Party')}${th('Sale bill')}${th('Qty', 1)}${th('Rate', 1)}${th('Amount', 1)}</tr></thead>
+        <tbody>${sl.slice(0, 300).map((x) => `<tr class="border-b border-slate-100"><td class="${PK.cls.td} whitespace-nowrap">${esc(dOnly(x.date))}</td><td class="${PK.cls.td} font-semibold">${esc(x.who)}</td><td class="${PK.cls.td}">${x.ref ? `<button type="button" data-hsale="${esc(x.ref)}" class="font-mono text-xs font-semibold text-wa-dark underline">${esc(x.ref)}</button>` : '—'}</td><td class="${PK.cls.td} text-right whitespace-nowrap">${nf(x.qty)} ${esc(it.unit || '')}</td><td class="${PK.cls.td} text-right">${rs(x.rate)}</td><td class="${PK.cls.td} text-right">${rs(x.total)}</td></tr>`).join('')}</tbody></table>${sl.length > 300 ? `<p class="text-xs text-slate-500 mt-1">Pehle 300 dikhaye — poori list Reports mein.</p>` : ''}</div>`
+        : '<p class="text-sm text-slate-500">Abhi tak nahi bika.</p>'}` });
+    m.el.addEventListener('click', (e) => {
+      const pb = e.target.closest('[data-hpur]'); if (pb && PK.purchase) return (PK.purchase.view || PK.purchase.print)(pb.dataset.hpur);
+      const sb = e.target.closest('[data-hsale]'); if (sb && PK.showBill) return PK.showBill({ client_id: PK.state.clientId, invoice_no: sb.dataset.hsale });
+    });
   }
 
   function warehouseForm(w = null) {
