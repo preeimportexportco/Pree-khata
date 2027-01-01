@@ -253,7 +253,7 @@
           return `<div class="rounded-xl bg-amber-50 border border-amber-200 p-2 text-sm space-y-1.5">
             <div><b>“${esc(r.name)}”</b> ${nf(num(r.qty))} — ${cands.length ? 'kaunsa item?' : 'stock list mein nahi hai'}</div>
             <div class="flex flex-wrap gap-1.5">${cands.map((x) => chip(`data-cpick="${i}-${li}" data-iid="${esc(x.id)}"`, esc(x.name), false)).join('')}
-              ${chip(`data-cnew="${i}-${li}"`, '+ Naya item add karo', true, 'green')}${chip(`data-cdrop="${i}-${li}"`, '✕ Hatao', false)}</div></div>`;
+              ${chip(`data-cnew="${i}-${li}"`, cands.length ? '+ Naya item / aur dekho' : '+ Naya item add karo', true, 'green')}${chip(`data-cdrop="${i}-${li}"`, '✕ Hatao', false)}</div></div>`;
         }
         sub += L.taxable; tax += L.tax;
         return `<div class="text-sm py-1.5 border-b border-slate-100 last:border-0" data-cl="${i}-${li}">
@@ -319,6 +319,11 @@
       if ((b = at('data-cpick'))) { const { li, m } = card(b.dataset.cpick); const it = itemOf(b.dataset.iid); if (m && it) { const r = m.d.rows[li]; r.itemId = String(it.id); r.name = it.name; if (!(num(r.rate) > 0)) r.rate = defRate(it, m.d); saveChat(); draw(); } return; }
       if ((b = at('data-cnew'))) {
         const { li, m } = card(b.dataset.cnew); if (!m || !PK.itemTools) return;
+        if (PK.itemTools.ask) {   // v58: similar items first, then add
+          const r = m.d.rows[li];
+          PK.itemTools.ask(r.name, { ctx: 'purchase', rate: r.rate, after: (it) => { if (it) { r.itemId = String(it.id); r.name = it.name; if (!(num(r.rate) > 0)) r.rate = defRate(it, m.d); } saveChat(); draw(); } });
+          return;
+        }
         const want = String(m.d.rows[li].name || '').trim().toLowerCase();
         const preset = { name: m.d.rows[li].name, stock: 0, hint: 'Opening stock 0 rakhiye — is purchase ki qty save par stock mein jud jayegi.' };
         PK.itemTools.edit(null, (made) => {
@@ -586,6 +591,12 @@
       if (!exact) return false;
       setItem(i, exact); return true;
     };
+    /* v58: typed name not in the list → "Naya item?" (similar items to pick / edit, or add it) */
+    const askNew = (i) => {
+      const r = D.rows[i]; if (!r || !PK.itemTools || !PK.itemTools.ask) return false;
+      PK.itemTools.ask(r.name, { ctx: 'purchase', rate: r.rate, after: (it) => { if (it) { setItem(i, it); focusRow(i, 'qty'); } else drawRows(); } });
+      return true;
+    };
 
     f.addEventListener('input', (e) => {
       const t = e.target;
@@ -607,9 +618,8 @@
     });
     f.addEventListener('pk-new', (e) => {   // v57: “+ Naya item: <typed>” → add-item form (opening stock 0 — this purchase adds it)
       const tr = e.target.closest('[data-r]'); if (!tr || (e.detail || {}).kind !== 'item' || !PK.itemTools) return;
-      const i = Number(tr.dataset.r);
-      PK.itemTools.edit(null, (it) => { if (it) { setItem(i, it); focusRow(i, 'qty'); } else drawRows(); },
-        { name: e.detail.name, stock: 0, hint: 'Opening stock 0 rakhiye — is purchase ki qty save par stock mein jud jayegi.' });
+      const i = Number(tr.dataset.r); D.rows[i].name = e.detail.name || D.rows[i].name;
+      askNew(i);
     });
     f.addEventListener('pk-pick', (e) => {
       const t = e.target, det = e.detail || {};
@@ -630,6 +640,7 @@
       if (t.dataset.rf === 'name') {
         if (!String(D.rows[i].name).trim() && D.rows.some((r) => r.itemId)) { if (D.rows.length > 1 && !D.rows[i].itemId) { D.rows.splice(i, 1); saveDraft(); drawRows(); } return submit(false); }
         if (resolveItem(i)) return focusRow(i, 'qty');
+        if (askNew(i)) return;
         return showErr('Item list mein nahi mila — list se chuniye ya “+ Naya item” se add kariye');
       }
       if (t.dataset.rf === 'qty') return focusRow(i, 'rate');
@@ -671,6 +682,7 @@
       else if (a === 'newitem') {
         if (!PK.itemTools) return PK.show('stock');
         const iBlank = D.rows.findIndex((r) => !r.itemId && String(r.name).trim());
+        if (iBlank >= 0 && askNew(iBlank)) return;   // v58: the typed name → "Naya item?" popup
         PK.itemTools.edit(null, (made) => {
           if (made) { const j = iBlank >= 0 ? iBlank : D.rows.findIndex((r) => !r.itemId && !String(r.name).trim()); if (j >= 0) { setItem(j, made); return; } D.rows.push(blankRow()); setItem(D.rows.length - 1, made); return; }
           const last = (PK.state.items || []).slice().sort((x, y) => String(y.created_at || '').localeCompare(String(x.created_at || '')) || Number(y.id) - Number(x.id))[0];
@@ -690,6 +702,7 @@
       showErr('');
       D.rows.forEach((r, i) => resolveItem(i));
       const chk = checkDraft(D);
+      if (chk.err && chk.field === 'item') { const j = D.rows.findIndex((r) => !r.itemId && String(r.name).trim()); if (j >= 0 && askNew(j)) { showErr(chk.err); return; } }
       if (chk.err) { showErr(chk.err); const fx = chk.field === 'item' || chk.field === 'qty' || chk.field === 'rate' ? null : F(chk.field); if (fx) fx.focus(); else if (chk.field === 'item') focusRow(0, 'name'); return; }
       const data = chk.data;
       busy = true;

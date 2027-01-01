@@ -25,18 +25,27 @@
   async function partyRows(c, p) {
     const [gte] = PK.dateBounds(L.from, L.to), a = new Date(`${L.from}T00:00:00`).toISOString();
     const [bills, pays, adds] = await Promise.all([
-      PK.db.all(() => PK.sb.from('bills').select('invoice_no,sale_date,total_amount,gst_amount,item_name,qty,rate,party_name').eq('client_id', c.id).ilike('party_name', like(p.name)).gte('sale_date', gte).order('sale_date'), 20000),
+      PK.db.all(() => PK.sb.from('bills').select('invoice_no,sale_date,total_amount,gst_amount,item_name,qty,rate,party_name,payment_status,paid_amount,whatsapp_message').eq('client_id', c.id).ilike('party_name', like(p.name)).gte('sale_date', gte).order('sale_date'), 20000),
       PK.db.all(() => PK.sb.from('payments').select('id,invoice_no,amount,mode,note,created_at').eq('client_id', c.id).ilike('party_name', like(p.name)).gte('created_at', a).order('created_at'), 20000),
       PK.sb.from('pk_udhaar_log').select('id,amount,note,created_at').eq('client_id', c.id).ilike('party_name', like(p.name)).gte('created_at', a).order('created_at').limit(5000),
     ]);
     const inv = new Map();
     for (const b of bills) {
       const k = b.invoice_no || `${b.sale_date}`;
-      const g = inv.get(k) || inv.set(k, { at: when(b.sale_date), invoice_no: b.invoice_no, total: 0, items: [] }).get(k);
+      const g = inv.get(k) || inv.set(k, { at: when(b.sale_date), invoice_no: b.invoice_no, total: 0, items: [], status: b.payment_status || (PK.u.isCash && PK.u.isCash(b.whatsapp_message) ? 'paid' : 'udhaar'), paidAmt: 0 }).get(k);
+      g.paidAmt = Math.max(g.paidAmt, num(b.paid_amount));
       g.total += num(b.total_amount); g.items.push(`${nf(b.qty)} ${b.item_name} @ ${rs(b.rate)}`);   // v57: sale rate shown
     }
     const out = [];
-    for (const g of inv.values()) out.push({ at: g.at, ord: 0, kind: 'bill', text: `Bill ${g.invoice_no || ''}`, sub: g.items.join(', '), dr: r2(g.total), cr: 0 });
+    const paidOn = new Map();
+    for (const y of pays) if (y.invoice_no) paidOn.set(y.invoice_no, r2((paidOn.get(y.invoice_no) || 0) + num(y.amount)));
+    for (const g of inv.values()) {
+      out.push({ at: g.at, ord: 0, kind: 'bill', text: `Bill ${g.invoice_no || ''}`, sub: g.items.join(', '), dr: r2(g.total), cr: 0 });
+      /* v58: money taken with the bill ("Poora mila") that has no payment entry → show it, so the balance stays right */
+      const paid = g.status === 'paid' && !(g.paidAmt > 0) ? r2(g.total) : g.paidAmt;
+      const miss = r2(paid - (paidOn.get(g.invoice_no) || 0));
+      if (g.status !== 'pending' && miss > 0.01) out.push({ at: g.at, ord: 1, kind: 'pay', text: 'Payment mila · bill ke saath', sub: g.invoice_no ? `bill ${g.invoice_no}` : '', dr: 0, cr: miss });
+    }
     for (const y of pays) out.push({ at: y.created_at, ord: 1, kind: 'pay', text: `Payment mila · ${String(y.mode || 'cash').toUpperCase()}`, sub: [y.invoice_no ? `bill ${y.invoice_no}` : '', y.note || ''].filter(Boolean).join(' · '), dr: 0, cr: r2(num(y.amount)) });
     for (const u of (adds.error ? [] : adds.data || [])) out.push({ at: u.created_at, ord: 0, kind: 'add', text: 'Udhaar joda', sub: u.note || '', dr: r2(num(u.amount)), cr: 0 });
     out.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.ord - y.ord));
