@@ -52,6 +52,7 @@
       const k = invoiceKey(b);
       const g = m.get(k) || { key: k, invoice_no: b.invoice_no, sale_date: b.sale_date, party_name: b.party_name, client_id: b.client_id, rows: [], total: 0, gst: 0, by: b.created_by_name, cash: PK.u.isCash(b.whatsapp_message), ewb: false };
       g.rows.push(b); g.total = r2(g.total + num(b.total_amount)); g.gst = r2(g.gst + num(b.gst_amount));
+      if (b.currency === 'CNY') { g.cur = 'CNY'; g.fx = num(b.fx_rate); g.totalFc = r2((g.totalFc || 0) + num(b.total_fc)); }   // v55: ¥ bill
       if (b.eway_bill_no && b.eway_status !== 'CANCELLED') g.ewb = true;
       m.set(k, g);
     }
@@ -82,7 +83,9 @@
     const lines = rows.map((b) => { const total = num(b.total_amount), gst = num(b.gst_amount), taxable = r2(total - gst); return { b, total, gst, taxable, pct: taxable > 0 ? Math.round((gst / taxable) * 100) : 0 }; });
     const taxable = r2(lines.reduce((s, l) => s + l.taxable, 0));
     const [tone, label] = statusOf(g);
-    const share = `*${c.business_name || ''}*\nBill: ${b0.invoice_no || PK.u.shortId(b0.id)}\nDate: ${PK.u.fmtDate(b0.sale_date)}\nParty: ${b0.party_name}\n\n${lines.map((l) => `• ${PK.qtyU(l.b)} × ${l.b.item_name} @ ${rs(l.b.rate)} = ${rs(l.total)}`).join('\n')}\n\n*Total: ${rs(g.total)}*\n\nDhanyavaad!`;
+    const FX = g.cur === 'CNY', Y = (v) => PK.money(v, 'CNY');   // v55: ¥ bill → ¥ rates / amounts, ₹ value below
+    const lr = (l) => (FX ? Y(l.b.rate_fc) : rs(l.b.rate)), la = (l) => (FX ? Y(l.b.total_fc) : rs(l.total)), gt = FX ? Y(g.totalFc) : rs(g.total);
+    const share = `*${c.business_name || ''}*\nBill: ${b0.invoice_no || PK.u.shortId(b0.id)}\nDate: ${PK.u.fmtDate(b0.sale_date)}\nParty: ${b0.party_name}\n\n${lines.map((l) => `• ${PK.qtyU(l.b)} × ${l.b.item_name} @ ${lr(l)} = ${la(l)}`).join('\n')}\n\n*Total: ${gt}*${FX ? ` (= ${rs(g.total)} @ ₹${nf(g.fx)})` : ''}\n\nDhanyavaad!`;
     const m = PK.modal({ title: 'Bill / Invoice', wide: true, body: `
       <div class="print-area border border-slate-200 rounded-2xl p-4 sm:p-6 text-[15px]">
         <div class="flex flex-wrap justify-between gap-3 border-b-2 border-slate-800 pb-3">
@@ -95,20 +98,22 @@
             <div class="font-head text-lg font-bold uppercase">${g.gst > 0 ? 'Tax Invoice' : 'Bill / Estimate'}</div>
             <div class="text-sm font-bold">No. ${esc(b0.invoice_no || PK.u.shortId(b0.id))}</div>
             <div class="text-sm text-slate-600 whitespace-nowrap">${esc(PK.u.fmtDate(b0.sale_date))}</div>
+            ${FX ? '<div class="text-xs font-bold text-red-700">Currency: ¥ RMB</div>' : ''}
           </div>
         </div>
         <div class="py-3 text-sm"><span class="text-slate-500">Bill To:</span> <b>${esc(b0.party_name)}</b>${party && party.phone ? ' · ' + esc(party.phone) : ''}${party && party.gstin ? ` · <span class="font-mono">${esc(party.gstin)}</span>` : ''}</div>
         <div class="overflow-x-auto"><table class="w-full text-sm">
           <thead><tr class="bg-slate-100"><th class="p-2 text-left">#</th><th class="p-2 text-left">Item</th><th class="p-2 text-right">Qty</th><th class="p-2 text-right">Rate</th>${g.gst > 0 ? '<th class="p-2 text-right">Taxable</th><th class="p-2 text-right">GST</th>' : ''}<th class="p-2 text-right">Amount</th></tr></thead>
-          <tbody>${lines.map((l, i) => `<tr class="border-b border-slate-200"><td class="p-2">${i + 1}</td><td class="p-2 font-medium">${esc(l.b.item_name)}</td><td class="p-2 text-right whitespace-nowrap">${esc(PK.qtyU(l.b))}</td><td class="p-2 text-right whitespace-nowrap">${rs(l.b.rate)}</td>${g.gst > 0 ? `<td class="p-2 text-right whitespace-nowrap">${rs(l.taxable)}</td><td class="p-2 text-right whitespace-nowrap">${l.pct}% · ${rs(l.gst)}</td>` : ''}<td class="p-2 text-right font-semibold whitespace-nowrap">${rs(l.total)}</td></tr>`).join('')}</tbody>
+          <tbody>${lines.map((l, i) => `<tr class="border-b border-slate-200"><td class="p-2">${i + 1}</td><td class="p-2 font-medium">${esc(l.b.item_name)}</td><td class="p-2 text-right whitespace-nowrap">${esc(PK.qtyU(l.b))}</td><td class="p-2 text-right whitespace-nowrap">${lr(l)}</td>${g.gst > 0 ? `<td class="p-2 text-right whitespace-nowrap">${rs(l.taxable)}</td><td class="p-2 text-right whitespace-nowrap">${l.pct}% · ${rs(l.gst)}</td>` : ''}<td class="p-2 text-right font-semibold whitespace-nowrap">${la(l)}</td></tr>`).join('')}</tbody>
         </table></div>
         <div class="flex flex-wrap justify-between gap-4 mt-4">
-          <div class="text-sm max-w-sm"><div class="text-slate-500">Amount in words</div><div class="font-semibold">${esc(PK.u.inWords(g.total))}</div>
+          <div class="text-sm max-w-sm">${FX ? '' : `<div class="text-slate-500">Amount in words</div><div class="font-semibold">${esc(PK.u.inWords(g.total))}</div>`}
             <div class="mt-2">${PK.badge(tone, label)}${paid > 0 && ps.status !== 'paid' ? ` <span class="text-xs text-slate-500">Mila ${rs(paid)}</span>` : ''}</div></div>
           <div class="text-sm min-w-[220px]">
             ${g.gst > 0 ? `<div class="flex justify-between"><span>Taxable value</span><span>${rs(taxable)}</span></div>` : ''}
             ${g.gst > 0 ? `<div class="flex justify-between"><span>CGST</span><span>${rs(g.gst / 2)}</span></div><div class="flex justify-between"><span>SGST</span><span>${rs(g.gst - r2(g.gst / 2))}</span></div>` : ''}
-            <div class="flex justify-between border-t-2 border-slate-800 mt-1 pt-1 text-lg font-bold"><span>Kul / Total</span><span>${rs(g.total)}</span></div>
+            <div class="flex justify-between border-t-2 border-slate-800 mt-1 pt-1 text-lg font-bold"><span>Kul / Total</span><span>${gt}</span></div>
+            ${FX ? `<div class="flex justify-between text-slate-600"><span>₹ value (1 ¥ = ₹${esc(nf(g.fx))})</span><span class="font-semibold">${rs(g.total)}</span></div>` : ''}
           </div>
         </div>
         <div class="mt-4 text-sm"><span class="text-slate-500">Generated by:</span> <b>${esc(b0.created_by_name || 'Unknown (purana bill)')}</b>${b0.edited_by_name ? ` · <span class="text-slate-500">Edited by</span> <b>${esc(b0.edited_by_name)}</b>` : ''}${b0.eway_bill_no && b0.eway_status !== 'CANCELLED' ? ` · <span class="text-slate-500">E-Way</span> <b class="font-mono">${esc(b0.eway_bill_no)}</b>` : ''}</div>
@@ -270,6 +275,7 @@
       if (ui.warehouse === null || (ui.warehouse !== 'all' && !S.warehouses.some((w) => String(w.id) === String(ui.warehouse)))) ui.warehouse = S.warehouses.length === 1 ? String(S.warehouses[0].id) : 'all';
       const key = String(c.id);
       const MANUAL = !!(PK.manual && PK.manual.on());   // v53: Manual billing (no AI)
+      const PURTAB = !!(PK.purchase && PK.purchase.tab() === 'purchase');   // v55: Sale | Purchase tabs
       // Greeting always uses the ACTIVE SHOP's name (never the logged-in admin's name)
       const firstOpen = !chats[key];
       if (!chats[key]) { const back = loadChat(key); if (back) chats[key] = back; }   // v53: after Back / app restart the chat (and an open bill) comes back
@@ -308,7 +314,6 @@
               </div>
             </div>
             <div class="relative flex flex-col gap-2 items-start">
-              ${PK.manual ? PK.manual.toggleHTML() : ''}
               <div>${S.warehouses.length ? `<label class="block text-xs opacity-80 mb-1" for="wb-wh">Warehouse / Godown</label>
                 <select id="wb-wh" class="h-11 min-w-[200px] rounded-xl bg-black/10 border border-white/40 px-3 font-semibold focus:outline-none focus:ring-2 focus:ring-white/60" style="color:inherit">
                   <option value="all" class="text-ink">Sab godown / All</option>${S.warehouses.map((w) => `<option value="${esc(w.id)}" class="text-ink">${esc(w.name)}</option>`).join('')}</select>`
@@ -317,10 +322,12 @@
           </div>
         </section>
 
-        <div id="wb-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-4"></div>
+        ${PK.purchase ? PK.purchase.barHTML() : ''}
+        ${PURTAB ? '<div id="wb-purchase" class="space-y-5"></div>' : ''}
+        <div id="wb-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-4 ${PURTAB ? 'hidden' : ''}"></div>
 
-        ${MANUAL ? `<section id="wb-manual" class="${PK.cls.card} p-4 sm:p-5"></section>` : ''}
-        <div class="grid lg:grid-cols-12 gap-5 items-start">
+        ${MANUAL && !PURTAB ? `<section id="wb-manual" class="${PK.cls.card} p-4 sm:p-5"></section>` : ''}
+        <div class="grid lg:grid-cols-12 gap-5 items-start ${PURTAB ? 'hidden' : ''}">
           <section class="lg:col-span-5 ${PK.cls.card} overflow-hidden flex flex-col ${MANUAL ? 'hidden' : ''}">
             <div class="px-4 py-3 border-b border-slate-100 flex items-center gap-3">
               <div class="w-10 h-10 rounded-xl bg-blue-50 text-wa grid place-items-center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
@@ -359,6 +366,14 @@
       root.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => PK.show(b.dataset.go)));
       { const tg = root.querySelector('[data-mode-toggle]');   // v53: AI ⇄ Manual
         if (tg) tg.onclick = () => { if (PK.voice && PK.voice.stop) { try { PK.voice.stop(); } catch (e) { /* ignore */ } } PK.manual.set(!PK.manual.on()); PK.toast(PK.manual.on() ? 'Manual billing — bina AI' : 'AI billing — bolo ya likho'); PK.show('bot'); }; }
+      { const stopVoice = () => { if (PK.voice && PK.voice.stop) { try { PK.voice.stop(); } catch (e) { /* ignore */ } } };   // v55: Sale | Purchase tabs + the purchase AI switch
+        root.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = async () => {
+          if (b.dataset.tab === PK.purchase.tab()) return;
+          if (b.dataset.tab === 'sale' && PK.purchase.dirty() && !(await PK.confirm({ title: 'Purchase form khula hai', html: 'Purchase form mein likha is phone par rakha rahega — wapas aane par milega.', okLabel: 'Sale par jao', danger: false }))) return;
+          stopVoice(); PK.purchase.setTab(b.dataset.tab); PK.show('bot');
+        }));
+        const pt = root.querySelector('[data-pmode-toggle]');
+        if (pt) pt.onclick = () => { stopVoice(); PK.purchase.setAi(!PK.purchase.aiOn()); PK.toast(PK.purchase.aiOn() ? 'Purchase — AI se (bolo ya likho)' : 'Purchase — Manual form'); PK.show('bot'); }; }
       if ($('#wb-wh')) { $('#wb-wh').value = ui.warehouse; $('#wb-wh').onchange = (e) => { ui.warehouse = e.target.value; drawKpis(); renderSamples(); }; }
       $('#wb-bfilter').value = ui.billsFilter;
       $('#wb-bfilter').onchange = (e) => { ui.billsFilter = e.target.value; loadBills(); };
@@ -414,7 +429,7 @@
             <td class="${PK.cls.td} whitespace-nowrap"><div class="font-mono text-xs font-semibold">${esc(g.invoice_no || '—')}</div><div class="text-xs text-slate-500">${esc(PK.u.fmtDate(g.sale_date))}</div></td>
             <td class="${PK.cls.td} font-semibold">${esc(g.party_name)}</td>
             <td class="${PK.cls.td} text-slate-600">${g.rows.map((r) => `${esc(PK.qtyU(r))} × ${esc(r.item_name)}`).join('<br>')}</td>
-            <td class="${PK.cls.td} text-right font-bold whitespace-nowrap">${rs(g.total)}${g.total > PK.C.EWAY_LIMIT ? `<div class="text-[11px] font-semibold ${g.ewb ? 'text-emerald-600' : 'text-amber-700'}">${g.ewb ? 'E-Way ✓' : 'E-Way due'}</div>` : ''}</td>
+            <td class="${PK.cls.td} text-right font-bold whitespace-nowrap">${g.cur === 'CNY' ? `${PK.money(g.totalFc, 'CNY')}<div class="text-[11px] font-semibold text-slate-500">${rs(g.total)}</div>` : rs(g.total)}${g.total > PK.C.EWAY_LIMIT ? `<div class="text-[11px] font-semibold ${g.ewb ? 'text-emerald-600' : 'text-amber-700'}">${g.ewb ? 'E-Way ✓' : 'E-Way due'}</div>` : ''}</td>
             <td class="${PK.cls.td}">${PK.badge(tone, label)}</td>
             <td class="${PK.cls.td} text-xs whitespace-nowrap">${esc(g.by || '—')}</td>
             <td class="${PK.cls.td} text-right"><div class="flex justify-end gap-1.5">
@@ -1731,6 +1746,7 @@
       const cb0 = billsCache.get(billsKey()), cb = cb0 && cb0.ver === cacheVer() ? cb0 : null;    // nothing written since
       if (cb) { invoices = cb.invoices; todaySale = cb.todaySale; todayCount = cb.todayCount; }
       drawKpis(); renderSamples(); drawMsgs();
+      if (PURTAB) { await PK.purchase.mount($('#wb-purchase'), { transcribe: (blob, ms) => transcribe(blob, ms) }); return; }   // v55: Purchase tab (Live Bills not needed there)
       if (MANUAL) PK.manual.mount($('#wb-manual'), { onSaved: () => { billsCache.clear(); loadBills().catch(() => {}); drawKpis(); } });
       else if (PK.voice) PK.voice.greetOnce();          // v8: Hindi greeting right after login (clients + staff)
       if (cb) { drawBills(); loadBills().catch(() => {}); } else await loadBills();

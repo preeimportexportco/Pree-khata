@@ -36,7 +36,11 @@
 
   /* ---------------- draft (kept on this phone) ---------------- */
   let D = null;                         // { party, partyId, billNo, pay, paid, mode, rows: [{ itemId, name, qty, rate }] }
-  const blank = () => ({ party: '', partyId: '', billNo: '', pay: 'full', paid: '', mode: 'cash', rows: [{ itemId: '', name: '', qty: '', rate: '' }] });
+  const blank = () => ({ party: '', partyId: '', billNo: '', pay: 'full', paid: '', mode: 'cash', cur: 'INR', fx: (PK.purchase && PK.purchase.lastFx()) || '', rows: [{ itemId: '', name: '', qty: '', rate: '' }] });
+  const CNY = () => !!(D && D.cur === 'CNY');   // v55: sale bill in ¥ (₹ value kept for udhaar / reports)
+  const money = (v) => (PK.money ? PK.money(v, CNY() ? 'CNY' : 'INR') : rs(v));
+  const sym = () => (CNY() ? '¥' : '₹');
+  const defRate = (it) => { if (!(num(it.rate) > 0)) return ''; if (!CNY()) return String(num(it.rate)); const fx = num(D.fx); return fx > 0 ? String(r2(num(it.rate) / fx)) : ''; };
   const loadDraft = () => { try { const o = JSON.parse(localStorage.getItem(draftKey()) || 'null'); return o && Array.isArray(o.rows) ? o : null; } catch (e) { return null; } };
   const saveDraft = () => { try { localStorage.setItem(draftKey(), JSON.stringify(D)); } catch (e) { /* ignore */ } };
   const clearDraft = () => { try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ } };
@@ -44,7 +48,7 @@
 
   const itemOf = (id) => (PK.state.items || []).find((i) => String(i.id) === String(id)) || null;
   const partyOf = (name) => (PK.state.parties || []).find((p) => p.name.trim().toLowerCase() === String(name || '').trim().toLowerCase()) || null;
-  const gstOn = () => !!(PK.client() || {}).gst_enabled;
+  const gstOn = () => !!(PK.client() || {}).gst_enabled && !CNY();
   const lineCalc = (r) => {
     const it = itemOf(r.itemId), qty = num(r.qty), rate = num(r.rate), taxable = r2(qty * rate);
     const pct = gstOn() && it ? num(it.gst_percent) : 0, tax = r2((taxable * pct) / 100);
@@ -53,7 +57,7 @@
 
   /** draws the manual bill screen into el · env.onSaved() refreshes Live Bills */
   M.mount = (el, env = {}) => {
-    D = D && D.shop === PK.state.clientId ? D : { ...(loadDraft() || blank()), shop: PK.state.clientId };
+    D = D && D.shop === PK.state.clientId ? D : { ...blank(), ...(loadDraft() || {}), shop: PK.state.clientId };
     const c = PK.client() || {}, G = gstOn();
     const btnBase = PK.cls.btn;
     el.innerHTML = `
@@ -79,20 +83,27 @@
           <label class="block sm:col-span-3"><span class="block text-sm font-semibold text-slate-600 mb-1">Payment</span>
             <select data-mf="pay" class="${PK.cls.input}"><option value="full">Poora mila</option><option value="udhaar">Sab udhaar</option><option value="part">Kuch mila</option></select></label>
         </div>
+        <div class="flex flex-wrap items-end gap-3">
+          <div><span class="block text-sm font-semibold text-slate-600 mb-1">Currency</span>
+            <div class="inline-flex p-1 gap-1 rounded-xl bg-slate-100" role="radiogroup" aria-label="Currency">
+              ${[['INR', '₹ Rupaye'], ['CNY', '¥ Yuan (RMB)']].map(([v, l]) => `<button type="button" role="radio" aria-checked="${(D.cur || 'INR') === v}" data-mcur="${v}" class="h-10 px-3 rounded-lg text-sm font-bold ${(D.cur || 'INR') === v ? 'bg-white shadow text-ink' : 'text-slate-500'}">${l}</button>`).join('')}</div></div>
+          ${CNY() ? `<label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">1 ¥ = ₹</span><input data-mf="fx" type="number" min="0" step="any" inputmode="decimal" class="${PK.cls.input} !w-32 ${num(D.fx) > 0 ? '' : 'border-red-400 ring-2 ring-red-100'}" value="${esc(D.fx)}" placeholder="12.10"></label>
+            <span class="text-xs text-slate-500 pb-3">Rate ¥ mein · ¥ bill par GST nahi · udhaar / report ₹ mein (¥ × rate)</span>` : ''}
+        </div>
         <div data-part class="grid grid-cols-2 sm:grid-cols-4 gap-3 ${D.pay === 'part' ? '' : 'hidden'}">
-          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Kitna mila ₹</span><input data-mf="paid" type="number" min="0" step="any" inputmode="decimal" class="${PK.cls.input}" value="${esc(D.paid)}"></label>
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Kitna mila ${sym()}</span><input data-mf="paid" type="number" min="0" step="any" inputmode="decimal" class="${PK.cls.input}" value="${esc(D.paid)}"></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Mode</span><select data-mf="mode" class="${PK.cls.input}"><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="other">Other</option></select></label>
           <div class="col-span-2 self-end text-sm text-slate-600 pb-3" data-part-left></div>
         </div>
         <div>
           <div class="hidden sm:flex items-end gap-2 pb-1 border-b border-slate-200 text-xs font-bold uppercase tracking-wide text-slate-500">
-            <span class="w-6">#</span><span class="flex-1">Item</span><span class="w-24">Qty</span><span class="w-28">Rate ₹</span>${G ? '<span class="w-12">GST</span>' : ''}<span class="w-28 text-right">Amount</span><span class="w-9"></span></div>
+            <span class="w-6">#</span><span class="flex-1">Item</span><span class="w-24">Qty</span><span class="w-28">Rate ${sym()}</span>${G ? '<span class="w-12">GST</span>' : ''}<span class="w-28 text-right">Amount</span><span class="w-9"></span></div>
           <div data-rows></div>
         </div>
         <button type="button" data-mb="addrow" class="${PK.cls.btnSm} bg-blue-50 text-wa-dark border border-blue-200">+ Aur item (Enter)</button>
         <div class="flex flex-wrap items-end justify-between gap-3 border-t border-slate-200 pt-3">
           <div class="text-sm text-slate-600 space-y-0.5" data-sum></div>
-          <div class="text-right"><div class="text-xs text-slate-500">Kul / Total</div><div class="font-head text-3xl font-extrabold" data-total>₹0</div></div>
+          <div class="text-right"><div class="text-xs text-slate-500">Kul / Total</div><div class="font-head text-3xl font-extrabold" data-total>${money(0)}</div><div class="text-xs text-slate-500" data-inr></div></div>
         </div>
         <p data-err class="text-sm text-red-700 font-semibold hidden" role="alert"></p>
         <div class="flex flex-wrap gap-2">
@@ -108,28 +119,43 @@
 
     const drawRows = () => {
       body.innerHTML = D.rows.map((r, i) => {
-        const L = lineCalc(r), short = L.it && L.qty > num(L.it.stock);
+        const L = lineCalc(r), H = rowHint(r, L);
         return `<div class="flex flex-wrap sm:flex-nowrap items-start gap-x-2 gap-y-1.5 py-2 border-b border-slate-100" data-r="${i}">
           <span class="order-1 w-6 pt-2.5 text-sm text-slate-400 font-semibold">${i + 1}</span>
           <div class="order-1 flex-1 min-w-0"><div class="relative" data-ta-host><input data-rf="name" data-ta="item" enterkeyhint="next" class="w-full h-10 px-2 rounded-lg border ${r.name && !L.it ? 'border-amber-400' : 'border-slate-300'} bg-white" placeholder="Item search kariye" value="${esc(r.name)}" aria-label="Item ${i + 1}"></div>
-            <div class="text-[11px] mt-0.5 ${short ? 'text-red-600 font-semibold' : 'text-slate-500'}">${L.it ? `${esc(PK.whName ? PK.whName(L.it.warehouse_id) : '')} · stock ${nf(L.it.stock)} ${esc(L.it.unit || '')}${short ? ` — ${nf(r2(L.qty - num(L.it.stock)))} kam (save par add karne ko poochhenge)` : ''}` : r.name ? 'List mein se item chuniye (ya “+ Naya item”)' : ''}</div></div>
+            <div data-hint class="text-[11px] mt-0.5 ${H.cls}">${H.html}</div></div>
           <button type="button" data-rm="${i}" tabindex="-1" class="order-2 sm:order-last w-9 h-10 rounded-lg text-red-600 hover:bg-red-50 text-lg" aria-label="Row ${i + 1} hatao">✕</button>
           <span class="order-3 basis-full h-0 sm:hidden" aria-hidden="true"></span>
           <div class="order-4 w-20 sm:w-24 ml-8 sm:ml-0"><input data-rf="qty" type="number" min="0" step="any" inputmode="decimal" enterkeyhint="next" class="w-full h-10 px-2 rounded-lg border border-slate-300 bg-white" value="${esc(r.qty)}" aria-label="Qty ${i + 1}" placeholder="qty">${L.it && L.it.unit ? `<div class="text-[11px] text-slate-500 mt-0.5">${esc(L.it.unit)}</div>` : ''}</div>
-          <div class="order-4 w-24 sm:w-28"><input data-rf="rate" type="number" min="0" step="any" inputmode="decimal" enterkeyhint="next" class="w-full h-10 px-2 rounded-lg border ${L.it && !(num(r.rate) > 0) && num(r.qty) > 0 ? 'border-red-400' : 'border-slate-300'} bg-white" value="${esc(r.rate)}" aria-label="Rate ${i + 1}" placeholder="rate ₹"></div>
+          <div class="order-4 w-24 sm:w-28"><input data-rf="rate" type="number" min="0" step="any" inputmode="decimal" enterkeyhint="next" class="w-full h-10 px-2 rounded-lg border ${rateBad(r, L) ? 'border-red-400' : 'border-slate-300'} bg-white" value="${esc(r.rate)}" aria-label="Rate ${i + 1}" placeholder="rate ${sym()}"></div>
           ${G ? `<span class="order-4 w-12 pt-2.5 text-sm text-slate-600">${L.it ? `${nf(L.pct)}%` : ''}</span>` : ''}
-          <span class="order-4 flex-1 sm:flex-none sm:w-28 pt-2.5 text-right font-semibold whitespace-nowrap" data-amt>${L.it && L.qty > 0 ? rs(L.total) : ''}</span></div>`;
+          <span class="order-4 flex-1 sm:flex-none sm:w-28 pt-2.5 text-right font-semibold whitespace-nowrap" data-amt>${L.it && L.qty > 0 ? money(L.total) : ''}</span></div>`;
       }).join('');
       drawSum();
     };
+    /* v55: hint / red border / amount of ONE row updated in place — the boxes are never redrawn while typing (cursor stays) */
+    function rowHint(r, L) {
+      const short = L.it && L.qty > num(L.it.stock);
+      return { cls: short ? 'text-red-600 font-semibold' : 'text-slate-500',
+        html: L.it ? `${esc(PK.whName ? PK.whName(L.it.warehouse_id) : '')} · stock ${nf(L.it.stock)} ${esc(L.it.unit || '')}${short ? ` — ${nf(r2(L.qty - num(L.it.stock)))} kam (save par add karne ko poochhenge)` : ''}` : r.name ? 'List mein se item chuniye (ya “+ Naya item”)' : '' };
+    }
+    function rateBad(r, L) { return !!(L.it && !(num(r.rate) > 0) && num(r.qty) > 0); }
+    function updateRow(tr) {
+      const r = D.rows[Number(tr.dataset.r)]; if (!r) return;
+      const L = lineCalc(r), H = rowHint(r, L), h = tr.querySelector('[data-hint]'), rt = tr.querySelector('[data-rf="rate"]'), amt = tr.querySelector('[data-amt]');
+      if (h) { h.className = `text-[11px] mt-0.5 ${H.cls}`; h.innerHTML = H.html; }
+      if (rt) { rt.classList.toggle('border-red-400', rateBad(r, L)); rt.classList.toggle('border-slate-300', !rateBad(r, L)); }
+      if (amt) amt.textContent = L.it && L.qty > 0 ? money(L.total) : '';
+    }
     const drawSum = () => {
       let sub = 0, tax = 0, n = 0;
       for (const r of D.rows) { const L = lineCalc(r); if (L.it && L.qty > 0) { sub += L.taxable; tax += L.tax; n++; } }
       const total = r2(sub + tax);
-      el.querySelector('[data-total]').textContent = rs(total);
+      el.querySelector('[data-total]').textContent = money(total);
+      el.querySelector('[data-inr]').textContent = CNY() ? (num(D.fx) > 0 ? `= ${rs(r2(total * num(D.fx)))} (1 ¥ = ₹${nf(num(D.fx))})` : '₹ rate likhiye') : '';
       el.querySelector('[data-sum]').innerHTML = `<div>${nf(n)} item</div>${G && tax > 0 ? `<div>Taxable ${rs(sub)} · GST ${rs(tax)}</div>` : ''}`;
       const left = el.querySelector('[data-part-left]');
-      if (left) left.textContent = D.pay === 'part' ? `Baaki udhaar: ${rs(Math.max(0, r2(total - num(D.paid))))}` : '';
+      if (left) left.textContent = D.pay === 'part' ? `Baaki udhaar: ${money(Math.max(0, r2(total - num(D.paid))))}` : '';
       const p = partyOf(D.party), info = el.querySelector('[data-party-info]');
       info.innerHTML = p ? `Udhaar abhi ${rs(p.udhaar_balance)}${p.phone ? ` · ${esc(p.phone)}` : ''}` : D.party.trim() ? '<span class="text-amber-700">Nayi party — bill save par add ho jayegi</span>' : '';
       return total;
@@ -147,7 +173,7 @@
     };
     const setItem = (i, it) => {
       const r = D.rows[i]; r.itemId = String(it.id); r.name = it.name;
-      if (!(num(r.rate) > 0) && num(it.rate) > 0) r.rate = String(num(it.rate));
+      if (!(num(r.rate) > 0)) r.rate = defRate(it);
       if (!(num(r.qty) > 0)) r.qty = '1';
       saveDraft(); drawRows();
     };
@@ -155,24 +181,20 @@
     /* typing */
     f.addEventListener('input', (e) => {
       const t = e.target;
-      if (t.dataset.mf) { D[t.dataset.mf] = t.value; if (t.dataset.mf === 'party') D.partyId = ''; saveDraft(); drawSum(); return; }
+      if (t.dataset.mf) { D[t.dataset.mf] = t.value; if (t.dataset.mf === 'party') D.partyId = ''; if (t.dataset.mf === 'fx' && PK.purchase) PK.purchase.saveFx(t.value); saveDraft(); drawSum(); return; }
       const tr = t.closest('[data-r]'); if (!tr || !t.dataset.rf) return;
       const r = D.rows[Number(tr.dataset.r)];
       if (t.dataset.rf === 'name') { if (r.itemId && itemOf(r.itemId) && itemOf(r.itemId).name !== t.value) r.itemId = ''; r.name = t.value; }
       else r[t.dataset.rf] = t.value;
       saveDraft();
-      const L = lineCalc(r), amt = tr.querySelector('[data-amt]'); if (amt) amt.textContent = L.it && L.qty > 0 ? rs(L.total) : '';
+      if (t.dataset.rf !== 'name') updateRow(tr);
       drawSum();
     });
     f.addEventListener('change', (e) => {
       const t = e.target;
+      if (t.dataset.mf === 'fx') { D.rows.forEach((r) => { const it = itemOf(r.itemId); if (it && !(num(r.rate) > 0)) r.rate = defRate(it); }); saveDraft(); drawRows(); const x = F('fx'); if (x) x.classList.toggle('border-red-400', !(num(D.fx) > 0)); }
       if (t.dataset.mf === 'pay') { el.querySelector('[data-part]').classList.toggle('hidden', t.value !== 'part'); if (t.value === 'part') setTimeout(() => F('paid').focus(), 30); }
-      if (t.dataset.rf === 'qty' || t.dataset.rf === 'rate') setTimeout(() => {   // redraw after focus has moved, then put the cursor back
-        const a = document.activeElement, ar = a && a.closest && a.closest('[data-r]');
-        const keep = ar && body.contains(ar) && a.dataset.rf ? [Number(ar.dataset.r), a.dataset.rf] : null;
-        drawRows();
-        if (keep) { const x = body.querySelector(`[data-r="${keep[0]}"] [data-rf="${keep[1]}"]`); if (x) x.focus(); }
-      }, 0);
+      if ((t.dataset.rf === 'qty' || t.dataset.rf === 'rate') && t.closest('[data-r]')) updateRow(t.closest('[data-r]'));
     });
     /* picked from the list */
     f.addEventListener('pk-pick', (e) => {
@@ -190,7 +212,7 @@
       e.preventDefault();
       if (t.dataset.mf === 'party') return focusRow(0, 'name');
       if (t.dataset.mf === 'billNo') return F('pay').focus();
-      if (t.dataset.mf === 'paid') return focusRow(0, 'name');
+      if (t.dataset.mf === 'paid' || t.dataset.mf === 'fx') return focusRow(0, 'name');
       const tr = t.closest('[data-r]'); if (!tr) return;
       const i = Number(tr.dataset.r);
       if (t.dataset.rf === 'name') {
@@ -216,6 +238,15 @@
       saveDraft(); drawRows();
     });
     el.addEventListener('click', async (e) => {
+      const cb = e.target.closest('[data-mcur]');
+      if (cb) {                                   // v55: ₹ ⇄ ¥ — rates follow the currency
+        if (cb.dataset.mcur === (D.cur || 'INR')) return;
+        D.cur = cb.dataset.mcur; if (D.cur === 'CNY' && !num(D.fx) && PK.purchase) D.fx = PK.purchase.lastFx();
+        D.rows.forEach((r) => { const it = itemOf(r.itemId); if (it) r.rate = defRate(it); });
+        saveDraft(); M.mount(el, env);
+        if (D.cur === 'CNY' && !num(D.fx)) setTimeout(() => { const x = F('fx'); if (x) x.focus(); }, 30);
+        return;
+      }
       const b = e.target.closest('[data-mb]'); if (!b) return;
       const a = b.dataset.mb;
       if (a === 'addrow') addRow();
@@ -251,6 +282,7 @@
       if (bad) { showErr(`“${bad.name}” stock mein nahi mila — list se chuniye ya “+ Naya item” dabaiye`); return; }
       const noQty = rows.find((r) => !(num(r.qty) > 0)); if (noQty) { showErr(`${itemOf(noQty.itemId).name} ki qty likhiye`); return; }
       const noRate = rows.find((r) => !(num(r.rate) > 0)); if (noRate) { showErr(`${itemOf(noRate.itemId).name} ka rate likhiye`); return; }
+      if (CNY() && !(num(D.fx) > 0)) { showErr('1 ¥ = ₹ kitna — rate likhiye (jaise 12.10)'); F('fx').focus(); return; }
       // the same item on two rows counts together for stock
       const need = new Map();
       for (const r of rows) need.set(r.itemId, r2((need.get(r.itemId) || 0) + num(r.qty)));
@@ -275,9 +307,9 @@
       busy = true;
       const sb = el.querySelector('[data-save]'); sb.disabled = true; sb.textContent = 'Save ho raha hai…';
       try {
-        const r = await PK.sale.commit(d);
+        const r = CNY() ? await commitFx(d, rows, total, paid) : await PK.sale.commit(d);
         const no = r.invoice_no;
-        PK.toast(`✅ Bill ${no} save · ${rs(r.total)}${r.status === 'paid' ? ' · Paid' : r.due !== undefined ? ` · ${rs(r.due)} udhaar` : r.status === 'udhaar' ? ' · Udhaar' : ''}`);
+        PK.toast(`✅ Bill ${no} save · ${CNY() ? `${money(r.total_fc)} (${rs(r.total)})` : rs(r.total)}${r.status === 'paid' ? ' · Paid' : r.due !== undefined ? ` · ${rs(r.due)} udhaar` : r.status === 'udhaar' ? ' · Udhaar' : ''}`);
         if (r.renameError) PK.toast(`Bill ${no} number se save hua — ${d.billNo} nahi laga: ${r.renameError}`, 'warn');
         D = { ...blank(), shop: PK.state.clientId }; clearDraft();
         M.mount(el, env);
@@ -287,6 +319,32 @@
       } catch (x) {
         showErr(x.message || String(x)); sb.disabled = false; sb.textContent = 'Save Bill';
       } finally { busy = false; }
+    }
+
+    /** v55: ¥ sale — rates in ¥; ₹ value (× rate) goes to udhaar / payments like every bill */
+    async function commitFx(d, rows, totalFc, paidFc) {
+      const c = PK.client(), fx = num(D.fx);
+      const partyName = d.party.match ? d.party.match.name : d.party.newName;
+      const v0 = PK.cache ? PK.cache.ver() : null;
+      const pay = d.payMode === 'full' ? 'paid' : d.payMode === 'udhaar' ? 'udhaar' : 'pending';
+      const { data, error } = await PK.sb.rpc('pk_create_sale_fx', { p_client: String(c.id), p_party_name: partyName, p_payment: pay, p_message: 'Manual bill (¥)',
+        p_lines: rows.map((r) => ({ item_id: String(r.itemId), qty: num(r.qty), rate: num(r.rate) })), p_currency: 'CNY', p_fx: fx });
+      if (error) throw new Error(/pk_create_sale_fx|schema cache/i.test(error.message) ? '¥ bill ka database update abhi baaki hai (v27) — Pree Khata team se kahiye.' : error.message);
+      let writes = 1;
+      const want = String(d.billNo || '').trim();
+      if (want && want !== String(data.invoice_no)) {
+        const { data: rn, error: eR } = await PK.sb.rpc('pk_rename_invoice', { p_client: String(c.id), p_old: data.invoice_no, p_new: want });
+        if (eR) data.renameError = eR.message; else { data.invoice_no = rn.invoice_no; writes++; }
+      }
+      if (pay === 'pending') {                       // "Kuch mila" in ¥ → ₹ payment, the rest becomes udhaar
+        const paidInr = Math.min(num(data.total), r2(num(paidFc) * fx));
+        const { error: e2 } = await PK.sb.rpc('pk_record_payment', { p_client: String(c.id), p_invoice: data.invoice_no, p_party_name: data.party_name || partyName, p_amount: Math.max(0, paidInr), p_mode: d.payHint || 'cash', p_note: `¥${nf(paidFc)} @ ₹${nf(fx)}` });
+        if (e2) throw new Error(`Bill ban gaya (${data.invoice_no}) par payment save nahi hua: ${e2.message}`);
+        writes++; data.status = paidInr > 0 ? 'partial' : 'udhaar'; data.due = r2(num(data.total) - paidInr);
+      }
+      if (PK.cache && PK.cache.refreshRows) await PK.cache.refreshRows(v0, { items: rows.map((r) => r.itemId), parties: [partyName, data.party_name] }, writes); else await PK.loadClientData();
+      PK.emit('bill:saved', data);
+      return data;
     }
 
     drawRows();
