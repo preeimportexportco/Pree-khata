@@ -12,7 +12,7 @@
   if (!PK) return;
   const esc = (s) => PK.u.esc(s), nf = (n) => PK.u.nf(n);
   const DAY = 864e5;
-  const fmt = (v) => { try { return new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }); } catch (e) { return String(v || ''); } };
+  const fmt = (v) => { try { return PK.u.dmy(new Date(v)); } catch (e) { return String(v || ''); } };
   const istDay = (d = new Date()) => new Date(d.getTime() + 330 * 60000).toISOString().slice(0, 10);
   const addDays = (ymd, n) => { const d = new Date(`${ymd}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const dayDiff = (a, b) => Math.round((new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / DAY);

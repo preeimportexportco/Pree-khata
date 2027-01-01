@@ -11,7 +11,7 @@
   const esc = (s) => PK.u.esc(s);
   const F = { q: '', role: 'all', shop: 'all' };
   const shown = new Map();   // user_id → password (cleared after 60 s)
-  const fmt = (v) => { try { return new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } };
+  const fmt = (v) => { try { return PK.u.fmtDate(new Date(v).toISOString()); } catch (e) { return ''; } };
   const copy = async (t, what) => { try { await navigator.clipboard.writeText(t); PK.toast(`${what} copy ho gaya`); } catch (e) { PK.toast('Copy nahi hua — haath se select kariye', 'warn'); } };
   const EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
   const EYE_OFF = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17.9 17.9A10 10 0 0 1 12 20C5 20 1 12 1 12a18 18 0 0 1 5-5.9M9.9 4.2A9 9 0 0 1 12 4c7 0 11 8 11 8a18 18 0 0 1-2.2 3.2M1 1l22 22"/></svg>';

@@ -19,7 +19,7 @@
   const since30 = () => daysAgo(30);
   const noTbl = (e) => /pk_ai_|ai_charge_|does not exist|schema cache|column/i.test((e && e.message) || String(e || ''));
   const NEED = `<p class="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2">Token-based AI Fee ke liye Supabase → SQL Editor mein <code>supabase/v14-upgrade.sql</code> ek baar chalaiye.</p>`;
-  const tm = (v) => { try { return new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } };
+  const tm = (v) => { try { return PK.u.fmtDate(new Date(v).toISOString()); } catch (e) { return ''; } };
   const kpi = (label, value, hint = '', tone = '') => `<div class="rounded-2xl border border-slate-200 bg-white p-3"><div class="text-xs font-semibold text-slate-500">${label}</div><div class="font-head text-2xl font-extrabold ${tone}">${value}</div>${hint ? `<div class="text-[11px] text-slate-500">${hint}</div>` : ''}</div>`;
   const row = (l, v, strong = false) => `<div class="flex justify-between gap-3 py-1.5 border-b border-slate-100 last:border-0 ${strong ? 'font-bold' : ''}"><span class="${strong ? '' : 'text-slate-600'}">${l}</span><span class="whitespace-nowrap">${v}</span></div>`;
   const onOff = (v) => (v ? PK.badge('green', 'ON') : PK.badge('gray', 'OFF'));

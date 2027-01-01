@@ -8,7 +8,7 @@
   if (!PK) return;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const nf = (n) => Number(n || 0).toLocaleString('en-IN');
-  const when = (t) => { try { return new Date(t).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } };
+  const when = (t) => { try { return PK.u.fmtDate(new Date(t).toISOString()); } catch (e) { return ''; } };
   const KIND = { custom: ['Aapka message', 'bg-blue-50 text-blue-700'], update: ['Naya version', 'bg-violet-50 text-violet-700'], wallet: ['Wallet kam', 'bg-amber-50 text-amber-800'],
     plan: ['Plan khatam', 'bg-red-50 text-red-700'], staff_bill: ['Staff bill', 'bg-emerald-50 text-emerald-700'], test: ['Test', 'bg-slate-100 text-slate-600'] };
   const AUTO = [['update', '✨ Naya version aaya', 'Har naye build par sab phones ko (din mein max 1 baar)'], ['wallet', '💰 Wallet balance kam', '₹20 se kam hone par us shop ke owner + staff ko (din mein 1 baar)'],

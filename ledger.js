@@ -19,7 +19,7 @@
   const dKey = (v) => String(v || '').slice(0, 10);
   const when = (v) => { const s = String(v || ''); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T00:00:00` : s; };
   const fmt = (v) => PK.u.fmtDate(when(v));
-  const day = (v) => new Date(`${dKey(v)}T12:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  const day = (v) => PK.u.dmy(`${dKey(v)}T12:00:00`);   // v64: dd/mm/yyyy
 
   /* ---------- party ledger data ---------- */
   async function partyRows(c, p) {

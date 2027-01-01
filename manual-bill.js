@@ -55,6 +55,23 @@
     return { it, qty, rate, taxable, pct, tax, total: r2(taxable + tax) };
   };
 
+  /** v64: "Becho" on the Stock page → this item goes into the manual sale bill (qty box ready) */
+  M.addItem = (it) => {
+    if (!it) return;
+    D = D && D.shop === PK.state.clientId ? D : { ...blank(), ...(loadDraft() || {}), shop: PK.state.clientId };
+    let i = D.rows.findIndex((r) => String(r.itemId) === String(it.id));
+    if (i < 0) {
+      const row = { itemId: String(it.id), name: it.name, qty: '', rate: defRate(it) };
+      i = D.rows.findIndex((r) => !r.itemId && !String(r.name).trim());
+      if (i >= 0) D.rows[i] = row; else { D.rows.push(row); i = D.rows.length - 1; }
+    }
+    saveDraft();
+    M._focus = String(it.id);
+    M.set(true);
+    if (PK.purchase && PK.purchase.setTab) PK.purchase.setTab('sale');
+    PK.show('bot');
+  };
+
   /** draws the manual bill screen into el · env.onSaved() refreshes Live Bills */
   M.mount = (el, env = {}) => {
     D = D && D.shop === PK.state.clientId ? D : { ...blank(), ...(loadDraft() || {}), shop: PK.state.clientId };
@@ -365,6 +382,10 @@
     })();
 
     drawRows();
+    if (M._focus) {   // v64: came from Stock → "Becho"
+      const j = D.rows.findIndex((r) => String(r.itemId) === M._focus); M._focus = null;
+      if (j >= 0) setTimeout(() => { const x = body.querySelector(`[data-r="${j}"] [data-rf="qty"]`); if (x) { x.scrollIntoView({ block: 'center', behavior: 'smooth' }); x.focus(); } }, 120);
+    }
   };
 
   /** 💰 payment received from a party (not against one bill) */
@@ -375,6 +396,7 @@
         <div class="grid grid-cols-2 gap-3">
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Amount ₹</span><input name="amt" type="number" min="0" step="any" inputmode="decimal" required class="${PK.cls.input}"></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Mode</span><select name="mode" class="${PK.cls.input}"><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="other">Other</option></select></label>
+          <label class="block col-span-2"><span class="block text-sm font-semibold text-slate-600 mb-1">Date <span class="font-normal text-slate-400">(kis din mila)</span></span><input name="date" type="date" required class="${PK.cls.input}" value="${PK.u.today()}" max="${PK.u.today()}"></label>
         </div>
         <p data-err class="text-sm text-red-700 hidden" role="alert"></p>
         <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">Payment save kariye</button>
@@ -388,10 +410,13 @@
       if (!p) { err.textContent = 'Party list mein se chuniye'; err.classList.remove('hidden'); return; }
       if (!(amt > 0)) { err.textContent = 'Amount likhiye'; err.classList.remove('hidden'); return; }
       const btn = f.querySelector('button'); btn.disabled = true;
-      const { data, error } = await PK.sb.rpc('pk_record_payment', { p_client: String(PK.state.clientId), p_invoice: null, p_party_name: p.name, p_amount: amt, p_mode: f.elements.mode.value, p_note: 'Manual payment' });
-      if (error) { err.textContent = error.message; err.classList.remove('hidden'); btn.disabled = false; return; }
+      const day = f.elements.date.value || PK.u.today();   // v64: payment on an earlier day
+      if (day > PK.u.today()) { err.textContent = 'Aage ki date nahi chalegi'; err.classList.remove('hidden'); btn.disabled = false; return; }
+      const args = { p_client: String(PK.state.clientId), p_invoice: null, p_party_name: p.name, p_amount: amt, p_mode: f.elements.mode.value, p_note: 'Manual payment' };
+      const { data, error } = day === PK.u.today() ? await PK.sb.rpc('pk_record_payment', args) : await PK.sb.rpc('pk_record_payment_on', { ...args, p_date: day });
+      if (error) { err.textContent = /pk_record_payment_on|schema cache|could not find/i.test(error.message) ? 'Purani date ka payment abhi nahi ho sakta (database update v28 baaki) — aaj ki date rakhiye' : error.message; err.classList.remove('hidden'); btn.disabled = false; return; }
       await PK.loadClientData(); m.close();
-      PK.toast(`✅ ${p.name} se ${rs(amt)} jama · baaki udhaar ${rs(data && data.party_udhaar)}`);
+      PK.toast(`✅ ${p.name} se ${rs(amt)} jama${day !== PK.u.today() ? ` (${PK.u.dmy(day)})` : ''} · baaki udhaar ${rs(data && data.party_udhaar)}`);
       if (done) done();
     };
   }

@@ -67,7 +67,7 @@ const SAFE = /[^\u0020-\u007E\u00A0-\u00FF\u2013\u2014\u2018-\u201D\u2022\u2026\
 const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').replace(SAFE, '?').trim();
 const money = (v) => `₹${r2(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const qtyTxt = (v) => (Number.isInteger(n(v)) ? String(n(v)) : r2(v).toString());
-const fmtDate = (d) => { const x = new Date(d); return Number.isNaN(x.getTime()) ? '' : x.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }); };
+const fmtDate = (d) => { const x = new Date(d); return Number.isNaN(x.getTime()) ? '' : x.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' }); };   // v64: dd/mm/yyyy
 
 export async function buildPdf({ rows, client, items, party }) {
   const doc = await PDFDocument.create();

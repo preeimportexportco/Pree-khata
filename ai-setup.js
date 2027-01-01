@@ -12,7 +12,7 @@
   const esc = (s) => PK.u.esc(s);
   const S = { data: null, tab: 'stt', test: {}, adding: false };
   const JOB = { stt: { icon: '🎤', name: 'Speech-to-Text', hint: 'voice → text (mic se bolna)' }, brain: { icon: '🧠', name: 'AI brain', hint: 'message samajhna → bill, payment, stock' } };
-  const fmt = (v) => { try { return new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } };
+  const fmt = (v) => { try { return PK.u.fmtDate(new Date(v).toISOString()); } catch (e) { return ''; } };
   const sw = (attr, on, label) => `<button type="button" ${attr} role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" class="w-12 h-7 rounded-full relative transition ${on ? 'bg-wa' : 'bg-slate-300'}"><span class="absolute top-1 ${on ? 'left-6' : 'left-1'} w-5 h-5 rounded-full bg-white shadow transition-all"></span></button>`;
   const lbl = (t, inner, extra = '') => `<label class="block ${extra}"><span class="block text-xs font-semibold text-slate-500 mb-1">${t}</span>${inner}</label>`;
   const inp = PK.cls.input;

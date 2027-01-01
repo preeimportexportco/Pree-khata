@@ -811,6 +811,7 @@
           <select name="mode" class="h-9 rounded-lg border border-slate-300 px-2 text-sm bg-white"><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option><option value="other">Other</option></select>
           <input name="note" maxlength="200" class="flex-1 min-w-[140px] h-9 rounded-lg border border-slate-300 px-2 text-sm" placeholder="Note (optional)">
         </div>
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Date <span class="font-normal text-slate-400">(kis din diya)</span></span><input name="pdate" type="date" required class="${PK.cls.input}" value="${PK.u.today()}" max="${PK.u.today()}"></label>
         <p class="text-xs text-slate-500">${p ? 'Is bill ka baaki kam hoga.' : 'Pehle purane bill paid honge (sabse purana pehle), phir purana baaki.'}</p>
         <p data-err class="text-sm text-red-700 hidden" role="alert"></p>
         <button class="${PK.cls.btn} w-full bg-wa text-white hover:bg-wa-dark">Payment save kariye</button>
@@ -839,8 +840,11 @@
       if (!p && !s) { err.textContent = 'Supplier list mein se chuniye'; err.classList.remove('hidden'); return; }
       if (!(amt > 0)) { err.textContent = 'Amount likhiye'; err.classList.remove('hidden'); return; }
       const btn = f.querySelector('button:not([type=button])'); btn.disabled = true;
-      const { data, error } = await PK.sb.rpc('pk_pay_supplier', { p_client: shop(), p_supplier: p ? p.supplier_name : s.name, p_amount: amt, p_currency: cur(), p_mode: f.elements.mode.value, p_note: f.elements.note.value.trim() || null, p_purchase: p ? Number(p.id) : null });
-      if (error) { err.textContent = error.message; err.classList.remove('hidden'); btn.disabled = false; return; }
+      const day = f.elements.pdate.value || PK.u.today();   // v64: paid on an earlier day
+      if (day > PK.u.today()) { err.textContent = 'Aage ki date nahi chalegi'; err.classList.remove('hidden'); btn.disabled = false; return; }
+      const args = { p_client: shop(), p_supplier: p ? p.supplier_name : s.name, p_amount: amt, p_currency: cur(), p_mode: f.elements.mode.value, p_note: f.elements.note.value.trim() || null, p_purchase: p ? Number(p.id) : null };
+      const { data, error } = day === PK.u.today() ? await PK.sb.rpc('pk_pay_supplier', args) : await PK.sb.rpc('pk_pay_supplier_on', { ...args, p_date: day });
+      if (error) { err.textContent = /pk_pay_supplier_on|schema cache|could not find/i.test(error.message) ? 'Purani date ka payment abhi nahi ho sakta (database update v28 baaki) — aaj ki date rakhiye' : error.message; err.classList.remove('hidden'); btn.disabled = false; return; }
       m.close();
       PK.toast(`✅ ${data.supplier_name} ko ${money(data.paid, data.currency)} diye · baaki ${[num(data.due_inr) > 0 ? rs(data.due_inr) : '', num(data.due_cny) > 0 ? yen(data.due_cny) : ''].filter(Boolean).join(' + ') || 'kuch nahi'}`);
       await refresh();

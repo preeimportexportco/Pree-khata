@@ -295,7 +295,7 @@
       if (firstOpen && PK.vnote) {                     // v10: earlier voice notes (last 30 days) come back at the top
         PK.vnote.list(key).then((list) => {
           if (!list.length || !chats[key]) return;
-          const day = (d) => { const x = new Date(d), t = new Date(); const y = new Date(t); y.setDate(t.getDate() - 1); return x.toDateString() === t.toDateString() ? 'Aaj' : x.toDateString() === y.toDateString() ? 'Kal' : x.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }); };
+          const day = (d) => { const x = new Date(d), t = new Date(); const y = new Date(t); y.setDate(t.getDate() - 1); return x.toDateString() === t.toDateString() ? 'Aaj' : x.toDateString() === y.toDateString() ? 'Kal' : PK.u.dmy(x); };
           const old = []; let last = '';
           for (const n of list) {
             const d = day(n.at); if (d !== last) { old.push({ from: 'sys', kind: 'sep', text: last ? d : `Pichhle voice notes · ${d}` }); last = d; }
@@ -307,7 +307,7 @@
         });
       }
 
-      const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
+      const today = `${new Date().toLocaleDateString('en-IN', { weekday: 'long' })}, ${PK.u.dmy(new Date())}`;   // v64: dd/mm/yyyy
       root.innerHTML = `
       <div class="space-y-5">
         <section class="hero rounded-3xl p-5 sm:p-7 shadow-lg shadow-blue-600/20 relative overflow-hidden">
