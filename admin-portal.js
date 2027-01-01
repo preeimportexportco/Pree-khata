@@ -12,7 +12,7 @@
   /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
      loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
      1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
-  const BUILD = '61';
+  const BUILD = '62';
   if (window.PK_BUILD !== BUILD) {
     try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
   }
@@ -695,6 +695,60 @@
   }
 
   /** c = client to edit (null = new). prefill = values for a new client (e.g. from a sign-up request). onCreated(result) after create. */
+  /* v62: Add Client → AI features ON/OFF (chat & mic, speaking, charges) and an optional opening wallet fund */
+  function newExtras() {
+    const sp = PK.state.speak || {};
+    const tg = (n, label, hint, on) => `<label class="flex items-start gap-3 rounded-xl border border-slate-200 p-2.5 cursor-pointer hover:bg-slate-50"><input type="checkbox" name="${n}" class="mt-1 w-5 h-5 accent-emerald-600 flex-none" ${on ? 'checked' : ''}>
+      <span><span class="block font-semibold">${label}</span><span class="block text-xs text-slate-500">${hint}</span></span></label>`;
+    const inp = (n, label, v) => `<label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">${label}</span><input name="${n}" type="number" min="0" step="0.01" inputmode="decimal" class="${PK.cls.input}" value="${esc(v)}"></label>`;
+    return `<div class="pt-3 border-t border-slate-200 space-y-2" data-aibox>
+        <div class="text-sm font-bold text-slate-600">🤖 AI features <span class="font-normal text-slate-400">(baad mein bhi badal sakte hain)</span></div>
+        <div class="grid sm:grid-cols-2 gap-2">
+          ${tg('x_ai', 'AI chat & mic', 'Bolkar / likhkar bill banana (AI se samajhna)', true)}
+          ${tg('x_speak', 'AI Speaking 🔊', 'Jawab bolkar sunana', true)}
+          ${tg('x_chg_cmd', 'Command ka charge', 'Har AI command par wallet se katega', true)}
+          ${tg('x_chg_voice', 'Voice → text ka charge', 'Mic se bola hua likhne par', false)}
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          ${inp('x_rate_cmd', '₹ / command (+GST)', 0.35)}
+          ${inp('x_rate_voice', '₹ / voice → text (+GST)', 0.35)}
+          ${inp('x_gst', 'AI GST %', 18)}
+          <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">₹ / spoken reply</span><input name="x_speak_rate" type="number" min="0" step="0.01" inputmode="decimal" class="${PK.cls.input}" placeholder="default ₹${esc(num(sp.rate ?? 0.05))}"></label>
+        </div>
+      </div>
+      <div class="pt-3 border-t border-slate-200 space-y-2">
+        <div class="text-sm font-bold text-slate-600">💰 Wallet mein fund <span class="font-normal text-slate-400">(optional)</span></div>
+        <div class="grid sm:grid-cols-2 gap-2 items-end">
+          <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Amount ₹ (khali = 0)</span><input name="x_fund" type="number" min="0" step="0.01" inputmode="decimal" class="${PK.cls.input} font-bold" placeholder="0"></label>
+          <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Note</span><input name="x_fund_note" maxlength="200" class="${PK.cls.input}" value="Opening fund"></label>
+        </div>
+        <div class="flex flex-wrap gap-2">${[100, 250, 500, 1000, 2000].map((v) => `<button type="button" data-xamt="${v}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">₹${v}</button>`).join('')}</div>
+      </div>`;
+  }
+  /** v62: save the AI switches on the new client — only the columns this database has — then the opening wallet fund */
+  async function applyExtras(id, E) {
+    const have = (PK.state.clients || []).find((x) => x.speak_enabled !== undefined || x.ai_price_mode !== undefined) || null;
+    const ok = (k) => !have || Object.prototype.hasOwnProperty.call(have, k);
+    const patch = {};
+    const put = (k, v) => { if (ok(k)) patch[k] = v; };
+    put('ai_enabled', !!E.x_ai.checked); put('speak_enabled', !!E.x_ai.checked && !!E.x_speak.checked);
+    put('ai_charge_chat', !!E.x_chg_cmd.checked); put('ai_charge_voice', !!E.x_chg_voice.checked);
+    put('ai_price_mode', 'fixed');   // the ₹ / command and ₹ / voice rates above are what the shop pays
+    put('ai_rate_cmd', E.x_rate_cmd.value === '' ? 0.35 : Math.max(0, num(E.x_rate_cmd.value)));
+    put('ai_rate_voice', E.x_rate_voice.value === '' ? 0.35 : Math.max(0, num(E.x_rate_voice.value)));
+    put('ai_gst', E.x_gst.value === '' ? 18 : Math.min(28, Math.max(0, num(E.x_gst.value))));
+    if (E.x_speak_rate.value !== '') put('speak_rate', Math.max(0, num(E.x_speak_rate.value)));
+    const notes = [];
+    if (Object.keys(patch).length) {
+      try { await updateClient(id, patch); } catch (x) { notes.push('AI settings save nahi hui — client ke card par switches se kariye'); }
+    }
+    const fund = num(E.x_fund.value);
+    if (fund > 0) {
+      const { data, error } = await PK.sb.rpc('pk_wallet_adjust', { p_client: String(id), p_amount: fund, p_note: E.x_fund_note.value.trim() || 'Opening fund' });
+      if (error) notes.push(`Wallet fund nahi juda: ${error.message}`); else PK.updateClientLocal(id, { wallet_balance: data.balance });
+    }
+    return { notes, fund };
+  }
   function clientForm(c, prefill = null, onCreated = null) {
     const edit = !!c;
     const pf = prefill || {};
@@ -702,10 +756,10 @@
       <form class="space-y-3">
         <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Business name</span><input name="business_name" required class="${PK.cls.input}" value="${esc(c ? c.business_name : pf.business_name || '')}" placeholder="e.g. Sharma Hardware"></label>
         <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Owner name</span><input name="owner_name" class="${PK.cls.input}" value="${esc(c ? c.owner_name || '' : pf.owner_name || '')}" placeholder="e.g. Rajesh Sharma"></label>
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 items-end">
+        <div class="grid grid-cols-2 ${edit ? 'sm:grid-cols-3' : ''} gap-3 items-end">
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Badge (initials)</span><div class="flex items-center gap-2"><span data-mono-prev></span><input name="monogram" maxlength="3" autocapitalize="characters" class="${PK.cls.input} uppercase font-bold tracking-wider" value="${esc(c ? c.monogram || PK.plans.initials(c.business_name) : pf.business_name ? PK.plans.initials(pf.business_name) : '')}"></div></label>
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Subscription plan</span><select name="plan_tier" class="${PK.cls.input}"><option value="">Auto (users se)</option>${PK.plans.list().map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>
-          <label class="block col-span-2 sm:col-span-1"><span class="block text-sm font-semibold text-slate-600 mb-1">AI ₹ / command <span class="font-normal text-slate-400">+ GST</span></span><input name="ai_rate_cmd" type="number" min="0" step="0.01" class="${PK.cls.input}" value="${esc(c && c.ai_rate_cmd !== undefined && c.ai_rate_cmd !== null ? c.ai_rate_cmd : 0.35)}"></label>
+          ${edit ? `<label class="block col-span-2 sm:col-span-1"><span class="block text-sm font-semibold text-slate-600 mb-1">AI ₹ / command <span class="font-normal text-slate-400">+ GST</span></span><input name="ai_rate_cmd" type="number" min="0" step="0.01" class="${PK.cls.input}" value="${esc(c && c.ai_rate_cmd !== undefined && c.ai_rate_cmd !== null ? c.ai_rate_cmd : 0.35)}"></label>` : ''}
         </div>
         <div class="grid grid-cols-2 gap-3">
           <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Plan status</span><select name="plan_status" class="${PK.cls.input}">${PK.C.PLANS.map((p) => `<option>${esc(p)}</option>`).join('')}</select></label>
@@ -725,7 +779,7 @@
           <div class="grid grid-cols-2 gap-3">
             <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">API username</span><input name="ewb_user" autocomplete="off" class="${PK.cls.input}"></label>
             <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">API password</span><input name="ewb_pass" type="password" autocomplete="new-password" class="${PK.cls.input}" placeholder="khaali = purana rakho"></label>
-          </div></div>` : `<div class="pt-3 border-t border-slate-200 space-y-2">
+          </div></div>` : `${newExtras()}<div class="pt-3 border-t border-slate-200 space-y-2">
             <label class="flex items-center gap-2"><input type="checkbox" name="mklogin" checked class="w-5 h-5 accent-blue-600"> <span class="text-sm font-bold text-slate-700">Owner ka login abhi banao (User ID + Password)</span></label>
             <div data-loginbox class="grid sm:grid-cols-2 gap-3 bg-blue-50/60 rounded-xl p-3">
               <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">User ID</span><input name="lid" class="${PK.cls.input} font-mono lowercase" placeholder="e.g. sharma.hardware" autocapitalize="none"></label>
@@ -751,6 +805,9 @@
       E0.business_name.oninput = () => { if (!E0.lid.dataset.touched) E0.lid.value = suggestId({ business_name: E0.business_name.value }); };
       E0.lid.oninput = () => (E0.lid.dataset.touched = '1');
       if (pf.business_name) E0.lid.value = suggestId({ business_name: pf.business_name });
+      m.el.querySelectorAll('[data-xamt]').forEach((b) => (b.onclick = () => { E0.x_fund.value = b.dataset.xamt; }));
+      const sync = () => { E0.x_speak.disabled = !E0.x_ai.checked; E0.x_chg_voice.disabled = !E0.x_ai.checked; };   // speaking / voice need AI on
+      E0.x_ai.onchange = sync; sync();
     }
     if (edit) PK.api('admin', { action: 'ewb_get', client_id: c.id }).then((r) => {
       f.elements.ewb_user.value = r.ewb_username || '';
@@ -764,11 +821,12 @@
         gstin: E.gstin.value.trim().toUpperCase() || null, address: E.address.value.trim() || null, place: E.place.value.trim() || null,
         pincode: E.pincode.value.replace(/\D/g, '') || null, state_code: E.state_code.value ? Number(E.state_code.value) : null,
         monogram: E.monogram.value.replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || PK.plans.initials(E.business_name.value), plan_tier: E.plan_tier.value || null,
-        ai_rate_cmd: E.ai_rate_cmd.value === '' ? 0.35 : Math.max(0, num(E.ai_rate_cmd.value)) };   // v50: fixed ₹ per command (voice rate: AI Fee → Edit)
+        ...(edit ? { ai_rate_cmd: E.ai_rate_cmd.value === '' ? 0.35 : Math.max(0, num(E.ai_rate_cmd.value)) } : {}) };   // v50: fixed ₹ per command · v62: new client → AI section
       const bad = [];
       if (!row.business_name) bad.push('Business name zaroori hai');
       if (row.gstin && !PK.GSTIN_RE.test(row.gstin)) bad.push('GSTIN format galat hai');
       if (row.pincode && !/^\d{6}$/.test(row.pincode)) bad.push('Pincode 6 digit');
+      if (!edit && E.x_fund && num(E.x_fund.value) < 0) bad.push('Wallet amount minus nahi ho sakta');
       if (bad.length) { err.textContent = bad.join(' · '); err.classList.remove('hidden'); return; }
       const btn = f.querySelector('button:last-of-type'); btn.disabled = true;
       try {
@@ -784,8 +842,11 @@
           if (login && (!login.login_id || login.password.length < 8)) { err.textContent = 'User ID aur kam se kam 8 character ka password daaliye'; err.classList.remove('hidden'); btn.disabled = false; return; }
           const r = await PK.api('admin', { action: 'client_create', ...row, login });
           if (onCreated) { try { await onCreated(r); } catch (x) { /* request marking is best effort */ } }
+          await PK.loadClients();
+          const ex = r && r.client ? await applyExtras(r.client.id, E) : { notes: [], fund: 0 };   // v62
           await PK.loadClients(); PK.renderChrome();
-          PK.toast(`${row.business_name} add ho gaya`);
+          PK.toast(`${row.business_name} add ho gaya${ex.fund > 0 && !ex.notes.some((t) => /Wallet/.test(t)) ? ` · wallet ${rs(ex.fund)}` : ''}`);
+          for (const t of ex.notes) PK.toast(t, 'warn');
           if (login) {
             m.el.querySelector('[data-out]').innerHTML = credentialCard(r.login_id, login.password, row); bindCopy(m.el, r.login_id, login.password, row);
             btn.textContent = 'Done'; btn.disabled = false;
