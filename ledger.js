@@ -319,15 +319,20 @@
     const find = (r) => byId.get(String(r.item_ref || '')) || byName.get(`${String(r.item_name || '').trim().toLowerCase()}|${r.warehouse_id}`) || byName.get(String(r.item_name || '').trim().toLowerCase());
     const T = { sale: 0, cost: 0, saleKnown: 0, gst: 0, unknown: 0, unknownSale: 0, bills: new Set() };
     const grp = { item: new Map(), party: new Map(), day: new Map() };
-    const add = (m, k, label, sale, cost, known) => { const g = m.get(k) || m.set(k, { label, sale: 0, cost: 0, saleKnown: 0, unknownSale: 0, n: 0 }).get(k); g.sale += sale; g.n++; if (known) { g.cost += cost; g.saleKnown += sale; } else g.unknownSale += sale; };
+    const add = (m, k, label, sale, cost, known, r, pr) => {
+      const g = m.get(k) || m.set(k, { label, sale: 0, cost: 0, saleKnown: 0, unknownSale: 0, n: 0, q: 0, its: new Map() }).get(k);
+      g.sale += sale; g.n++; g.q += num(r.qty); if (known) { g.cost += cost; g.saleKnown += sale; } else g.unknownSale += sale;
+      const ik = String(r.item_name || '—'), x = g.its.get(ik) || g.its.set(ik, { name: ik, q: 0, sale: 0, pr: 0 }).get(ik);   // v61: rates per item
+      x.q += num(r.qty); x.sale += sale; x.pr = pr;
+    };
     const missing = new Map();
     for (const r of rows) {
       const sale = r2(num(r.total_amount) - num(r.gst_amount)), it = find(r), pr = it ? num(it.purchase_rate) : 0, known = pr > 0, cost = known ? r2(num(r.qty) * pr) : 0;
       T.sale += sale; T.gst += num(r.gst_amount); T.bills.add(r.invoice_no);
       if (known) { T.cost += cost; T.saleKnown += sale; } else { T.unknown++; T.unknownSale += sale; missing.set(String(r.item_name), (missing.get(String(r.item_name)) || 0) + 1); }
-      add(grp.item, String(r.item_name || '—'), r.item_name || '—', sale, cost, known);
-      add(grp.party, String(r.party_name || '—').toLowerCase(), r.party_name || '—', sale, cost, known);
-      add(grp.day, dKey(r.sale_date), day(r.sale_date), sale, cost, known);
+      add(grp.item, String(r.item_name || '—'), r.item_name || '—', sale, cost, known, r, pr);
+      add(grp.party, String(r.party_name || '—').toLowerCase(), r.party_name || '—', sale, cost, known, r, pr);
+      add(grp.day, dKey(r.sale_date), day(r.sale_date), sale, cost, known, r, pr);
     }
     const profit = r2(T.saleKnown - T.cost), pct = T.saleKnown > 0 ? Math.round((profit / T.saleKnown) * 1000) / 10 : 0;
     const tone = profit > 0 ? 'text-emerald-700' : profit < 0 ? 'text-red-700' : 'text-slate-700';
@@ -380,17 +385,30 @@
         pdf: { head: ['Supplier', 'Bills', 'Kharid (bina GST)', 'GST', 'Total', 'Diya', 'Baaki'], right: [1, 2, 3, 4, 5, 6], body: SV.map((g) => [g.label, nf(g.n), rs(g.buy), rs(g.gst), rs(g.total), rs(g.paid), rs(g.due)]),
           foot: ['Total', nf(K.n), rs(K.buy), rs(K.gst), rs(K.total), rs(r2(K.total - K.due)), rs(K.due)] } };
     } else {
-      const lab = L.pl === 'party' ? 'Party' : L.pl === 'day' ? 'Din' : 'Item';
-      V = { head: [th(lab), th('Bikri', 1), th('Kharid', 1), th('Munafa', 1), th('Margin', 1)].join(''),
-        rows: G.map((g) => `<tr class="border-b border-slate-100"><td class="${PK.cls.td}"><b>${esc(g.label)}</b>${g.unknownSale ? `<div class="text-[11px] text-amber-700">${rs(g.unknownSale)} bina kharid rate</div>` : ''}</td>
+      const lab = L.pl === 'party' ? 'Party' : L.pl === 'day' ? 'Din' : 'Item', IV = L.pl === 'item' || !grp[L.pl];
+      /* v61: every view shows the rates — bikri rate (bina GST, average) and kharid rate per item */
+      const srate = (x) => (x.q > 0 ? r2(x.sale / x.q) : 0);
+      const its = (g) => [...g.its.values()].sort((a, b2) => b2.sale - a.sale);
+      const lineH = (x) => `<div class="whitespace-nowrap">${esc(x.name)} · <b>${nf(x.q)}</b> × <span class="text-blue-800">${rs(srate(x))}</span> <span class="text-slate-400">/</span> <span class="text-emerald-800">${x.pr > 0 ? rs(x.pr) : '—'}</span></div>`;
+      const lineT = (x) => `${x.name}: ${nf(x.q)} × ${rs(srate(x))} (kharid ${x.pr > 0 ? rs(x.pr) : '—'})`;
+      const mg = (g) => (g.saleKnown ? `${Math.round((g.profit / g.saleKnown) * 1000) / 10}%` : '—');
+      const one = (g) => its(g)[0] || { q: 0, sale: 0, pr: 0 };
+      V = { head: [th(lab), ...(IV ? [th('Qty', 1), th('Bikri rate', 1), th('Kharid rate', 1)] : [th('Maal · qty × bikri rate / kharid rate')]), th('Bikri', 1), th('Kharid', 1), th('Munafa', 1), th('Margin', 1)].join(''),
+        rows: G.map((g) => `<tr class="border-b border-slate-100 align-top"><td class="${PK.cls.td}"><b>${esc(g.label)}</b>${g.unknownSale ? `<div class="text-[11px] text-amber-700">${rs(g.unknownSale)} bina kharid rate</div>` : ''}</td>
+              ${IV ? `<td class="${PK.cls.td} text-right whitespace-nowrap">${nf(g.q)}</td><td class="${PK.cls.td} text-right whitespace-nowrap text-blue-800">${rs(srate(one(g)))}</td><td class="${PK.cls.td} text-right whitespace-nowrap text-emerald-800">${one(g).pr > 0 ? rs(one(g).pr) : '—'}</td>`
+                : `<td class="${PK.cls.td} text-xs text-slate-600">${its(g).slice(0, 8).map(lineH).join('')}${g.its.size > 8 ? `<div class="text-slate-400">+${nf(g.its.size - 8)} aur</div>` : ''}</td>`}
               <td class="${PK.cls.td} text-right whitespace-nowrap">${rs(g.sale)}</td><td class="${PK.cls.td} text-right whitespace-nowrap">${g.saleKnown ? rs(g.cost) : '—'}</td>
               <td class="${PK.cls.td} text-right whitespace-nowrap font-semibold ${pc(g.profit)}">${g.saleKnown ? rs(g.profit) : '—'}</td>
-              <td class="${PK.cls.td} text-right whitespace-nowrap">${g.saleKnown ? `${Math.round((g.profit / g.saleKnown) * 1000) / 10}%` : '—'}</td></tr>`).join(''),
-        foot: G.length ? `<tr class="border-t-2 border-slate-800 font-bold"><td class="${PK.cls.td}">Total</td><td class="${PK.cls.td} text-right">${rs(T.sale)}</td><td class="${PK.cls.td} text-right">${rs(T.cost)}</td><td class="${PK.cls.td} text-right ${tone}">${rs(profit)}</td><td class="${PK.cls.td} text-right">${T.saleKnown ? `${pct}%` : '—'}</td></tr>` : '',
+              <td class="${PK.cls.td} text-right whitespace-nowrap">${mg(g)}</td></tr>`).join(''),
+        foot: G.length ? `<tr class="border-t-2 border-slate-800 font-bold"><td class="${PK.cls.td}">Total</td>${IV ? `<td class="${PK.cls.td}"></td><td class="${PK.cls.td}"></td><td class="${PK.cls.td}"></td>` : `<td class="${PK.cls.td}"></td>`}<td class="${PK.cls.td} text-right">${rs(T.sale)}</td><td class="${PK.cls.td} text-right">${rs(T.cost)}</td><td class="${PK.cls.td} text-right ${tone}">${rs(profit)}</td><td class="${PK.cls.td} text-right">${T.saleKnown ? `${pct}%` : '—'}</td></tr>` : '',
         empty: 'Is samay mein koi bikri nahi.',
-        pdf: { head: [lab, 'Bikri (bina GST)', 'Kharid (cost)', 'Munafa', 'Margin'], right: [1, 2, 3, 4],
-          body: G.map((g) => [g.label, rs(g.sale), g.saleKnown ? rs(g.cost) : '—', g.saleKnown ? rs(g.profit) : '—', g.saleKnown ? `${Math.round((g.profit / g.saleKnown) * 1000) / 10}%` : '—']),
-          foot: ['Total', rs(T.sale), rs(T.cost), rs(profit), T.saleKnown ? `${pct}%` : '—'] } };
+        pdf: IV
+          ? { head: [lab, 'Qty', 'Bikri rate', 'Kharid rate', 'Bikri (bina GST)', 'Kharid (cost)', 'Munafa', 'Margin'], right: [1, 2, 3, 4, 5, 6, 7],
+            body: G.map((g) => [g.label, nf(g.q), rs(srate(one(g))), one(g).pr > 0 ? rs(one(g).pr) : '—', rs(g.sale), g.saleKnown ? rs(g.cost) : '—', g.saleKnown ? rs(g.profit) : '—', mg(g)]),
+            foot: ['Total', '', '', '', rs(T.sale), rs(T.cost), rs(profit), T.saleKnown ? `${pct}%` : '—'] }
+          : { head: [lab, 'Maal · qty × bikri rate (kharid rate)', 'Bikri (bina GST)', 'Kharid (cost)', 'Munafa', 'Margin'], right: [2, 3, 4, 5],
+            body: G.map((g) => [g.label, its(g).map(lineT).join('\n'), rs(g.sale), g.saleKnown ? rs(g.cost) : '—', g.saleKnown ? rs(g.profit) : '—', mg(g)]),
+            foot: ['Total', '', rs(T.sale), rs(T.cost), rs(profit), T.saleKnown ? `${pct}%` : '—'] } };
     }
     const VIEWS = [['item', 'Item-wise'], ['party', 'Party-wise'], ['day', 'Day-wise'], ['kharid', 'Kharid vs Bikri'], ['supplier', 'Supplier-wise']];
     const vName = (VIEWS.find((x) => x[0] === L.pl) || VIEWS[0])[1];
@@ -417,10 +435,10 @@
         </table></div>
       </div>`;
     body.querySelectorAll('[data-pl]').forEach((b) => (b.onclick = () => { L.pl = b.dataset.pl; plTab(body, c); }));
-    const text = () => `*${c.business_name || ''}*\nMunafa / Nuksaan · ${day(L.from)} – ${day(L.to)}\n\nBikri (bina GST): ${rs(T.sale)}\nKharid (bika maal): ${rs(T.cost)}\n*${profit >= 0 ? 'Munafa' : 'Nuksaan'}: ${rs(Math.abs(profit))}*${T.saleKnown ? ` (${pct}%)` : ''}\n${purs ? `\nPurchase bills: ${rs(K.total)} (${nf(K.n)})\nSupplier ko dena: ${rs(K.due)}` : ''}\nStock ki keemat: ${rs(stockVal)}\n\n${vName}:\n${V.pdf.body.slice(0, 15).map((r) => `• ${r.filter((x) => x !== '').join(' · ')}`).join('\n')}${V.pdf.body.length > 15 ? `\n… +${V.pdf.body.length - 15}` : ''}`;
+    const text = () => `*${c.business_name || ''}*\nMunafa / Nuksaan · ${day(L.from)} – ${day(L.to)}\n\nBikri (bina GST): ${rs(T.sale)}\nKharid (bika maal): ${rs(T.cost)}\n*${profit >= 0 ? 'Munafa' : 'Nuksaan'}: ${rs(Math.abs(profit))}*${T.saleKnown ? ` (${pct}%)` : ''}\n${purs ? `\nPurchase bills: ${rs(K.total)} (${nf(K.n)})\nSupplier ko dena: ${rs(K.due)}` : ''}\nStock ki keemat: ${rs(stockVal)}\n\n${vName}:\n${V.pdf.body.slice(0, 15).map((r) => `• ${r.filter((x) => x !== '').map((x) => String(x).replace(/\n/g, '; ')).join(' · ')}`).join('\n')}${V.pdf.body.length > 15 ? `\n… +${V.pdf.body.length - 15}` : ''}`;
     PK.share.bind(body, 'plsh', {
       text,
-      pdf: () => ({ title: `Munafa / Nuksaan — ${vName}`, fileName: `profit-${L.pl}-${L.from}-${L.to}`, subtitle: `${day(L.from)} – ${day(L.to)}`, wide: L.pl === 'kharid',
+      pdf: () => ({ title: `Munafa / Nuksaan — ${vName}`, fileName: `profit-${L.pl}-${L.from}-${L.to}`, subtitle: `${day(L.from)} – ${day(L.to)}`, wide: true,
         lines: [`Bikri (bina GST) ${rs(T.sale)} · Kharid (bika maal) ${rs(T.cost)} · ${profit >= 0 ? 'Munafa' : 'Nuksaan'} ${rs(Math.abs(profit))}${T.saleKnown ? ` (${pct}%)` : ''}`,
           purs ? `Purchase bills ${rs(K.total)} (${nf(K.n)}) · Supplier ko dena ${rs(K.due)} · Stock ki keemat ${rs(stockVal)}` : ''],
         head: V.pdf.head, body: V.pdf.body, foot: V.pdf.foot, right: V.pdf.right }),
