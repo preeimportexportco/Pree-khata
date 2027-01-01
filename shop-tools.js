@@ -88,18 +88,31 @@
   const T0 = Date.now();
   // v41: the app checks right away on open and every time it comes back to the screen.
   // Just opened and nothing typed yet → it reloads by itself (once), so the new version shows at once.
-  const busy = () => { const i = document.getElementById('wb-input'); return !!(i && i.value.trim()) || !!document.querySelector('.fixed [role="dialog"], [data-modal]'); };
+  // v60: never reload by itself once the person has touched / typed anything (a bill being made must not vanish)
+  let touched = false;
+  ['pointerdown', 'keydown', 'touchstart'].forEach((ev) => window.addEventListener(ev, () => { touched = true; }, { capture: true, passive: true }));
+  const busy = () => { const i = document.getElementById('wb-input'); return touched || !!(i && i.value.trim()) || !!document.querySelector('.fixed [role="dialog"], [data-modal], #modal-root .modal-wrap'); };
+  /* v60: the server names its app copy "pk-app-<build>-vps" — look for both names. Before, the check never matched on
+     the VPS, so every update waited 25 s and then reloaded the page in the middle of work. */
+  const hasBuild = async (b) => { try { return (await caches.keys()).some((k) => k === `pk-app-${b}` || k.startsWith(`pk-app-${b}-`)); } catch (e) { return true; } };
   /** reload only once the new version is downloaded on the phone (else the old copy would open again) */
-  async function reloadFresh(build) {
+  async function reloadFresh(build, auto) {
     const sw = navigator.serviceWorker;
     try {
-      if (sw && sw.controller && !(await caches.has(`pk-app-${build}`))) {
-        const r = await sw.getRegistration();
-        const ready = new Promise((ok) => { sw.addEventListener('controllerchange', ok, { once: true }); setTimeout(ok, 25000); });
-        if (r) r.update().catch(() => {});
-        await ready;
+      const r = sw && sw.controller ? await sw.getRegistration() : null;
+      // ready = the new copy is on the phone AND its worker has taken over (no install still running)
+      const ready = async () => (await hasBuild(build)) && !(r && (r.installing || r.waiting));
+      if (r && !(await ready())) {
+        r.update().catch(() => {});
+        await new Promise((ok) => {   // at most 12 s
+          let done = false; const fin = () => { if (!done) { done = true; clearInterval(t); ok(); } };
+          sw.addEventListener('controllerchange', fin, { once: true });
+          const t = setInterval(async () => { if (await ready()) fin(); }, 400);
+          setTimeout(fin, 12000);
+        });
       }
     } catch (e) { /* no cache API — plain reload */ }
+    if (auto && busy()) { fresh = build; banner(); return; }   // v60: started typing while it got ready → ask instead
     location.reload();
   }
   let fresh = '';
@@ -112,7 +125,7 @@
       const m = t.match(/PK_BUILD\s*=\s*'([^']+)'/);
       if (m && m[1] !== mine) {
         let tried = ''; try { tried = sessionStorage.getItem('pk.autoreload') || ''; } catch (e) { /* storage off */ }
-        if (Date.now() - T0 < 45000 && !busy() && tried !== m[1]) { try { sessionStorage.setItem('pk.autoreload', m[1]); } catch (e) { /* storage off */ } reloadFresh(m[1]); return; }
+        if (Date.now() - T0 < 45000 && !busy() && tried !== m[1]) { try { sessionStorage.setItem('pk.autoreload', m[1]); } catch (e) { /* storage off */ } reloadFresh(m[1], true); return; }
         fresh = m[1]; banner();
       }
     } catch (e) { /* offline — try later */ }
