@@ -78,6 +78,9 @@
   function open(inp) {
     const kind = inp.dataset.ta;
     list = rank(kind, inp.value);
+    /* v57: a box with data-ta-new offers “+ Naya item: <what was typed>” when no name matches exactly */
+    const typed = String(inp.value || '').trim();
+    if (inp.dataset.taNew !== undefined && typed.length >= 2 && !list.some((x) => String(x.name).trim().toLowerCase() === typed.toLowerCase())) list = [...list, { id: '__new', name: typed, isNew: true }];
     if (!list.length) { close(); return; }
     if (!box || cur !== inp) {
       if (box) box.remove();
@@ -92,13 +95,16 @@
     }
     at = Math.min(at, list.length - 1);
     const label = { party: 'Party', item: 'Item', wh: 'Godown', bill: 'Party / item', supplier: 'Supplier' }[kind] || '';
-    box.innerHTML = `<div class="px-3 py-1 text-[11px] font-semibold text-slate-500 bg-emerald-50 sticky top-0">${esc(label)} — ${list.length} mile</div>${list.map((x, k) => `
+    const found = list.filter((x) => !x.isNew).length;
+    box.innerHTML = `<div class="px-3 py-1 text-[11px] font-semibold text-slate-500 bg-emerald-50 sticky top-0">${esc(label)} — ${found} mile</div>${list.map((x, k) => x.isNew ? `
+      <button type="button" role="option" data-ta-i="${k}" aria-selected="${k === at}" class="w-full text-left px-3 py-2.5 border-t border-slate-200 font-semibold text-wa-dark ${k === at ? 'bg-blue-100' : 'bg-blue-50 hover:bg-blue-100'}">+ Naya ${esc(label.toLowerCase())}: “${esc(x.name)}” add karo</button>` : `
       <button type="button" role="option" data-ta-i="${k}" aria-selected="${k === at}" class="w-full text-left px-3 py-2 border-t border-slate-100 flex items-baseline justify-between gap-2 ${k === at ? 'bg-emerald-100' : 'hover:bg-emerald-50'}">
         <span class="min-w-0 break-words">${hl(x.name, inp.value)}</span>${x.sub ? `<span class="text-[11px] text-slate-500 text-right flex-none max-w-[55%]">${esc(x.sub)}</span>` : ''}</button>`).join('')}`;
   }
   function pick(k) {
     const x = list[k], inp = cur;
     if (!x || !inp) return;
+    if (x.isNew) { close(); inp.dispatchEvent(new CustomEvent('pk-new', { bubbles: true, detail: { kind: inp.dataset.ta, name: x.name } })); return; }
     inp.value = x.name;
     close();
     picking = true; try { inp.dispatchEvent(new Event('input', { bubbles: true })); } finally { picking = false; }

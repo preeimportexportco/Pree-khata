@@ -10,7 +10,7 @@
 import { handler, getCaller, serviceClient, HttpError, planPaused, planPausedError } from './_lib/common.js';
 import { geminiGenerate, geminiModels, logUsage, chargeTokens, WALLET_LOW_AT } from './_lib/gemini.js';
 import { walletLow } from './_lib/push.js';
-import { loadSetup, jobReady, jobLabel, runJob, openAiChat, geminiModelsFor, costOfProvider, logUsageCost } from './_lib/ai-providers.js';
+import { loadSetup, jobReady, jobLabel, runJob, openAiChat, geminiModelsFor, costOfProvider, logUsageCost, callsInText } from './_lib/ai-providers.js';
 
 const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const S = (description, extra = {}) => ({ type: 'STRING', description, ...extra });
@@ -82,9 +82,8 @@ export const PURCHASE_TOOLS = [
         qty: N('Quantity bought'), unit: S('Unit spoken (carton, piece, kg...)'),
         rate: N('Purchase price PER UNIT in the bill currency, only if spoken'),
         line_total: N('Whole amount for this line if spoken as a total') }, required: ['item_name'] } },
-      currency: S('INR for rupees (default); CNY when the prices are in yuan / RMB / ¥ / "chinese paisa"', { enum: ['INR', 'CNY'] }),
-      fx_rate: N('Rupees for ONE yuan, only if said ("rate 12.10", "1 yuan = 12 rupaye", "12.1 ke hisaab se yuan")'),
       payment_mode: S('paid = whole bill paid to the supplier now; unpaid = nothing paid / baaki / udhaar; partial = some paid now; unspecified = not said', { enum: ['paid', 'unpaid', 'partial', 'unspecified'] }),
+      pay_method: S('How the supplier was paid, only if said', { enum: ['cash', 'upi', 'bank', 'cheque', 'other'] }),
       amount_paid: N('Money paid to the supplier now, only for partial payment (in the bill currency)') }, required: ['items'] } },
   TOOLS.find((t) => t.name === 'reply'),
 ];
@@ -98,7 +97,6 @@ Rules:
 - "X se liya / kharida / mangwaya / aaya / purchase kiya", "X ka maal aaya", "bought from X" → supplier_name X. Never treat the supplier as a customer.
 - Numbers: ek=1, do=2, teen=3, char=4, paanch=5, das=10, bees=20, pachas=50, sau=100, hazaar=1000, lakh=100000. A number right BEFORE a product is its qty.
 - One entry in items PER product, never merge or drop one. Item names: brand + product only. Map to the exact SHOP ITEMS name when it clearly is one; else keep the spoken name.
-- Prices in yuan / RMB / ¥ / "yuan mein" → currency CNY, rates in yuan. "rate 12.10" / "1 yuan 12 rupaye" next to yuan = fx_rate (rupees per yuan), never an item price. No yuan words → INR.
 - Never invent rates, qty or fx_rate that were not said.
 - payment: "poora de diya / paid / payment kar diya" → paid; "baaki / udhaar / abhi nahi diya" → unpaid; "500 de diye" → partial with amount_paid 500; not said → unspecified.
 SHOP ITEMS (name | unit | sale rate | godown | stock): ${JSON.stringify(ctx.items)}
@@ -156,9 +154,8 @@ export function sanitizeCall(name, a) {
       out.supplier_name = s(a.supplier_name, 80);
       out.supplier_bill_no = s(a.supplier_bill_no, 40);
       out.items = (Array.isArray(a.items) ? a.items : []).slice(0, 50).filter((l) => l && l.item_name).map((l) => ({ item_name: cleanItemName(s(l.item_name, 100), l.qty), qty: n(l.qty) || 1, unit: s(l.unit, 20), rate: n(l.rate), line_total: n(l.line_total) }));
-      out.currency = a.currency === 'CNY' ? 'CNY' : 'INR';
-      out.fx_rate = out.currency === 'CNY' ? n(a.fx_rate) : undefined;
-      if (out.fx_rate !== undefined && out.fx_rate > 1000) delete out.fx_rate;
+      out.currency = 'INR';   // v57: ₹ only
+      out.pay_method = ['cash', 'upi', 'bank', 'cheque', 'other'].includes(a.pay_method) ? a.pay_method : undefined;
       out.payment_mode = ['paid', 'unpaid', 'partial', 'unspecified'].includes(a.payment_mode) ? a.payment_mode : 'unspecified';
       out.amount_paid = n(a.amount_paid);
       break;
@@ -174,7 +171,7 @@ export function sanitizeCall(name, a) {
     case 'add_udhaar': out.party_name = s(a.party_name, 60); out.amount = n(a.amount); out.note = s(a.note, 120); break;
     case 'check_udhaar': out.party_name = s(a.party_name, 60); break;
     case 'check_stock': out.item_name = s(a.item_name, 100); out.low_only = b(a.low_only); out.warehouse_name = s(a.warehouse_name, 60); break;
-    case 'add_item': Object.assign(out, { item_name: s(a.item_name, 100), rate: n(a.rate), purchase_rate: n(a.purchase_rate), opening_stock: n(a.opening_stock), unit: s(a.unit, 20), warehouse_name: s(a.warehouse_name, 60), gst_percent: [0, 5, 12, 18, 28].includes(Number(a.gst_percent)) ? Number(a.gst_percent) : undefined, hsn_code: s(a.hsn_code, 12) }); break;
+    case 'add_item': Object.assign(out, { item_name: s(a.item_name, 100), rate: n(a.rate), purchase_rate: n(a.purchase_rate), opening_stock: n(a.opening_stock), unit: s(a.unit, 20), warehouse_name: s(a.warehouse_name, 60), gst_percent: [0, 5, 12, 18, 28].includes(Number(a.gst_percent)) ? Number(a.gst_percent) : undefined, hsn_code: (String(a.hsn_code ?? '').replace(/\D/g, '').slice(0, 8)) || undefined }); break;   // v57: HSN is 4–8 digits
     case 'update_item_rate': Object.assign(out, { item_name: s(a.item_name, 100), sale_rate: n(a.sale_rate), purchase_rate: n(a.purchase_rate) }); break;
     case 'add_warehouse': out.name = s(a.name, 60); out.address = s(a.address, 160); break;
     case 'list_warehouses': break;
@@ -205,6 +202,13 @@ export function callsFrom(json, raw = null) {
   }
   if (!calls.length) {
     const txt = raw ? String(raw.text || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim() : parts.filter((p) => !p.thought).map((p) => p.text || '').join(' ').trim();
+    for (const f of callsInText(txt)) {   // v57: a call the AI wrote as text is still a call, never shown raw
+      if (f && NAMES.has(f.name)) { const args = sanitizeCall(f.name, f.args); if (args) calls.push({ name: f.name, args }); }
+    }
+  }
+  if (!calls.length) {
+    const txt = raw ? String(raw.text || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim() : parts.filter((p) => !p.thought).map((p) => p.text || '').join(' ').trim();
+    if (/^\s*[[{].*"name"\s*:/s.test(txt)) { calls.push({ name: 'reply', args: { text: 'Maaf kijiye, samajh nahi aaya. Dobara boliye — jaise "10 diary add karo, rate 50".' } }); return calls; }
     calls.push({ name: 'reply', args: { text: clip(txt, 600) || 'Maaf kijiye, samajh nahi aaya. Dobara boliye — jaise "Ramesh ko 10 bori cement 380 ka diya".' } });
   }
   return calls.slice(0, 6);

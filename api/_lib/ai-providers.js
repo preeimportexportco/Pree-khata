@@ -236,7 +236,45 @@ export async function openAiChat(p, { system, message, tools, timeoutMs = 25000 
   const u = j.usage || {};
   const cached = Number((u.prompt_tokens_details || {}).cached_tokens) || 0;
   const tokens = { in: Math.max(0, (Number(u.prompt_tokens) || 0) - cached), audio: 0, cached, out: Number(u.completion_tokens) || 0 };
-  return { calls, text: typeof msg.content === 'string' ? msg.content : '', tokens, model: j.model || p.brain_model };
+  const content = typeof msg.content === 'string' ? msg.content : '';
+  if (!calls.length && content) calls.push(...callsInText(content));   // v57: some models write the call as text
+  return { calls, text: content, tokens, model: j.model || p.brain_model };
+}
+
+/* v57: a function call written as TEXT — [{"name":"add_item","parameters":{...}}], {"name":..,"arguments":..},
+   in ``` fences, cut off, or with a runaway number (an HSN of 40 digits). → [{ name, args }] */
+export function callsInText(text) {
+  let t = String(text || '').replace(/<think>[\s\S]*?<\/think>/g, '').replace(/```(?:json)?/gi, '').trim();
+  const at = t.search(/[[{]/); if (at < 0 || !/"name"\s*:/.test(t)) return [];
+  t = t.slice(at).replace(/(\d{12})\d{4,}/g, '$1');              // stop a looping number
+  const tryParse = (x) => { try { return JSON.parse(x); } catch (e) { return undefined; } };
+  let v = tryParse(t);
+  if (v === undefined) {                                           // close what was left open
+    let s = t.replace(/,\s*$/, ''), inStr = false, esc = false; const stack = [];
+    for (const ch of s) {
+      if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') inStr = true; else if (ch === '{' || ch === '[') stack.push(ch === '{' ? '}' : ']'); else if (ch === '}' || ch === ']') stack.pop();
+    }
+    if (inStr) s += '"';
+    s = s.replace(/,\s*"[^"]*"\s*:?\s*"?$/, '').replace(/[,:]\s*$/, '');
+    v = tryParse(s + stack.reverse().join(''));
+    if (v === undefined) {                                         // last try: the last complete key
+      const cut = s.lastIndexOf(',');
+      if (cut > 0) v = tryParse(s.slice(0, cut) + stack.join(''));
+    }
+  }
+  if (v === undefined) {                                           // flat fields by pattern
+    const name = (t.match(/"name"\s*:\s*"([a-z_]+)"/) || [])[1]; if (!name) return [];
+    const args = {}; const body = t.slice(t.search(/"(parameters|arguments|args)"/) + 1 || 0);
+    for (const m of body.matchAll(/"([a-z_]+)"\s*:\s*("((?:[^"\\]|\\.)*)"|-?\d+(?:\.\d+)?|true|false)/g)) if (m[1] !== 'name' || args.name === undefined) args[m[1]] = m[3] !== undefined ? m[3] : JSON.parse(m[2]);
+    delete args.parameters; return [{ name, args }];
+  }
+  const list = Array.isArray(v) ? v : v && Array.isArray(v.tool_calls) ? v.tool_calls : [v];
+  return list.filter((c) => c && typeof c === 'object').map((c) => {
+    const f = c.function || c; let args = f.parameters ?? f.arguments ?? f.args ?? {};
+    if (typeof args === 'string') args = tryParse(args) || {};
+    return { name: f.name, args };
+  }).filter((c) => typeof c.name === 'string');
 }
 
 /* ---------------- speech-to-text (Sarvam Saaras + OpenAI-style /audio/transcriptions) ---------------- */
