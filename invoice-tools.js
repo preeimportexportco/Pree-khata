@@ -112,7 +112,7 @@
     const f = m.el.querySelector('form'), body = m.el.querySelector('[data-lines]'), err = m.el.querySelector('[data-err]');
     const draw = () => {
       body.innerHTML = lines.map((l, i) => `<tr class="border-b border-slate-100" data-i="${i}">
-        <td class="${PK.cls.td} font-semibold">${esc(l.name)}${l.item_id ? ' <span class="text-[10px] font-bold text-emerald-700">NEW</span>' : ''}<div class="text-xs text-slate-500">GST ${Math.round(l.pct)}%</div></td>
+        <td class="${PK.cls.td} font-semibold">${esc(l.name)}${l.item_id ? ' <span class="text-[10px] font-bold text-emerald-700">NEW</span>' : ''}${gstOn ? `<div class="text-xs text-slate-500">GST ${Math.round(l.pct)}%</div>` : ''}</td>
         <td class="${PK.cls.td}"><input data-q type="number" min="0" step="any" class="w-24 h-10 px-2 rounded-lg border border-slate-300 bg-white" value="${esc(l.qty)}" aria-label="Qty ${esc(l.name)}">${l.unit ? ` <span class="text-xs text-slate-500">${esc(l.unit)}</span>` : ''}</td>
         <td class="${PK.cls.td}"><input data-r type="number" min="0" step="any" class="w-28 h-10 px-2 rounded-lg border border-slate-300 bg-white" value="${esc(l.rate)}" aria-label="Rate ${esc(l.name)}"></td>
         <td class="${PK.cls.td} text-right font-semibold" data-t></td>

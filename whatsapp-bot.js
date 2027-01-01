@@ -99,14 +99,14 @@
         </div>
         <div class="py-3 text-sm"><span class="text-slate-500">Bill To:</span> <b>${esc(b0.party_name)}</b>${party && party.phone ? ' · ' + esc(party.phone) : ''}${party && party.gstin ? ` · <span class="font-mono">${esc(party.gstin)}</span>` : ''}</div>
         <div class="overflow-x-auto"><table class="w-full text-sm">
-          <thead><tr class="bg-slate-100"><th class="p-2 text-left">#</th><th class="p-2 text-left">Item</th><th class="p-2 text-right">Qty</th><th class="p-2 text-right">Rate</th><th class="p-2 text-right">Taxable</th><th class="p-2 text-right">GST</th><th class="p-2 text-right">Amount</th></tr></thead>
-          <tbody>${lines.map((l, i) => `<tr class="border-b border-slate-200"><td class="p-2">${i + 1}</td><td class="p-2 font-medium">${esc(l.b.item_name)}</td><td class="p-2 text-right whitespace-nowrap">${esc(PK.qtyU(l.b))}</td><td class="p-2 text-right whitespace-nowrap">${rs(l.b.rate)}</td><td class="p-2 text-right whitespace-nowrap">${rs(l.taxable)}</td><td class="p-2 text-right whitespace-nowrap">${l.pct}% · ${rs(l.gst)}</td><td class="p-2 text-right font-semibold whitespace-nowrap">${rs(l.total)}</td></tr>`).join('')}</tbody>
+          <thead><tr class="bg-slate-100"><th class="p-2 text-left">#</th><th class="p-2 text-left">Item</th><th class="p-2 text-right">Qty</th><th class="p-2 text-right">Rate</th>${g.gst > 0 ? '<th class="p-2 text-right">Taxable</th><th class="p-2 text-right">GST</th>' : ''}<th class="p-2 text-right">Amount</th></tr></thead>
+          <tbody>${lines.map((l, i) => `<tr class="border-b border-slate-200"><td class="p-2">${i + 1}</td><td class="p-2 font-medium">${esc(l.b.item_name)}</td><td class="p-2 text-right whitespace-nowrap">${esc(PK.qtyU(l.b))}</td><td class="p-2 text-right whitespace-nowrap">${rs(l.b.rate)}</td>${g.gst > 0 ? `<td class="p-2 text-right whitespace-nowrap">${rs(l.taxable)}</td><td class="p-2 text-right whitespace-nowrap">${l.pct}% · ${rs(l.gst)}</td>` : ''}<td class="p-2 text-right font-semibold whitespace-nowrap">${rs(l.total)}</td></tr>`).join('')}</tbody>
         </table></div>
         <div class="flex flex-wrap justify-between gap-4 mt-4">
           <div class="text-sm max-w-sm"><div class="text-slate-500">Amount in words</div><div class="font-semibold">${esc(PK.u.inWords(g.total))}</div>
             <div class="mt-2">${PK.badge(tone, label)}${paid > 0 && ps.status !== 'paid' ? ` <span class="text-xs text-slate-500">Mila ${rs(paid)}</span>` : ''}</div></div>
           <div class="text-sm min-w-[220px]">
-            <div class="flex justify-between"><span>Taxable value</span><span>${rs(taxable)}</span></div>
+            ${g.gst > 0 ? `<div class="flex justify-between"><span>Taxable value</span><span>${rs(taxable)}</span></div>` : ''}
             ${g.gst > 0 ? `<div class="flex justify-between"><span>CGST</span><span>${rs(g.gst / 2)}</span></div><div class="flex justify-between"><span>SGST</span><span>${rs(g.gst - r2(g.gst / 2))}</span></div>` : ''}
             <div class="flex justify-between border-t-2 border-slate-800 mt-1 pt-1 text-lg font-bold"><span>Kul / Total</span><span>${rs(g.total)}</span></div>
           </div>
@@ -223,12 +223,43 @@
     PK.emit('bill:saved', data);   // v37: push.js tells the owner when staff made it
     return data;
   }
+  PK.sale = { commit: (d) => commitSale(d), compute: computeLines };   // v53: the manual bill screen saves through the same path
   async function commitPayment(d) {
     const v0 = cacheVer();
     const { data, error } = await PK.sb.rpc('pk_record_payment', { p_client: String(PK.state.clientId), p_invoice: null, p_party_name: d.party.match.name, p_amount: d.amount, p_mode: d.mode || 'cash', p_note: d.raw || null });
     if (error) throw new Error(error.message);
     await refreshAfter(v0, { parties: [d.party.match.name] });
     return data.party_udhaar;
+  }
+
+  /* ---------------- v53: an open bill survives the phone's Back button and an app restart ---------------- */
+  const OPEN_KINDS = ['confirm', 'paycard', 'ba', 'sharecard'];
+  PK.botPending = () => Object.values(chats).some((list) => (list || []).some((m) => OPEN_KINDS.includes(m.kind) && (m.status === 'pending' || m.status === 'saving')));
+  const chatKey = (k) => `pk.chat.${(PK.state.profile && PK.state.profile.id) || 'x'}.${k}`;
+  let saveT = null;
+  function saveChat(k) {
+    clearTimeout(saveT);
+    saveT = setTimeout(() => {
+      try {
+        const list = (chats[k] || []).filter((m) => m.kind !== 'typing' && m.kind !== 'voice').slice(-60);
+        localStorage.setItem(chatKey(k), JSON.stringify({ at: Date.now(), list }));
+      } catch (e) { /* storage full / blocked → nothing saved */ }
+    }, 250);
+  }
+  function loadChat(k) {
+    try {
+      const raw = localStorage.getItem(chatKey(k)); if (!raw) return null;
+      const o = JSON.parse(raw);
+      if (!o || !Array.isArray(o.list) || !o.list.length || Date.now() - o.at > 24 * 3600 * 1000) return null;
+      const S = PK.state;
+      for (const m of o.list) {
+        if (m.status === 'saving') m.status = 'pending';
+        const d = m.data;
+        if (d && Array.isArray(d.lines)) for (const l of d.lines) if (l && l.item) { const f = (S.items || []).find((i) => String(i.id) === String(l.item.id)); l.item = f || l.item; }
+        if (d && d.party && d.party.match) { const f = (S.parties || []).find((p) => String(p.id) === String(d.party.match.id)); if (f) d.party.match = f; }
+      }
+      return o.list;
+    } catch (e) { return null; }
   }
 
   /* ---------------- View ---------------- */
@@ -238,8 +269,10 @@
       if (!c) { root.innerHTML = ''; return; }
       if (ui.warehouse === null || (ui.warehouse !== 'all' && !S.warehouses.some((w) => String(w.id) === String(ui.warehouse)))) ui.warehouse = S.warehouses.length === 1 ? String(S.warehouses[0].id) : 'all';
       const key = String(c.id);
+      const MANUAL = !!(PK.manual && PK.manual.on());   // v53: Manual billing (no AI)
       // Greeting always uses the ACTIVE SHOP's name (never the logged-in admin's name)
       const firstOpen = !chats[key];
+      if (!chats[key]) { const back = loadChat(key); if (back) chats[key] = back; }   // v53: after Back / app restart the chat (and an open bill) comes back
       chats[key] = chats[key] || [{ from: 'bot', time: now(), text: `Namaste ${c.business_name || 'ji'}! 🙏\nBolkar ya likhkar sab yahin se kariye — bill, payment, udhaar, stock, naya item, rate, godown, party, staff login aur E-Way Bill.\n"help" likhiye poori list ke liye.` }];
       if (firstOpen && PK.vnote) {                     // v10: earlier voice notes (last 30 days) come back at the top
         PK.vnote.list(key).then((list) => {
@@ -274,19 +307,21 @@
                 </div>
               </div>
             </div>
-            <div class="relative">
-              ${S.warehouses.length ? `<label class="block text-xs opacity-80 mb-1" for="wb-wh">Warehouse / Godown</label>
+            <div class="relative flex flex-col gap-2 items-start">
+              ${PK.manual ? PK.manual.toggleHTML() : ''}
+              <div>${S.warehouses.length ? `<label class="block text-xs opacity-80 mb-1" for="wb-wh">Warehouse / Godown</label>
                 <select id="wb-wh" class="h-11 min-w-[200px] rounded-xl bg-black/10 border border-white/40 px-3 font-semibold focus:outline-none focus:ring-2 focus:ring-white/60" style="color:inherit">
                   <option value="all" class="text-ink">Sab godown / All</option>${S.warehouses.map((w) => `<option value="${esc(w.id)}" class="text-ink">${esc(w.name)}</option>`).join('')}</select>`
-              : `<button data-go="stock" class="h-11 px-4 rounded-xl bg-white text-wa-dark font-bold">+ Pehla warehouse banaiye</button>`}
+              : `<button data-go="stock" class="h-11 px-4 rounded-xl bg-white text-wa-dark font-bold">+ Pehla warehouse banaiye</button>`}</div>
             </div>
           </div>
         </section>
 
         <div id="wb-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-4"></div>
 
+        ${MANUAL ? `<section id="wb-manual" class="${PK.cls.card} p-4 sm:p-5"></section>` : ''}
         <div class="grid lg:grid-cols-12 gap-5 items-start">
-          <section class="lg:col-span-5 ${PK.cls.card} overflow-hidden flex flex-col">
+          <section class="lg:col-span-5 ${PK.cls.card} overflow-hidden flex flex-col ${MANUAL ? 'hidden' : ''}">
             <div class="px-4 py-3 border-b border-slate-100 flex items-center gap-3">
               <div class="w-10 h-10 rounded-xl bg-blue-50 text-wa grid place-items-center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
               <div class="flex-1"><div class="font-head font-bold leading-tight">Voice / Chat Billing</div><div class="text-xs text-slate-500">Hindi · Hinglish · English — bolo ya likho</div></div>
@@ -307,7 +342,7 @@
             <p id="wb-note" class="px-4 pb-3 -mt-1 text-xs text-amber-700 hidden"></p>
           </section>
 
-          <section class="lg:col-span-7 ${PK.cls.card} p-4 sm:p-5">
+          <section class="${MANUAL ? 'lg:col-span-12' : 'lg:col-span-7'} ${PK.cls.card} p-4 sm:p-5">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h2 class="font-head text-lg font-bold">Live Bills <span class="text-xs font-body text-emerald-600 align-middle" id="wb-live"></span></h2>
               <div class="flex gap-2 flex-wrap">
@@ -322,6 +357,8 @@
 
       const $ = (s) => root.querySelector(s);
       root.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => PK.show(b.dataset.go)));
+      { const tg = root.querySelector('[data-mode-toggle]');   // v53: AI ⇄ Manual
+        if (tg) tg.onclick = () => { if (PK.voice && PK.voice.stop) { try { PK.voice.stop(); } catch (e) { /* ignore */ } } PK.manual.set(!PK.manual.on()); PK.toast(PK.manual.on() ? 'Manual billing — bina AI' : 'AI billing — bolo ya likho'); PK.show('bot'); }; }
       if ($('#wb-wh')) { $('#wb-wh').value = ui.warehouse; $('#wb-wh').onchange = (e) => { ui.warehouse = e.target.value; drawKpis(); renderSamples(); }; }
       $('#wb-bfilter').value = ui.billsFilter;
       $('#wb-bfilter').onchange = (e) => { ui.billsFilter = e.target.value; loadBills(); };
@@ -396,17 +433,41 @@
       let turn = null;                    // v8: bot messages of the current user turn → spoken once (one charge)
       const push = (m) => { const x = { time: now(), ...m }; chats[key].push(x); if (turn && x.from === 'bot' && x.kind !== 'typing') turn.push(x); drawMsgs(); };
       const ctx = () => ({ items: scopedItems(), parties: S.parties });
+      /* v53: every message can be copied or forwarded (WhatsApp / any app) */
+      const ICON_COPY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+      const ICON_FWD = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5 6 6-6 6"/><path d="M21 11H9a6 6 0 0 0-6 6v2"/></svg>';
+      function msgText(m) {
+        if (!m || m.kind === 'sep' || m.kind === 'typing') return '';
+        if (m.kind === 'voice') return String((m.note && m.note.transcript) || '');
+        if (m.kind === 'confirm' && m.data && m.data.intent === 'sale') {
+          const d = m.data, pn = d.party && (d.party.match ? d.party.match.name : d.party.newName || d.party.spoken);
+          const ls = (d.lines || []).filter((l) => l.item || l.spoken).map((l) => { const rr = l.item ? P().resolveRate(l, l.item) : { rate: 0 }; return `• ${nf(l.qty)} ${(l.item && l.item.unit) || l.unit || ''} ${l.item ? l.item.name : l.spoken}${rr.rate > 0 ? ` @ ${rs(rr.rate)}` : ''}`; });
+          return [`${c.business_name || ''}`, pn ? `Party: ${pn}` : '', ...ls].filter(Boolean).join('\n');
+        }
+        if (m.kind === 'confirm' && m.data && m.data.intent === 'payment') return `Payment: ${rs(m.data.amount)}${m.data.party && m.data.party.match ? ` · ${m.data.party.match.name}` : ''}`;
+        if (m.kind === 'paycard' && m.data) return `Bill ${m.data.invoice_no} · ${m.data.party} · ${rs(m.data.total)}`;
+        return typeof m.text === 'string' ? m.text : '';
+      }
+      async function copyText(t) {
+        try { await navigator.clipboard.writeText(t); return true; } catch (e) { /* fallback below */ }
+        try { const ta = document.createElement('textarea'); ta.value = t; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;left:-9999px'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch (e) { return false; }
+      }
+      async function forwardText(t) {
+        if (navigator.share) { try { await navigator.share({ text: t }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+        window.open(`https://wa.me/?text=${encodeURIComponent(t)}`, '_blank', 'noopener');
+      }
       function drawMsgs() {
         if (PK.vnote) PK.vnote.attach(msgsEl);
         msgsEl.innerHTML = chats[key].map((m, idx) => m.kind === 'sep' ? `<div class="flex justify-center"><span class="text-[11px] font-semibold text-slate-500 bg-white/90 border border-slate-200 rounded-full px-3 py-0.5 shadow-sm">${esc(m.text)}</span></div>` : `
           <div class="flex ${m.from === 'me' ? 'justify-end' : 'justify-start'}">
             <div class="max-w-[92%] rounded-2xl px-3 py-2 shadow-sm ${m.from === 'me' ? 'bg-wa text-white rounded-tr-md' : 'bg-white rounded-tl-md'}">
               ${m.kind === 'voice' && PK.vnote ? PK.vnote.html(m) : m.kind === 'confirm' ? cardHTML(m, idx) : m.kind === 'paycard' ? payCardHTML(m, idx) : m.kind === 'sharecard' ? shareCardHTML(m, idx) : m.kind === 'ba' ? PK.botActions.html(m, idx, env) : m.kind === 'typing' ? '<p class="text-sm text-slate-500 inline-flex items-center gap-1.5" aria-label="Samajh raha hoon"><span class="pk-dots"><i></i><i></i><i></i></span>Samajh raha hoon…</p>' : `<p class="text-[15px] whitespace-pre-wrap">${esc(m.text)}</p>`}
-              <div class="text-[11px] ${m.from === 'me' ? 'text-blue-100' : 'text-slate-400'} text-right mt-0.5">${esc(m.time)}${m.kind === 'voice' && PK.vnote ? PK.vnote.ticks(m.note) : ''}</div>
+              <div class="text-[11px] ${m.from === 'me' ? 'text-blue-100' : 'text-slate-400'} flex items-center justify-end gap-1 mt-0.5">${msgText(m) ? `<button type="button" data-mc="copy" data-i="${idx}" class="pk-mc w-7 h-7 -my-1 rounded-full grid place-items-center hover:bg-black/10" aria-label="Copy message" title="Copy">${ICON_COPY}</button><button type="button" data-mc="fwd" data-i="${idx}" class="pk-mc w-7 h-7 -my-1 rounded-full grid place-items-center hover:bg-black/10" aria-label="Forward message" title="Forward / share">${ICON_FWD}</button>` : ''}<span>${esc(m.time)}</span>${m.kind === 'voice' && PK.vnote ? PK.vnote.ticks(m.note) : ''}</div>
             </div>
           </div>`).join('');
         msgsEl.scrollTop = msgsEl.scrollHeight;
         fillNextNo();
+        saveChat(key);
       }
       /* v21: the bill-number box shows which number it gets if left empty */
       async function fillNextNo() {
@@ -450,7 +511,7 @@
               ${lab('Bill qty', `<input data-f="qty" data-nq="${idx}-${li}" type="number" min="0" step="any" inputmode="decimal" class="${inp}" value="${esc(l.qty)}">`)}
               ${lab('Unit', `<select data-f="unit" class="${inp} !px-1">${[...new Set([F.unit || unit, ...PK.C.UNITS])].map((u) => `<option ${u === (F.unit || unit) ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>`)}
               ${lab('Rate ₹ (optional)', `<input data-f="rate" type="number" min="0" step="any" inputmode="decimal" class="${inp}" placeholder="₹" value="${esc(rateV)}">`)}
-              ${lab('GST', `<select data-f="gst" class="${inp} !px-1">${PK.C.GSTS.map((g) => `<option value="${g}" ${String(g) === String(F.gst ?? 18) ? 'selected' : ''}>${g}%</option>`).join('')}</select>`)}
+              ${gstOn ? lab('GST', `<select data-f="gst" class="${inp} !px-1">${PK.C.GSTS.map((g) => `<option value="${g}" ${String(g) === String(F.gst ?? 18) ? 'selected' : ''}>${g}%</option>`).join('')}</select>`) : `<input type="hidden" data-f="gst" value="${esc(String(F.gst ?? 18))}">`}
               ${lab('Opening stock', `<input data-f="stock" type="number" min="0" step="any" inputmode="decimal" class="${inp}" value="${esc(F.stock ?? l.qty)}">`)}
               <div class="relative min-w-0" data-ta-host>${lab('Godown', `<input data-f="whname" data-nw="${idx}-${li}" data-ta="wh" autocomplete="off" class="${inp}" placeholder="Godown" value="${esc(F.whname ?? wn)}">`)}<input type="hidden" data-f="wh" value="${esc(wid)}"></div>
             </div>
@@ -513,7 +574,7 @@
             ${chip(`data-act="mode" data-m="udhaar" data-i="${idx}"`, `${d.payMode === 'udhaar' ? '● ' : ''}Sab udhaar`, d.payMode === 'udhaar' ? 'blue' : 'gray')}
             ${d.payMode === 'due' ? chip(`data-act="mode" data-m="due" data-i="${idx}"`, `● ${rs(d.dueAmt)} udhaar${linesOk ? ` · ${rs(Math.max(0, r2(total - num(d.dueAmt))))} mila` : ''}`, 'blue') : ''}
             ${chip(`data-act="mode" data-m="ask" data-i="${idx}"`, `${d.payMode === 'ask' || !d.payMode ? '● ' : ''}Kitna mila? (save ke baad poochho)`, d.payMode === 'ask' || !d.payMode ? 'blue' : 'gray')}
-            ${!gstOn ? '<span class="text-slate-400">· GST OFF</span>' : ''}</div>
+</div>
           ${total > PK.C.EWAY_LIMIT ? '<div class="text-xs text-amber-700">₹50,000 se zyada — E-Way Bill lagega.</div>' : ''}
           ${foot(m, idx, partyOk && readyLines && stockOk, d.lines.some((l) => l.adding), !partyOk ? 'Pehle upar party chuniye (ya “+ Nayi party”)' : !readyLines ? `Pehle “${esc((d.lines.find((l) => !((l.item && !l.changing) || l.adding)) || {}).spoken || 'item')}” ka item chuniye (ya “+ Naya item add karo”)` : !stockOk ? 'Stock kam hai — upar “+ Stock add karo” dabaiye (ya qty kam kariye)' : '')}</div>`;
       }
@@ -543,6 +604,13 @@
       }
 
       msgsEl.addEventListener('click', async (e) => {
+        const mc = e.target.closest('[data-mc]');
+        if (mc) {
+          const t = msgText(chats[key][Number(mc.dataset.i)]); if (!t) return;
+          if (mc.dataset.mc === 'copy') { const ok = await copyText(t); PK.toast(ok ? 'Message copy ho gaya' : 'Copy nahi hua', ok ? 'ok' : 'warn'); }
+          else forwardText(t);
+          return;
+        }
         const bs = e.target.closest('[data-bill-share]');
         if (bs) { const bm = chats[key][Number(bs.dataset.billShare)]; if (bm && bm.data && bm.data.bill) askShare(bm.data.bill, null); return; }
         const ba = e.target.closest('[data-ba]'); if (ba) return PK.botActions.click(ba, env);
@@ -1331,6 +1399,7 @@
       const rAF = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : (f) => setTimeout(() => f(Date.now()), 70);
       const cAF = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : clearTimeout;
       let draft = null, mode = 'idle', recorder = null, stream = null, chunks = [], recStart = 0, recCancel = false, sendAfter = false, stopT = null, job = 0;
+      let recPausedAt = 0, recPausedMs = 0;   // v53: pause / resume
       let actx = null, analyser = null, raf = 0, levels = [], bars = [], levHist = [];
       const micBtn = $('#wb-mic'), recEl = $('#wb-listen');
       function setNote(t, tone = 'warn') {
@@ -1343,16 +1412,43 @@
       const ICON_X = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>';
       const ICON_UP = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
       const ICON_STOP = '<svg width="14" height="14" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor"/></svg>';
+      const ICON_PAUSE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.5"/><rect x="14" y="4" width="4" height="16" rx="1.5"/></svg>';
+      const ICON_REC = '<svg width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#ef4444"/></svg>';
+      const ICON_PLAY = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>';
+      const ICON_SEND2 = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>';
+      /* v53: WhatsApp-style recording bar */
       function drawRecBar() {
-        recEl.innerHTML = `<div class="p-3"><div class="flex items-center gap-1.5 h-12 rounded-full bg-slate-100 border border-slate-200 px-1">
-            <button type="button" data-rc="cancel" class="w-10 h-10 rounded-full grid place-items-center flex-none text-slate-600 hover:bg-white" aria-label="Cancel recording" title="Cancel (Esc)">${ICON_X}</button>
-            <div data-wave class="flex-1 h-9 flex items-center justify-center gap-[3px] overflow-hidden" aria-hidden="true">${'<span class="pk-bar"></span>'.repeat(BARS)}</div>
-            <span data-rtime class="text-sm font-semibold tabular-nums text-slate-600 w-11 text-right flex-none">0:00</span>
-            <button type="button" data-rc="stop" class="w-10 h-10 rounded-full grid place-items-center flex-none bg-white border border-slate-300 text-ink hover:bg-slate-50" aria-label="Stop — pehle suniye, phir bhejiye" title="Stop: pehle suniye / delete kariye, phir bhejiye">${ICON_STOP}</button>
-            <button type="button" data-rc="send" class="w-10 h-10 rounded-full grid place-items-center flex-none bg-wa text-white hover:bg-wa-dark" aria-label="Stop and send now" title="Seedha bhejo">${ICON_UP}</button>
+        const canPause = !!(recorder && typeof recorder.pause === 'function'), paused = !!recPausedAt;
+        recEl.innerHTML = `<div class="p-3"><div class="rounded-2xl bg-slate-100 border border-slate-200 px-3 pt-2.5 pb-2.5 space-y-2.5">
+            <div class="flex items-center gap-3">
+              <span class="w-2.5 h-2.5 rounded-full flex-none ${paused ? 'bg-slate-400' : 'bg-red-500 listening'}" aria-hidden="true"></span>
+              <span data-rtime class="text-lg font-semibold tabular-nums text-slate-700 w-14 flex-none">${fmtRec(recElapsed())}</span>
+              <div data-wave class="flex-1 h-9 flex items-center justify-end gap-[3px] overflow-hidden ${paused ? 'opacity-40' : ''}" aria-hidden="true">${'<span class="pk-bar"></span>'.repeat(BARS)}</div>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" data-rc="cancel" class="w-12 h-12 rounded-full grid place-items-center flex-none bg-red-50 text-red-600 border border-red-200 hover:bg-red-100" aria-label="Recording delete kariye" title="Delete (Esc)">${ICON_BIN}</button>
+              ${canPause ? `<button type="button" data-rc="${paused ? 'resume' : 'pause'}" class="flex-1 h-12 rounded-full bg-white border border-slate-300 font-semibold text-slate-700 flex items-center justify-center gap-2 hover:bg-slate-50" aria-label="${paused ? 'Recording dobara shuru' : 'Recording pause'}">${paused ? `${ICON_REC} Resume` : `${ICON_PAUSE} Pause`}</button>` : '<span class="flex-1"></span>'}
+              ${paused || !canPause ? `<button type="button" data-rc="stop" class="h-12 px-3 rounded-full bg-white border border-slate-300 text-slate-700 font-semibold flex items-center gap-1.5 flex-none hover:bg-slate-50" aria-label="Rok kar suniye, phir bhejiye" title="Pehle suniye">${ICON_PLAY} Suno</button>` : ''}
+              <button type="button" data-rc="send" class="w-12 h-12 rounded-full grid place-items-center flex-none bg-wa text-white hover:bg-wa-dark" aria-label="Bhejiye" title="Bhejo">${ICON_SEND2}</button>
+            </div>
           </div>
-          <p class="text-[11px] text-slate-500 text-center mt-1"><span class="inline-block w-2 h-2 rounded-full bg-red-500 listening align-middle mr-1"></span>Sun raha hoon… <b>■ Stop</b> = pehle suniye · <b>↑</b> = seedha bhejo · <b>✕</b> = cancel</p></div>`;
+          <p class="text-[11px] text-slate-500 text-center mt-1">${paused ? 'Pause hai — <b>Resume</b> se aage boliye · <b>Suno</b> = pehle suniye · <b>➤</b> bhejo' : 'Boliye… <b>🗑</b> delete · <b>Pause</b> · <b>➤</b> seedha bhejo'}</p></div>`;
         bars = [...recEl.querySelectorAll('.pk-bar')];
+        for (let i = 0; i < bars.length; i++) bars[i].style.height = `${Math.round(5 + (levels[i] || 0.06) * 28)}px`;
+      }
+      const fmtRec = (ms) => { const sec = Math.floor(ms / 1000); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
+      const recElapsed = () => Math.max(0, Date.now() - recStart - recPausedMs - (recPausedAt ? Date.now() - recPausedAt : 0));
+      function pauseRec() {
+        if (!recorder || recorder.state !== 'recording' || typeof recorder.pause !== 'function') return;
+        try { recorder.pause(); } catch (e) { return; }
+        recPausedAt = Date.now(); clearTimeout(stopT); stopT = null; drawRecBar();
+      }
+      function resumeRec() {
+        if (!recorder || recorder.state !== 'paused') return;
+        try { recorder.resume(); } catch (e) { return; }
+        recPausedMs += Date.now() - recPausedAt; recPausedAt = 0;
+        stopT = setTimeout(() => stopRec(false, false), Math.max(1000, MAX_REC_MS - recElapsed()));
+        drawRecBar();
       }
       function setMode(m) {
         mode = m;
@@ -1414,13 +1510,14 @@
         const frame = (t) => {
           raf = rAF(frame);
           if (t - last < 70) return; last = t;
+          if (recPausedAt) return;                                        // paused → waveform + time stand still
           let lv;
           if (analyser) { analyser.getByteTimeDomainData(buf); let sum = 0; for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; } lv = Math.min(1, Math.sqrt(sum / buf.length) * 5); }
           else lv = 0.15 + Math.random() * 0.45;                         // no Web Audio → gentle animation
           levels.push(Math.max(0.06, lv)); levels.shift(); if (levHist.length < 1200) levHist.push(lv);
           for (let i = 0; i < bars.length; i++) bars[i].style.height = `${Math.round(5 + levels[i] * 28)}px`;
           const tm = recEl.querySelector('[data-rtime]');
-          if (tm) { const sec = Math.floor((Date.now() - recStart) / 1000); tm.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; }
+          if (tm) tm.textContent = fmtRec(recElapsed());
         };
         raf = rAF(frame);
       }
@@ -1507,7 +1604,7 @@
         recorder.onstop = () => onRecStop(mime);
         try { recorder.start(1000); }
         catch (e) { releaseMic(); setMode('idle'); return voiceError(`Recording start nahi hui: ${e.name || ''} ${e.message || e}`.trim()); }
-        recStart = Date.now(); setMode('rec'); startWave();
+        recStart = Date.now(); recPausedAt = 0; recPausedMs = 0; setMode('rec'); startWave();
         stopT = setTimeout(() => stopRec(false, false), MAX_REC_MS);    // auto-stop → text into the box
       }
       /** cancel = throw away · send = transcribe and send at once (else the text goes into the typing box) */
@@ -1518,7 +1615,7 @@
         else { releaseMic(); if (mode !== 'idle') setMode('idle'); }
       }
       async function onRecStop(mime) {
-        const took = Date.now() - recStart;
+        const took = recElapsed(); recPausedAt = 0; recPausedMs = 0;
         releaseMic(); drawLang();
         if (recCancel) { setMode('idle'); setNote(''); inputEl.focus(); return; }
         const type = (recorder && recorder.mimeType) || mime || (chunks[0] && chunks[0].type) || 'audio/webm';
@@ -1555,6 +1652,8 @@
         const b = e.target.closest('[data-rc]'); if (!b) return;
         const a = b.dataset.rc;
         if (a === 'cancel') stopRec(true);
+        else if (a === 'pause') pauseRec();
+        else if (a === 'resume') resumeRec();
         else if (a === 'stop') stopRec(false, false);
         else if (a === 'send') stopRec(false, true);
         else if (a === 'abort') { job++; sendAfter = false; setMode('idle'); setNote('Voice cancel kar di.', 'info'); }
@@ -1632,7 +1731,8 @@
       const cb0 = billsCache.get(billsKey()), cb = cb0 && cb0.ver === cacheVer() ? cb0 : null;    // nothing written since
       if (cb) { invoices = cb.invoices; todaySale = cb.todaySale; todayCount = cb.todayCount; }
       drawKpis(); renderSamples(); drawMsgs();
-      if (PK.voice) PK.voice.greetOnce();               // v8: Hindi greeting right after login (clients + staff)
+      if (MANUAL) PK.manual.mount($('#wb-manual'), { onSaved: () => { billsCache.clear(); loadBills().catch(() => {}); drawKpis(); } });
+      else if (PK.voice) PK.voice.greetOnce();          // v8: Hindi greeting right after login (clients + staff)
       if (cb) { drawBills(); loadBills().catch(() => {}); } else await loadBills();
     },
   });

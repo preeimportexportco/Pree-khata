@@ -22,6 +22,27 @@
   });
   PK.on('nav:click', () => setDrawer(false));
 
+  /* ---------- v53: phone Back button ----------
+     The app keeps one extra history step. Back then: closes a popup → closes the menu → goes to the home
+     screen → if a bill is still open it stays (message) → otherwise "press Back again to exit". */
+  let guardOn = false, exitAt = 0;
+  const arm = () => { if (guardOn || !PK.state.profile) return; try { history.pushState({ pkGuard: 1 }, '', location.href); guardOn = true; } catch (e) { /* ignore */ } };
+  PK.on('view:changed', arm);
+  document.addEventListener('pointerdown', arm, { capture: true, passive: true });
+  window.addEventListener('popstate', () => {
+    if (!guardOn) return;
+    guardOn = false;
+    if (!PK.state.profile) return;
+    const wraps = document.querySelectorAll('#modal-root .modal-wrap');
+    if (wraps.length) { const x = wraps[wraps.length - 1].querySelector('[data-close]'); if (x) x.click(); else wraps[wraps.length - 1].remove(); return arm(); }
+    const sb = $('sidebar');
+    if (sb && !sb.classList.contains('-translate-x-full') && window.innerWidth < 1024) { setDrawer(false); return arm(); }
+    if (PK.state.view && PK.state.view !== 'bot' && !(PK.isAdmin() && !PK.state.clientId)) { PK.show('bot'); return arm(); }
+    if ((PK.botPending && PK.botPending()) || (PK.manual && PK.manual.dirty && PK.manual.dirty())) { PK.toast('Bill abhi khula hai — save ya cancel kariye. (Bill chat mein rakha hai)', 'warn'); return arm(); }
+    if (Date.now() - exitAt < 2500) { try { history.back(); } catch (e) { /* ignore */ } return; }
+    exitAt = Date.now(); PK.toast('Bahar jaane ke liye dobara Back dabaiye'); arm();
+  });
+
   /* ---------- v29: computer sidebar rail (icons only, opens on hover) ---------- */
   const RAIL = 'pk.side.rail';
   const railSaved = () => { try { return localStorage.getItem(RAIL) !== '0'; } catch (e) { return true; } };   // default: rail
