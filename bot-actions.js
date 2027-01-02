@@ -964,9 +964,9 @@
      ===================================================================== */
   const ROMAN = (t) => (PK.parser && PK.parser.toRoman ? PK.parser.toRoman(t) : String(t || '')).toLowerCase();
   const W = (list) => new Set(list.split(/\s+/));
-  const YES = W('1 haan haa ha han hn haanji haaji hanji yes y yep yeah ya ok okay okk okey k theek thik thikk tik accha acha achha achchha chalega pakka bilkul done confirm confirmed sahi sure hmm hm save sev saev kar kardo karde karo kariye kijiye karein bana banao banado banaiye banaye');
-  const NO = W('2 nahi nahin nai nahii nhi nahiin no nope cancel cancle mat rehne rahne galat chhodo chodo choddo stop ruko radd');
-  const FILL = W('ji bhai sir madam please plz pls abhi isko ise is ye yeh wo woh bill entry sab do de dijiye diya dena hai h ho hoga gaya jaldi bhi to toh bas ek wala wali ab chalo karna dijie aap na');
+  const YES = W('1 haan haa ha han hn haanji haaji hanji yes y yep yeah ya ok okay okk okey k theek thik thikk tik accha acha achha achchha chalega pakka bilkul done confirm confirmed sahi sure hmm hm save sev saev seve kar kardo karde karo kariye kijiye karein karen kare kren krdo oke okey okk ji haanji thik theek theekh bana banao banado banaiye banaye it this');   // v70: + Hindi-script forms (karen, oke, deejie)
+  const NO = W('2 nahi nahin nai nahii nhi nahiin no nope cancel cancle kainsal kensal kancel mat rehne rahne rahane galat chhodo chodo choddo stop ruko radd');
+  const FILL = W('ji bhai sir madam please plz pls abhi isko ise is ye yeh wo woh bill entry sab do de dijiye deejie deejiye dijie diya dena hai h ho hoga gaya jaldi bhi to toh bas ek wala wali ab chalo karna aap na');
   /** "haan save karo", "kar do", "theek hai", "ji haan" → 'yes' · "nahi", "mat karo", "rehne do", "galat hai" → 'no' · else null */
   A.yesNo = (text) => {
     const toks = ROMAN(text).replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);

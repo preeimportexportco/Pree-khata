@@ -15,7 +15,7 @@ import path from 'node:path';
 import { handler, getCaller, serviceClient, HttpError, planPaused, planPausedError } from './_lib/common.js';
 import { geminiGenerate, geminiModels, logUsage, chargeTokens, WALLET_LOW_AT } from './_lib/gemini.js';
 import { walletLow } from './_lib/push.js';
-import { loadSetup, jobReady, jobLabel, runJob, openAiChat, geminiModelsFor, costOfProvider, logUsageCost, callsInText } from './_lib/ai-providers.js';
+import { loadSetup, jobReady, jobLabel, runJob, openAiChat, geminiModelsFor, costOfProvider, logUsageCost, callsInText, SAVER_FIRST, SAVER_CHECK } from './_lib/ai-providers.js';
 
 const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const S = (description, extra = {}) => ({ type: 'STRING', description, ...extra });
@@ -64,7 +64,8 @@ const GROUPS = [
   [/\b(udh?aa?r|udhari|baa?ki|khata|khate|hisaa?b|bakaya|due|jama)\b|उधार|बाकी|खाता|हिसाब/, ['check_udhaar', 'add_udhaar']],
   [/\b(stock|stok|bacha|bache|bachi|khatam|kitna\s+hai|kitne\s+hai|maal)\b|स्टॉक|बचा/, ['check_stock']],
   [/\b(item|aaitam|naya|nayi|nai|new|rate|daam|dam|price|keemat|kimat|badlo|badal|change|hsn|gst)\b|आइटम|नया|रेट|दाम/, ['add_item', 'update_item_rate']],
-  [/\b(godown|godaam|godam|warehouse|gowdown)\b|गोदाम/, ['add_warehouse', 'list_warehouses', 'check_stock']],
+  // v70: godown TOOLS only to make / list godowns ("Loni godown mein item add" just needs the godown names, sent as data)
+  [/\b(naya|nayi|new|ek)\s+(godown|godaam|godam|warehouse)\b|\b(godown|godaam|godam|warehouse)\s+(banao|bana|banado|add|list|dikhao|kitne|kaun)\b|\b(sab|saare|sare|kitne|kaun\s+se)\s+(godown|godaam|godam|warehouse)|गोदाम\s+(बनाओ|बना|दिखाओ)|नया\s+गोदाम/, ['add_warehouse', 'list_warehouses']],
   [/\b(party|parti|parties|customer|grahak|list|sab|sabhi|saare)\b|पार्टी|ग्राहक/, ['add_party', 'list_parties']],
   [/\b(bill|bil|invoice|inv|parchi|last|pichla|pichhla|delete|hatao|mitao|cancel|print|chhapo|edit|sudharo|dikhao|kholo)\b|[a-z]{1,4}-?\d{2,}|बिल|बील/, ['show_invoice', 'delete_invoice', 'edit_invoice']],
   [/\b(staff|employee|karmchari|naukar|login)\b|स्टाफ/, ['add_staff']],
@@ -183,6 +184,18 @@ export function userTurn(ctx, message) {
 /** kept for older callers: the whole prompt as one text (rules + data) */
 export function systemPrompt(ctx) { return `${RULES}\n\n${userTurn(ctx, '').replace(/\nMESSAGE: $/, '')}`; }
 export function purchasePrompt(ctx) { return `${PURCHASE_RULES}\n\n${userTurn({ ...ctx, purchase: true }, '').replace(/\nMESSAGE: $/, '')}`; }
+
+/** v70 Saver: is the cheap model's answer unsure? → ask the strong model once.
+ *  Unsure = no function at all · an empty sale / purchase · only a question back although the message has numbers or sale / payment words. */
+const ACT_WORDS = /\d|\b(diya|diye|de\s*diya|becha|bechi|beche|bikri|bill|liya|liye|kharida|kharidi|kharid|jama|mile|mila|add|naya|nayi|stock|udh?aa?r|baaki|payment|rate|delete|print|dikhao|godown)\b|दिया|बेच|बिल|लिया|खरीद|जमा|मिले|उधार|बाकी|स्टॉक|नया/i;
+export function unsure(calls, message, purchase = false) {
+  const list = (calls || []).filter(Boolean);
+  if (!list.length) return true;
+  const main = list.find((c) => c.name === (purchase ? 'create_purchase' : 'create_sale'));
+  if (main && !(Array.isArray(main.args && main.args.items) && main.args.items.some((l) => l && String(l.item_name || '').trim()))) return true;
+  if (list.every((c) => c.name === 'reply') && ACT_WORDS.test(String(message || ''))) return true;
+  return false;
+}
 
 /** v67: small free fixes after the AI —
  *  · an item name copied with its unit from the compact list ("Diary/Piece") → the listed name
@@ -570,7 +583,7 @@ export default handler(async (req, body) => {
   const about = `${message} ${hist.filter((h) => h && h.from === 'me').map((h) => clip(h.text, 120)).join(' ')}`;
   const billTalk = /\b(bill|invoice|inv|bil|parchi|last|pichla)\b|बिल|[a-z]{1,4}-?\d{2,}/i.test(message);
   const tools = PUR ? PURCHASE_TOOLS : toolsFor(message, { pending });
-  const godownTalk = tools.some((t) => t.name === 'add_warehouse') || (wh.data || []).some((w) => w.name && roman(message).includes(roman(w.name)));
+  const godownTalk = tools.some((t) => t.name === 'add_warehouse') || /\b(godown|godaam|godam|warehouse)\b|गोदाम/i.test(message) || (wh.data || []).some((w) => w.name && roman(message).includes(roman(w.name)));
   const ctx = {
     shop: clip(client.business_name, 80), role: caller.profile.role, history, purchase: PUR, pending,
     items: pickFor(about, it.data || [], (i) => i.name, { all: 8, max: 8 }).map((i) => `${clip(i.name, 50)}${i.unit ? `/${clip(i.unit, 10)}` : ''}`),
@@ -584,15 +597,26 @@ export default handler(async (req, body) => {
     const turn = userTurn(ctx, message);                      // shop data + the message
     const res = await runJob(sb, setup, 'brain', async (p) => {
       if (p.kind !== 'gemini') { const r = await openAiChat(p, { system, message: turn, tools }); return { raw: r, model: r.model, tokens: r.tokens }; }
-      const { model, json } = await geminiGenerate({
+      const req = {
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: [{ text: turn }] }],
         tools: [{ functionDeclarations: tools }],
         toolConfig: { functionCallingConfig: { mode: 'ANY' } },
         generationConfig: { temperature: 0 },
-      }, { key: p.key, models: geminiModelsFor(p, 'brain', geminiModels()) });
+      };
+      if (p.brain_model === 'saver') {   // v70: cheap model first; the strong one only when that answer looks unsure
+        let first = null;
+        try { first = await geminiGenerate(req, { key: p.key, models: [SAVER_FIRST] }); } catch (e) { first = null; }   // any failure → the strong model (a bad key fails there too)
+        if (first && !unsure(callsFrom(first.json), message, PUR)) return { json: first.json, model: first.model };
+        const second = await geminiGenerate(req, { key: p.key, models: [...new Set([SAVER_CHECK, ...geminiModels()])] });
+        return { json: second.json, model: second.model, first };
+      }
+      const { model, json } = await geminiGenerate(req, { key: p.key, models: geminiModelsFor(p, 'brain', geminiModels()) });
       return { json, model };
     });
+    if (res.first && res.first.json) {   // v70: the cheap try that was checked again — its cost is logged too (not charged again)
+      await logUsage(sb, { clientId: client.id, userId: caller.user.id, userName: 'Saver check', note: `[Saver → ${res.model}] ${message}`.slice(0, 120), kind: 'chat', model: res.first.model, json: res.first.json, free: true }).catch(() => {});
+    }
     const model = res.model;
     const calls = PUR ? callsFrom(res.json, res.raw).filter((c) => c.name === 'create_purchase' || c.name === 'reply') : fixSale(callsFrom(res.json, res.raw), message);
     tidyCalls(calls, ctx, message, it.data || [], pa.data || []);   // v67: "Diary/Piece" → "Diary" · buyer named first without "ko"
