@@ -71,6 +71,8 @@ const GROUPS = [
   [(t) => /\b(stock|stok|bacha|bache|bachi|khatam)\b|स्टॉक|बचा/.test(t) && !/\b(create|add|naya|nayi|new|banao|daalo|dalo|jodo)\s+(stock|stok)\b/.test(t), ['check_stock']],
   [(t) => /\b(item|items|aaitam|product|hsn)\b|आइटम/.test(t)
       || /\b(naya|nayi|nai|new)\s+(item|product|maal|saman|samaan|stock)\b|\b(create|add|banao|daalo|dalo|jodo)\s+(item|product|stock|stok)\b|\b(stock|item)\s+(create|add|banao|bana\s*do)\b/.test(t)
+      || (/\b(add|jodo|jod|daalo|dalo|daal|chadhao|badhao|rakho)\b|जोड़ो|डालो/.test(t) && !SALE_V.test(t))   // v77: "Delhi godown mein 10 diary add karo" = stock, not a sale
+      || (/\b(godown|godaam|godam|warehouse|stock|stok)\s+(me|mein|mai|main)\b|गोदाम\s+में|स्टॉक\s+में/.test(t) && /\d/.test(t) && !SALE_V.test(t))
       || /\b(rate|daam|dam|price|keemat|kimat|bhav)\b.{0,25}\b(badlo|badal|change|update|set|kar\s*do|karo|kardo)\b|\b(badlo|change|update)\b.{0,25}\b(rate|daam|price|keemat)\b|रेट.{0,20}(बदल|करो)/.test(t), ['add_item', 'update_item_rate']],
   // godown TOOLS only to make / list godowns ("Loni godown mein item add" just needs the godown names, sent as data)
   [/\b(naya|nayi|new|ek)\s+(godown|godaam|godam|warehouse)\b|\b(godown|godaam|godam|warehouse)\s+(banao|bana|banado|add|list|dikhao|kitne|kaun)\b|\b(sab|saare|sare|kitne|kaun\s+se)\s+(godown|godaam|godam|warehouse)|गोदाम\s+(बनाओ|बना|दिखाओ)|नया\s+गोदाम/, ['add_warehouse', 'list_warehouses']],
@@ -124,6 +126,8 @@ Always call functions; text only inside reply.
 - Item = brand + product, drop ka/ke/ki. One items entry per product; several requests → several calls.
 - payment_mode: udhaar/credit → udhaar; cash/nakad → cash; UPI/GPay/PhonePe/bank → online; "2000 diye baaki udhaar" → partial, amount_paid 2000; "poora payment" → paid_full; "300 udhaar" → udhaar_amount 300. Payment NOT said → unspecified, no paid / udhaar fields (the app asks). About an earlier / pending bill → set_payment.
 - 10-digit mobile → phone.
+- "X godown / stock mein 10 Y add karo" with no buyer → add_item (opening_stock 10, the price = rate) — never a sale.
+- CHAT lines are only context: never take a party, item or qty from them unless the MESSAGE points back (iska, wahi, same).
 - Unclear → reply: ONE short Hinglish question with an example.`;
 /* v71: the tool-specific rules now live in each tool's description, so the system text is word-for-word the same
    for every message (the provider's prompt cache can reuse it) */
@@ -659,7 +663,7 @@ export default handler(async (req, body) => {
   for (const b of (bl && !bl.error && bl.data) || []) { const g = recent.get(b.invoice_no) || { p: b.party_name, t: 0 }; g.t += Number(b.total_amount) || 0; recent.set(b.invoice_no, g); }
   // v67: chat lines only when they can matter (a pending card, or a short / "wahi, iska, aur" follow-up) — last 3
   const pending = ['sale', 'payment', 'paycard', 'action', 'share'].includes(body.pending) ? body.pending : '';
-  const followUp = pending || message.split(/\s+/).length <= 4 || /\b(iska|iske|iski|uska|uske|uski|isko|usko|wahi|wohi|vahi|same|bhi|aur|wala|wali|pichla|upar)\b|इसका|उसका|वही|भी/i.test(message);
+  const followUp = message.split(/\s+/).length <= 4 || /\b(iska|iske|iski|uska|uske|uski|isko|usko|wahi|wohi|vahi|same|bhi|aur|wala|wali|pichla|upar)\b|इसका|उसका|वही|भी/i.test(message);
   const hist = followUp ? (Array.isArray(body.history) ? body.history : []).slice(-3) : [];
   const history = hist.map((h) => `${h && h.from === 'me' ? 'U' : 'A'}: ${clip(h && h.text, 120)}`).filter((l) => l.length > 4).join('\n');
   // v67: at most 8 items / 8 parties that the message can mean (the app matches look-alikes again itself, for free)
