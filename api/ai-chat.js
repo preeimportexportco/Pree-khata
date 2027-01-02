@@ -74,7 +74,9 @@ const romanLite = (s) => String(s || '').toLowerCase();
 /** the tools for this message (same order every time → steady prompt prefix per tool set) */
 export function toolsFor(message, { pending = '' } = {}) {
   const t = romanLite(message).replace(/\b(ke|ka|ki|is|us)\s+(hisaab|hisab|hisaap)(\s+se)?\b/g, ' ');   // "80 ke hisaab se" is a rate, not the khata
-  const want = new Set(['create_sale', 'set_payment', 'record_payment', 'reply']);
+  const want = new Set(['create_sale', 'reply']);
+  // payments only when money is talked about (not for plain "… 80 rupaye ke hisaab se" rates)
+  if (pending || /\b(jama|mile|mila|milaa|diye|de\s*diya|payment|pement|paise|paisa|poora|pura|puri|poori|full|udh?aa?r|udhari|baa?ki|cash|nakad|upi|online|gpay|phonepe|paytm|bank|chuka|chukaya|paid|received)\b|जमा|मिले|मिला|दिए|पेमेंट|पैसे|पूरा|उधार|बाकी|नकद/.test(t)) { want.add('set_payment'); want.add('record_payment'); }
   if (pending) want.add('confirm');
   for (const [re, names] of GROUPS) if (re.test(t)) names.forEach((n) => want.add(n));
   return TOOLS.filter((x) => want.has(x.name));
@@ -103,10 +105,10 @@ export const RULES_CORE = `Billing assistant of an Indian shop's WhatsApp-style 
 Always call functions; text only inside reply.
 - Use the SHOP DATA names (I: items, P: parties) when clearly the same ("simant"→Cement, "rames"→Ramesh Kumar); else keep the spoken name. Never swap for a different item.
 - Numbers: ek 1, do 2, teen 3, char 4, panch/paanch 5, das 10, bees 20, pachas 50, sau 100, dedh sau 150, dhai sau 250, hazaar 1000, lakh 100000, 1.5k 1500.
-- "X ko … diya/becha/bechi/bill" → create_sale, party X. "X ne … diye/jama/mile" with only money → record_payment.
+- "X ko … diya/becha/bechi/bill" → create_sale, party X. A sentence that starts with a P: name (or any name) before the goods → that is the buyer, even without "ko". "X ne … diye/jama/mile" with only money → record_payment.
 - Number BEFORE a product = its qty. "80 ka / @80 / rate 80 / 80 ke hisaab se" = rate. Never invent qty, rate, phone.
 - Item = brand + product, drop ka/ke/ki. One items entry per product; several requests → several calls.
-- payment_mode: udhaar/credit → udhaar; cash/nakad → cash; UPI/GPay/PhonePe/bank → online; "2000 diye baaki udhaar" → partial, amount_paid 2000; "poora payment" → paid_full; "300 udhaar" → udhaar_amount 300; not said → unspecified. About an earlier / pending bill → set_payment.
+- payment_mode: udhaar/credit → udhaar; cash/nakad → cash; UPI/GPay/PhonePe/bank → online; "2000 diye baaki udhaar" → partial, amount_paid 2000; "poora payment" → paid_full; "300 udhaar" → udhaar_amount 300. Payment NOT said → unspecified, no paid / udhaar fields (the app asks). About an earlier / pending bill → set_payment.
 - 10-digit mobile → phone.
 - Unclear → reply: ONE short Hinglish question with an example.`;
 const RULE_FOR = {
