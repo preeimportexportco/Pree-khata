@@ -119,7 +119,7 @@ export const RULES_CORE = `Billing assistant of an Indian shop's WhatsApp-style 
 Always call functions; text only inside reply.
 - Use the SHOP DATA names (I: items, P: parties) when clearly the same ("simant"→Cement, "rames"→Ramesh Kumar); else keep the spoken name. Never swap for a different item.
 - Numbers: ek 1, do 2, teen 3, char 4, panch/paanch 5, das 10, bees 20, pachas 50, sau 100, dedh sau 150, dhai sau 250, hazaar 1000, lakh 100000, 1.5k 1500.
-- "X ko … diya/becha/bechi/bill" → create_sale, party X. A sentence that starts with a P: name (or any name) before the goods → that is the buyer, even without "ko". "X ne … diye/jama/mile" with only money → record_payment.
+- "X ko … diya/becha/bechi/bill" → create_sale, party X. A sentence that starts with a P: name (or any name) before the goods → that is the buyer, even without "ko". English "invoice / bill for X", "new invoice X", "sold to X" → X is the buyer. "X ne … diye/jama/mile" with only money → record_payment.
 - Number BEFORE a product = its qty. "80 ka / @80 / rate 80 / 80 ke hisaab se" = rate. Never invent qty, rate, phone.
 - Item = brand + product, drop ka/ke/ki. One items entry per product; several requests → several calls.
 - payment_mode: udhaar/credit → udhaar; cash/nakad → cash; UPI/GPay/PhonePe/bank → online; "2000 diye baaki udhaar" → partial, amount_paid 2000; "poora payment" → paid_full; "300 udhaar" → udhaar_amount 300. Payment NOT said → unspecified, no paid / udhaar fields (the app asks). About an earlier / pending bill → set_payment.
@@ -230,6 +230,17 @@ export function tidyCalls(calls, ctx, message, items = [], parties = []) {
         const pw = words(p.name); if (!pw.length) continue;
         let i = 0; while (i < pw.length && i < lead.length && near(lead[i], pw[i])) i++;
         if (i === pw.length || (i >= 2 && i >= pw.length - 1)) { const sc = i / pw.length + i; if (sc > bs) { bs = sc; best = p.name; } }
+      }
+      if (!best) {   // v74: a listed party named anywhere ("create invoice for Rachit Enterprises 30 …") — 2+ word names, or after for/to/ko
+        const all = words(message);
+        for (const p of parties) {
+          const pw = words(p.name); if (!pw.length || (pw.length < 2 && String(p.name).length < 4)) continue;
+          for (let s0 = 0; s0 + pw.length <= all.length; s0++) {
+            if (!pw.every((w, j) => near(all[s0 + j], w))) continue;
+            if (pw.length < 2 && !/^(for|to|ko|party|customer)$/.test(all[s0 - 1] || '')) continue;
+            const sc = pw.length * 2; if (sc > bs) { bs = sc; best = p.name; } break;
+          }
+        }
       }
       if (best) c.args.party_name = String(best).slice(0, 60);
     }
