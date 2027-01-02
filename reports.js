@@ -108,7 +108,16 @@
       if (!F.from) { F.to = PK.u.today(); F.from = PK.u.addDays(F.to, -29); }
       const admin = PK.isAdmin();
       if (F.client === null) F.client = PK.state.clientId ? String(PK.state.clientId) : 'all';
-      if (!admin) { F.client = String(PK.state.clientId); if (F.tab === 'client') F.tab = 'wh'; }
+      if (!admin) {
+        // v77: the shop is not loaded yet (page opened straight on #reports) → wait for it instead of asking for client "null"
+        if (PK.state.clientId === null || PK.state.clientId === undefined || PK.state.clientId === '') {
+          root.innerHTML = '<div class="py-10 text-center text-slate-500">Shop load ho rahi hai…</div>';
+          setTimeout(() => { if (/^#reports/.test(location.hash)) PK.show('reports'); }, 700);
+          return;
+        }
+        F.client = String(PK.state.clientId); if (F.tab === 'client') F.tab = 'wh';
+      }
+      if (F.client === 'null' || F.client === 'undefined') F.client = 'all';
       if (!allWarehouses) allWarehouses = await PK.db.all(() => PK.sb.from('warehouses').select('id,client_id,name,location').order('name'));
       const whOpts = allWarehouses.filter((w) => F.client === 'all' || String(w.client_id) === F.client);
       if (F.warehouse !== 'all' && !whOpts.some((w) => String(w.id) === F.warehouse)) F.warehouse = 'all';
