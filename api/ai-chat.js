@@ -196,6 +196,8 @@ export function unsure(calls, message, purchase = false) {
 /** v67: small free fixes after the AI —
  *  · an item name copied with its unit from the compact list ("Diary/Piece") → the listed name
  *  · a sale with no buyer, when the message STARTS with a listed party's name ("Sakshi Cosmetic School 5 diary bechi") */
+/** v72: words that say something about the money of this bill */
+const PAY_SAID = /\b(jama|mile|mila|milaa|mil\s*gaye|payment|pement|paise|paisa|pese|poora|pura|puri|poori|full|udh?aa?r|udhari|udaar|baa?ki|baqi|bakaya|credit|cash|nakad|nakd|upi|online|gpay|g\s*pay|phonepe|phone\s*pe|paytm|bank|chuka|chukaya|paid|received|diye\s+\d|\d+\s*(?:rs|rupaye|rupay|rupees)?\s*(?:de\s*diye|diye|mile|jama))\b|जमा|मिले|मिला|पेमेंट|पैसे|पूरा|उधार|बाकी|नकद|कैश/i;
 export function tidyCalls(calls, ctx, message, items = [], parties = []) {
   const byLine = new Map(items.map((i) => [`${String(i.name).slice(0, 50)}${i.unit ? `/${String(i.unit).slice(0, 10)}` : ''}`.toLowerCase(), i.name]));
   const lead = words(message).slice(0, 6);
@@ -204,6 +206,10 @@ export function tidyCalls(calls, ctx, message, items = [], parties = []) {
     for (const l of (c.name === 'create_sale' || c.name === 'create_purchase') && Array.isArray(c.args.items) ? c.args.items : []) {
       const k = String(l.item_name || '').toLowerCase();
       if (byLine.has(k)) l.item_name = byLine.get(k);
+    }
+    if (c.name === 'create_sale' && !PAY_SAID.test(String(message || ''))) {   // v72: payment not said → the app asks (the AI must not guess udhaar)
+      c.args.payment_mode = 'unspecified';
+      for (const k of ['amount_paid', 'paid_full', 'udhaar_amount']) delete c.args[k];
     }
     if (c.name === 'create_sale' && !c.args.party_name && lead.length) {
       let best = null, bs = 0;
