@@ -12,7 +12,7 @@
   /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
      loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
      1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
-  const BUILD = '67';
+  const BUILD = '68';
   if (window.PK_BUILD !== BUILD) {
     try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
   }
@@ -240,6 +240,8 @@
                 <div class="flex flex-wrap gap-2 ml-auto">
                   <button data-viewas="${esc(c.id)}" class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark whitespace-nowrap">Login as Client</button>
                   <button data-edit="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Edit</button>
+                  <button data-creset="${esc(c.id)}" class="${PK.cls.btnSm} bg-amber-50 text-amber-800 hover:bg-amber-100" title="Bills, payments, purchases saaf — pehle 72 ghante ka backup">Reset data</button>
+                  <button data-cbackups="${esc(c.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200" title="Is client ke backup (72 ghante) — wapas lagao / download">Backups</button>
                   <button data-cdel="${esc(c.id)}" class="${PK.cls.btnSm} bg-red-50 text-red-700 hover:bg-red-100">Delete</button>
                 </div>
               </div>
@@ -431,6 +433,8 @@
       root.querySelectorAll('[data-admin]').forEach((b) => (b.onclick = () => adminManage(admins.find((a) => a.user_id === b.dataset.admin), admins.length)));
       root.querySelectorAll('[data-staff]').forEach((b) => (b.onclick = () => PK.loginAsClient(b.dataset.staff, 'staff')));
       root.querySelectorAll('[data-cdel]').forEach((b) => (b.onclick = () => deleteClient(find(b.dataset.cdel), logins[b.dataset.cdel], staffCount[b.dataset.cdel] || 0)));
+      root.querySelectorAll('[data-creset]').forEach((b) => (b.onclick = () => resetClient(find(b.dataset.creset))));
+      root.querySelectorAll('[data-cbackups]').forEach((b) => (b.onclick = () => backupsOf(find(b.dataset.cbackups))));
       $('#ad-check').onclick = PK.serverCheck;
       root.querySelectorAll('[data-check]').forEach((b) => (b.onclick = PK.serverCheck));
       root.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => clientForm(find(b.dataset.edit))));
@@ -936,6 +940,121 @@
         await PK.loadClients(); PK.renderChrome();
         m.close(); PK.toast(`${c.business_name} delete ho gaya (${r.removed.logins} login, ${r.removed.bills || 0} bills)`); PK.show('admin');
       } catch (x) { err.textContent = x.message; err.classList.remove('hidden'); btn.disabled = false; btn.textContent = 'Delete permanently'; }
+    };
+  }
+
+  /* ---------- v68 Reset client data (backup on the server first, kept 72 hours) · Backups · Restore ---------- */
+  const when = (iso) => (PK.u.fmtDate ? PK.u.fmtDate(iso, true) : new Date(iso).toLocaleString('en-GB'));
+  const countLine = (k) => k ? [`${nf(k.bills || 0)} bill`, `${nf(k.payments || 0)} payment`, `${nf(k.purchases || 0)} purchase`, `${nf(k.parties || 0)} party`, `${nf(k.items || 0)} item`, `${nf(k.suppliers || 0)} supplier`].join(' · ') : '';
+  const sizeOf = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round((b || 0) / 1024))} KB`);
+  const opt = (name, list) => `<select name="${name}" class="${PK.cls.input}">${list.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('')}</select>`;
+
+  async function resetClient(c) {
+    if (!c) return;
+    const m = PK.modal({ title: `Reset data – ${c.business_name}`, wide: true, body: '<div class="py-6 text-center text-slate-500">Data gin rahe hain…</div>' });
+    let pre;
+    try { pre = await PK.api('admin', { action: 'client_reset_preview', client_id: c.id }); }
+    catch (x) { m.el.querySelector('.py-6').outerHTML = `<div class="py-6 text-center text-red-700">${esc(x.message)}</div>`; return; }
+    const k = pre.counts || {};
+    m.el.querySelector('.py-6').outerHTML = `
+      <form class="space-y-3">
+        <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-900">
+          🛟 Pehle is client ka <b>poora backup</b> Hostinger server par banega — <b>${nf(pre.keep_hours)} ghante</b> rakha jayega. Us time mein <b>Backups → Wapas lagao</b> se sab wapas aa jayega. Backup na bane to kuch delete nahi hoga.
+        </div>
+        <div class="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">
+          <b>Saaf hoga:</b> ${nf(k.bills || 0)} bill (${nf(k.bill_lines || 0)} line), ${nf(k.payments || 0)} payment, ${nf(k.purchases || 0)} purchase, ${nf(k.supplier_payments || 0)} supplier payment, ${nf(k.udhaar_entries || 0)} udhaar entry aur History. Bill number phir se shuru honge.
+        </div>
+        <div class="grid sm:grid-cols-3 gap-3">
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Parties (${nf(k.parties || 0)})</span>${opt('parties', [['keep', 'Rakho — udhaar 0'], ['delete', 'Sab hatao']])}</label>
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Suppliers (${nf(k.suppliers || 0)})</span>${opt('suppliers', [['keep', 'Rakho — dena 0'], ['delete', 'Sab hatao']])}</label>
+          <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Items (${nf(k.items || 0)})</span>${opt('items', [['keep', 'Rakho — stock jaisa hai'], ['zero', 'Rakho — stock 0'], ['delete', 'Sab hatao']])}</label>
+        </div>
+        <p class="text-xs text-slate-500">Nahi badlega: shop ki details, GST, plan, wallet balance, AI fee record, owner / staff login, godown (${nf(k.warehouses || 0)}), E-Way login.</p>
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Confirm karne ke liye business name likhiye: <b>${esc(c.business_name)}</b></span>
+          <input name="confirm" autocomplete="off" class="${PK.cls.input}"></label>
+        <p data-err class="text-sm text-red-700 hidden"></p>
+        <button class="${PK.cls.btn} w-full bg-amber-600 text-white hover:bg-amber-700" disabled>Backup lekar reset karo</button>
+      </form>`;
+    const f = m.el.querySelector('form'), btn = f.querySelector('button'), err = m.el.querySelector('[data-err]');
+    f.elements.confirm.oninput = () => (btn.disabled = f.elements.confirm.value.trim().toLowerCase() !== c.business_name.trim().toLowerCase());
+    f.onsubmit = async (e) => {
+      e.preventDefault(); btn.disabled = true; btn.textContent = 'Backup ban raha hai, phir reset…'; err.classList.add('hidden');
+      try {
+        const r = await PK.api('admin', { action: 'client_reset', client_id: c.id, confirm: f.elements.confirm.value,
+          options: { parties: f.elements.parties.value, suppliers: f.elements.suppliers.value, items: f.elements.items.value } });
+        m.close();
+        PK.toast(`✅ ${c.business_name} reset ho gaya · backup ${when(r.backup.created_at)} (${nf(r.keep_hours)} ghante tak wapas la sakte hain)`);
+        if (String(PK.state.clientId) === String(c.id) && PK.loadClientData) { try { await PK.loadClientData(); } catch (x) { /* next open loads it */ } }
+        backupsOf(c);
+      } catch (x) { err.textContent = x.message; err.classList.remove('hidden'); btn.disabled = false; btn.textContent = 'Backup lekar reset karo'; }
+    };
+  }
+
+  async function backupsOf(c) {
+    if (!c) return;
+    const m = PK.modal({ title: `Backups – ${c.business_name}`, wide: true, body: '<div data-bl class="py-6 text-center text-slate-500">Load ho rahe hain…</div>' });
+    const box = m.el.querySelector('[data-bl]');
+    const draw = async () => {
+      let r;
+      try { r = await PK.api('admin', { action: 'client_backup_list', client_id: c.id }); }
+      catch (x) { box.className = 'py-6 text-center text-red-700'; box.textContent = x.message; return; }
+      box.className = 'space-y-3';
+      box.innerHTML = `
+        <div class="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+          <span>Hostinger server par · har backup <b>${nf(r.keep_hours)} ghante</b> baad apne aap hat jata hai.</span>
+          <button type="button" data-now class="${PK.cls.btnSm} bg-slate-900 text-white ml-auto">+ Abhi backup lo</button>
+        </div>
+        ${r.backups.length ? r.backups.map((b) => `
+          <div class="border border-slate-200 rounded-xl p-3 flex flex-wrap items-center gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="font-semibold">${esc(when(b.created_at))} <span class="font-normal text-slate-500">· ${esc(b.reason || 'Backup')}${b.by ? ` · ${esc(b.by)}` : ''}</span></div>
+              <div class="text-xs text-slate-500">${esc(countLine(b.counts))} · ${esc(sizeOf(b.bytes))} · <b class="${b.hours_left < 12 ? 'text-red-700' : 'text-slate-700'}">${nf(b.hours_left)} ghante baaki</b></div>
+            </div>
+            <button type="button" data-dl="${esc(b.id)}" class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200">Download</button>
+            <button type="button" data-restore="${esc(b.id)}" class="${PK.cls.btnSm} bg-emerald-600 text-white hover:bg-emerald-700">Wapas lagao</button>
+          </div>`).join('') : '<div class="py-6 text-center text-slate-500">Abhi koi backup nahi hai.</div>'}`;
+      box.querySelector('[data-now]').onclick = async (e) => {
+        e.target.disabled = true; e.target.textContent = 'Ban raha hai…';
+        try { await PK.api('admin', { action: 'client_backup_now', client_id: c.id }); PK.toast('Backup ban gaya'); draw(); }
+        catch (x) { PK.toast(x.message, 'error'); e.target.disabled = false; e.target.textContent = '+ Abhi backup lo'; }
+      };
+      box.querySelectorAll('[data-dl]').forEach((b) => (b.onclick = async () => {
+        b.disabled = true;
+        try {
+          const d = await PK.api('admin', { action: 'client_backup_download', client_id: c.id, backup_id: b.dataset.dl });
+          const url = URL.createObjectURL(new Blob([JSON.stringify(d.backup)], { type: 'application/json' }));
+          const a = document.createElement('a'); a.href = url; a.download = d.file; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+        } catch (x) { PK.toast(x.message, 'error'); }
+        b.disabled = false;
+      }));
+      box.querySelectorAll('[data-restore]').forEach((b) => (b.onclick = () => restoreBackup(c, r.backups.find((x) => x.id === b.dataset.restore), () => { m.close(); backupsOf(c); })));
+    };
+    draw();
+  }
+
+  function restoreBackup(c, b, done) {
+    if (!b) return;
+    const m = PK.modal({ title: `Backup wapas lagao – ${c.business_name}`, body: `
+      <form class="space-y-3">
+        <div class="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">
+          Is client ka <b>abhi ka data</b> (bills, payments, purchases, parties, items, godown, History) <b>${esc(when(b.created_at))}</b> wale backup jaisa ho jayega:<br><span class="text-xs">${esc(countLine(b.counts))}</span><br>
+          Reset ke baad bane naye bill bhi hat jayenge — isliye pehle <b>abhi ke data ka bhi backup</b> banega (${nf(72)} ghante).
+        </div>
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Confirm karne ke liye business name likhiye: <b>${esc(c.business_name)}</b></span>
+          <input name="confirm" autocomplete="off" class="${PK.cls.input}"></label>
+        <p data-err class="text-sm text-red-700 hidden"></p>
+        <button class="${PK.cls.btn} w-full bg-emerald-600 text-white hover:bg-emerald-700" disabled>Wapas lagao</button>
+      </form>` });
+    const f = m.el.querySelector('form'), btn = f.querySelector('button'), err = m.el.querySelector('[data-err]');
+    f.elements.confirm.oninput = () => (btn.disabled = f.elements.confirm.value.trim().toLowerCase() !== c.business_name.trim().toLowerCase());
+    f.onsubmit = async (e) => {
+      e.preventDefault(); btn.disabled = true; btn.textContent = 'Wapas lag raha hai…'; err.classList.add('hidden');
+      try {
+        const r = await PK.api('admin', { action: 'client_backup_restore', client_id: c.id, backup_id: b.id, confirm: f.elements.confirm.value });
+        m.close(); PK.toast(`✅ ${c.business_name}: ${when(b.created_at)} wala data wapas aa gaya (${nf((r.after || {}).bills || 0)} bill)`);
+        if (String(PK.state.clientId) === String(c.id) && PK.loadClientData) { try { await PK.loadClientData(); } catch (x) { /* next open loads it */ } }
+        if (done) done();
+      } catch (x) { err.textContent = x.message; err.classList.remove('hidden'); btn.disabled = false; btn.textContent = 'Wapas lagao'; }
     };
   }
 
