@@ -919,6 +919,31 @@
     return null;
   };
 
+  /** v67: ₹0 path — commands the app can do exactly WITHOUT asking the AI (no tokens, no wait).
+   *  Only clear, short, rule-based ones: bill by number / "last bill" (show · print · delete · edit), help,
+   *  "X ka udhaar kitna hai", "cement ka stock", "kam stock", party / godown lists. Anything else → AI as before. */
+  A.fastRoute = (text) => {
+    const raw = String(text || '').trim();
+    if (!raw || raw.length > 80) return null;
+    const t = P().toRoman(raw).toLowerCase().replace(/[“”"'?!,।|:]/g, ' ').replace(/\s+/g, ' ').trim();
+    const words = t.split(' ').filter(Boolean);
+    if (words.length > 8) return null;
+    if (KW.sale.test(t) && /\b(ko|ne)\b/.test(t)) return null;                 // a sale / payment sentence → AI
+    if (/\b[6-9]\d{9}\b/.test(t)) return null;                                  // new party / phone → AI
+    const r = A.route(raw);
+    if (!r) return null;
+    const a = r.args || {};
+    switch (r.name) {
+      case 'reply': return a.text === A.HELP ? r : null;                          // help
+      case 'show_invoice': case 'delete_invoice': case 'edit_invoice':
+        return a.invoice_no || (KW.latest.test(t) && KW.bill.test(t)) ? r : null;
+      case 'check_udhaar': case 'check_stock': case 'list_parties': case 'list_warehouses':
+        if (/[\u0900-\u097F]/.test(raw) && (a.party_name || a.item_name || a.search)) return null;   // Hindi-script names → AI spells them better
+        return /\d/.test(t.replace(/\b[a-z]{1,4}-?\d+\b/g, '')) ? null : r;       // no numbers → a plain question
+      default: return null;                                                      // add / change things → AI checks it
+    }
+  };
+
   A.HELP = `Main yeh sab kar sakta hoon — bolkar ya likhkar 👇
 • Bill: "Ramesh ko 10 bori cement 380 ka diya" (cash / online / udhaar / "2000 diye baaki udhaar")
 • Payment: "Ramesh ne 2000 jama kiye"

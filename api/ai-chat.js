@@ -21,74 +21,75 @@ const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().s
 const S = (description, extra = {}) => ({ type: 'STRING', description, ...extra });
 const N = (description) => ({ type: 'NUMBER', description });
 
-/* v66: tool texts kept short (they are sent with EVERY message) — every rule is still here or in RULES. */
+/* v67: tool texts cut to the bone (they go with EVERY message) — the rules live in RULES.
+   Only the tools a message can need are sent (toolsFor) — a plain sale sends 4–5, not 19. */
+const O = (properties, required) => ({ type: 'OBJECT', properties, ...(required ? { required } : {}) });
+const B = (description) => ({ type: 'BOOLEAN', description });
+const INV = () => O({ invoice_no: S('Bill no. as said'), party_name: S('Party if no number') });
 export const TOOLS = [
-  { name: 'create_sale', description: 'Sale bill: goods sold to a party. Deducts stock, updates udhaar.',
-    parameters: { type: 'OBJECT', properties: {
-      party_name: S('Buyer named in the message ("Ramesh ko…" → "Ramesh"); exact PARTIES name if clearly the same. Empty only for a cash counter sale.'),
-      items: { type: 'ARRAY', description: 'One entry per product', items: { type: 'OBJECT', properties: {
-        item_name: S('Exact ITEMS name if clearly the same, else the spoken name'),
-        qty: N('Quantity'), unit: S('Unit spoken (bori, carton, kg…)'),
-        rate: N('Price per unit if spoken ("380 ka", "@50", "rate 65", "8 rupaye ke hisaab se" = 8). Spoken price wins.'),
-        line_total: N('Whole amount of this line if spoken as a total') }, required: ['item_name'] } },
-      payment_mode: S('cash / online (UPI, bank) = paid fully; udhaar = credit; partial = some paid now; unspecified = not said', { enum: ['cash', 'online', 'udhaar', 'partial', 'unspecified'] }),
-      amount_paid: N('Money received now (partial only)'),
-      paid_full: { type: 'BOOLEAN', description: 'Whole bill paid now' },
-      udhaar_amount: N('Only this much stays udhaar on this bill'),
-      phone: S('10-digit mobile said for this party / to send the bill. Never a qty or price.') }, required: ['items'] } },
-  { name: 'confirm', description: 'Answer to the PENDING confirmation: yes = haan / save / kar do / ok / theek hai; no = nahi / cancel / mat karo / galat.',
-    parameters: { type: 'OBJECT', properties: { yes: { type: 'BOOLEAN', description: 'true = confirm, false = cancel' } }, required: ['yes'] } },
-  { name: 'set_payment', description: 'Payment said AFTER a bill / about the pending bill or a party ("poora payment kiya", "300 udhaar likh do").',
-    parameters: { type: 'OBJECT', properties: { paid_full: { type: 'BOOLEAN', description: 'Whole amount paid' }, udhaar_amount: N('Amount that stays udhaar'),
-      party_name: S('Party, if named'), invoice_no: S('Bill number, if said') } } },
-  { name: 'record_payment', description: 'Money received from a party against udhaar ("Ramesh ne 2000 jama kiye").',
-    parameters: { type: 'OBJECT', properties: { party_name: S('Who paid'), amount: N('Amount'), mode: S('Mode', { enum: ['cash', 'upi', 'bank', 'other'] }) }, required: ['party_name', 'amount'] } },
-  { name: 'add_udhaar', description: 'Add old dues / udhaar to a party without a bill.',
-    parameters: { type: 'OBJECT', properties: { party_name: S('Party'), amount: N('Amount'), note: S('Reason') }, required: ['party_name', 'amount'] } },
-  { name: 'check_udhaar', description: 'Pending udhaar of one party, or all parties if none named.',
-    parameters: { type: 'OBJECT', properties: { party_name: S('Party; empty = all') } } },
-  { name: 'check_stock', description: 'Live stock of one item, low stock, or all.',
-    parameters: { type: 'OBJECT', properties: { item_name: S('Item; empty = all'), low_only: { type: 'BOOLEAN', description: 'Asking for low / kam / khatam stock' }, warehouse_name: S('Godown') } } },
-  { name: 'add_item', description: 'Add a NEW item to stock.',
-    parameters: { type: 'OBJECT', properties: { item_name: S('Name'), rate: N('Selling rate'), purchase_rate: N('Purchase rate'),
-      opening_stock: N('Opening stock qty'), unit: S('Unit'), warehouse_name: S('Godown'),
-      gst_percent: N('GST % (0, 5, 12, 18, 28)'), hsn_code: S('HSN code') }, required: ['item_name'] } },
-  { name: 'update_item_rate', description: 'Change sale and/or purchase rate of an existing item.',
-    parameters: { type: 'OBJECT', properties: { item_name: S('Existing item'), sale_rate: N('New selling rate'), purchase_rate: N('New purchase rate') }, required: ['item_name'] } },
-  { name: 'add_warehouse', description: 'Create a godown / warehouse.',
-    parameters: { type: 'OBJECT', properties: { name: S('Name'), address: S('Address') }, required: ['name'] } },
+  { name: 'create_sale', description: 'Sale bill: goods sold to a party.',
+    parameters: O({
+      party_name: S('Buyer (P: name if same); empty = cash sale'),
+      items: { type: 'ARRAY', items: O({ item_name: S('I: name if same, else spoken name'), qty: N('Qty'), unit: S('Unit'),
+        rate: N('Per-unit price if said'), line_total: N('Line total if said as a total') }, ['item_name']) },
+      payment_mode: S('Payment', { enum: ['cash', 'online', 'udhaar', 'partial', 'unspecified'] }),
+      amount_paid: N('Paid now (partial)'), paid_full: B('Whole bill paid'), udhaar_amount: N('Amount left udhaar'),
+      phone: S('10-digit mobile') }, ['items']) },
+  { name: 'confirm', description: 'Yes / no to the PENDING item.', parameters: O({ yes: B('true = yes') }, ['yes']) },
+  { name: 'set_payment', description: 'Payment said for the pending / last bill or a party\'s bill.',
+    parameters: O({ paid_full: B('Whole bill paid'), udhaar_amount: N('Amount left udhaar'), party_name: S('Party'), invoice_no: S('Bill no.') }) },
+  { name: 'record_payment', description: 'Money received from a party against udhaar.',
+    parameters: O({ party_name: S('Who paid'), amount: N('Amount'), mode: S('Mode', { enum: ['cash', 'upi', 'bank', 'other'] }) }, ['party_name', 'amount']) },
+  { name: 'add_udhaar', description: 'Add old dues to a party without a bill.', parameters: O({ party_name: S('Party'), amount: N('Amount'), note: S('Reason') }, ['party_name', 'amount']) },
+  { name: 'check_udhaar', description: 'Udhaar of a party (empty = all).', parameters: O({ party_name: S('Party') }) },
+  { name: 'check_stock', description: 'Stock of an item, low stock, or all.', parameters: O({ item_name: S('Item; empty = all'), low_only: B('Low / khatam stock'), warehouse_name: S('Godown') }) },
+  { name: 'add_item', description: 'Add a NEW stock item.',
+    parameters: O({ item_name: S('Name'), rate: N('Sale rate'), purchase_rate: N('Purchase rate'), opening_stock: N('Opening qty'), unit: S('Unit'),
+      warehouse_name: S('Godown'), gst_percent: N('GST %'), hsn_code: S('HSN') }, ['item_name']) },
+  { name: 'update_item_rate', description: 'Change an item\'s sale / purchase rate.', parameters: O({ item_name: S('Item'), sale_rate: N('Sale rate'), purchase_rate: N('Purchase rate') }, ['item_name']) },
+  { name: 'add_warehouse', description: 'Create a godown.', parameters: O({ name: S('Name'), address: S('Address') }, ['name']) },
   { name: 'list_warehouses', description: 'List godowns.' },
-  { name: 'add_party', description: 'Add a new party / customer, with opening balance (purana udhaar) if said.',
-    parameters: { type: 'OBJECT', properties: { name: S('Name'), phone: S('Mobile'), gstin: S('GSTIN'), address: S('Address / city'),
-      opening_balance: N('Purana udhaar, only if said') }, required: ['name'] } },
-  { name: 'show_invoice', description: 'Show (or print) ONE bill by number, or the latest bill of a party.',
-    parameters: { type: 'OBJECT', properties: { invoice_no: S('Bill number as said (GT-0012, GT0012, 12)'), party_name: S('Party, if no number'),
-      print: { type: 'BOOLEAN', description: 'print / chhapo' } } } },
-  { name: 'delete_invoice', description: 'Delete a bill (the app asks to confirm).',
-    parameters: { type: 'OBJECT', properties: { invoice_no: S('Bill number as said'), party_name: S('Party, if no number') } } },
-  { name: 'edit_invoice', description: 'Edit / correct an existing bill.',
-    parameters: { type: 'OBJECT', properties: { invoice_no: S('Bill number as said'), party_name: S('Party, if no number') } } },
-  { name: 'list_parties', description: 'List or search parties.',
-    parameters: { type: 'OBJECT', properties: { search: S('Name / phone; empty = all') } } },
-  { name: 'add_staff', description: 'Create a staff login.',
-    parameters: { type: 'OBJECT', properties: { staff_name: S('Name'), login_id: S('User ID, only if said'), password: S('Password, only if said') }, required: ['staff_name'] } },
-  { name: 'eway_bill', description: 'E-Way Bill for a bill, or open the govt portal.',
-    parameters: { type: 'OBJECT', properties: { invoice_no: S('Bill number'), party_name: S('Party whose latest bill'), open_portal: { type: 'BOOLEAN', description: 'Only open the portal' } } } },
-  { name: 'reply', description: 'Greetings, questions, or ONE short clarifying question when nothing else fits. Hinglish (Roman) by default.',
-    parameters: { type: 'OBJECT', properties: { text: S('Short reply') }, required: ['text'] } },
+  { name: 'add_party', description: 'Add a party, with purana udhaar if said.',
+    parameters: O({ name: S('Name'), phone: S('Mobile'), gstin: S('GSTIN'), address: S('Address'), opening_balance: N('Purana udhaar') }, ['name']) },
+  { name: 'show_invoice', description: 'Show / print one bill (by number, or a party\'s latest).', parameters: O({ invoice_no: S('Bill no. as said'), party_name: S('Party if no number'), print: B('Print') }) },
+  { name: 'delete_invoice', description: 'Delete a bill (app confirms).', parameters: INV() },
+  { name: 'edit_invoice', description: 'Edit a bill.', parameters: INV() },
+  { name: 'list_parties', description: 'List / search parties.', parameters: O({ search: S('Name / phone') }) },
+  { name: 'add_staff', description: 'Create a staff login.', parameters: O({ staff_name: S('Name'), login_id: S('User ID if said'), password: S('Password if said') }, ['staff_name']) },
+  { name: 'eway_bill', description: 'E-Way Bill for a bill, or open the portal.', parameters: O({ invoice_no: S('Bill no.'), party_name: S('Party'), open_portal: B('Only open portal') }) },
+  { name: 'reply', description: 'Greeting, answer, or ONE short question. Roman Hinglish.', parameters: O({ text: S('Reply') }, ['text']) },
 ];
+/** v67: the groups of tools and the words that bring each group in (Roman + Devanagari). Sale + payments + reply always. */
+const GROUPS = [
+  [/\b(udh?aa?r|udhari|baa?ki|khata|khate|hisaa?b|bakaya|due|jama)\b|उधार|बाकी|खाता|हिसाब/, ['check_udhaar', 'add_udhaar']],
+  [/\b(stock|stok|bacha|bache|bachi|khatam|kitna\s+hai|kitne\s+hai|maal)\b|स्टॉक|बचा/, ['check_stock']],
+  [/\b(item|aaitam|naya|nayi|nai|new|rate|daam|dam|price|keemat|kimat|badlo|badal|change|hsn|gst)\b|आइटम|नया|रेट|दाम/, ['add_item', 'update_item_rate']],
+  [/\b(godown|godaam|godam|warehouse|gowdown)\b|गोदाम/, ['add_warehouse', 'list_warehouses', 'check_stock']],
+  [/\b(party|parti|parties|customer|grahak|list|sab|sabhi|saare)\b|पार्टी|ग्राहक/, ['add_party', 'list_parties']],
+  [/\b(bill|bil|invoice|inv|parchi|last|pichla|pichhla|delete|hatao|mitao|cancel|print|chhapo|edit|sudharo|dikhao|kholo)\b|[a-z]{1,4}-?\d{2,}|बिल|बील/, ['show_invoice', 'delete_invoice', 'edit_invoice']],
+  [/\b(staff|employee|karmchari|naukar|login)\b|स्टाफ/, ['add_staff']],
+  [/\b(e-?way|eway|ewb|portal)\b|ई-?वे/, ['eway_bill']],
+];
+const romanLite = (s) => String(s || '').toLowerCase();
+/** the tools for this message (same order every time → steady prompt prefix per tool set) */
+export function toolsFor(message, { pending = '' } = {}) {
+  const t = romanLite(message).replace(/\b(ke|ka|ki|is|us)\s+(hisaab|hisab|hisaap)(\s+se)?\b/g, ' ');   // "80 ke hisaab se" is a rate, not the khata
+  const want = new Set(['create_sale', 'set_payment', 'record_payment', 'reply']);
+  if (pending) want.add('confirm');
+  for (const [re, names] of GROUPS) if (re.test(t)) names.forEach((n) => want.add(n));
+  return TOOLS.filter((x) => want.has(x.name));
+}
+export const toolNames = (list) => list.map((t) => t.name);
 /* v55: Purchase tab (AI side) — goods BOUGHT from a supplier. Only these two functions there. */
 export const PURCHASE_TOOLS = [
   { name: 'create_purchase', description: 'Purchase bill: goods bought FROM a supplier (stock goes up).',
     parameters: { type: 'OBJECT', properties: {
-      supplier_name: S('Supplier ("Sharma Traders se liya" → "Sharma Traders"); exact SUPPLIERS name if clearly the same'),
+      supplier_name: S('Supplier (S: name if same)'),
       supplier_bill_no: S('Supplier\'s bill number, only if said'),
       items: { type: 'ARRAY', description: 'One entry per product', items: { type: 'OBJECT', properties: {
-        item_name: S('Exact ITEMS name if clearly the same, else the spoken name'),
-        qty: N('Quantity'), unit: S('Unit spoken'),
-        rate: N('Purchase price per unit, only if spoken'),
-        line_total: N('Whole amount of this line if spoken as a total') }, required: ['item_name'] } },
-      payment_mode: S('paid = whole bill paid now; unpaid = nothing paid / baaki; partial = some paid; unspecified = not said', { enum: ['paid', 'unpaid', 'partial', 'unspecified'] }),
+        item_name: S('I: name if same, else spoken name'), qty: N('Qty'), unit: S('Unit'),
+        rate: N('Per-unit purchase price if said'), line_total: N('Line total if said as a total') }, required: ['item_name'] } },
+      payment_mode: S('Payment', { enum: ['paid', 'unpaid', 'partial', 'unspecified'] }),
       pay_method: S('How paid, only if said', { enum: ['cash', 'upi', 'bank', 'cheque', 'other'] }),
       amount_paid: N('Money paid now (partial only)') }, required: ['items'] } },
   TOOLS.find((t) => t.name === 'reply'),
@@ -97,27 +98,32 @@ const NAMES = new Set([...TOOLS, ...PURCHASE_TOOLS].map((t) => t.name));
 
 /* ---------- v66: prompt = STATIC rules first (same bytes for every shop → provider prompt cache),
    then the shop's data + the message in the user turn. Only items / parties that match the message go. ---------- */
-export const RULES = `You are the billing assistant in the WhatsApp-style chat of an Indian shop. Messages are short, often voice-typed Hindi (Devanagari), Hinglish or English with typos.
-ALWAYS answer by calling one or more functions. Plain text only inside reply.
-Rules:
-- Use only the SHOP DATA in the user turn. Map a spoken name to the exact listed name when it clearly is the same ("simant"→"Cement", "rames"→"Ramesh Kumar"). Not listed → keep the spoken name (the app offers "add new"); never swap it for a different listed item.
-- Numbers: ek=1 do=2 teen=3 char=4 paanch=5 das=10 bees=20 pachas=50 sau=100 dedh sau=150 dhai sau=250 hazaar=1000 "das hazaar"=10000 lakh=100000 1.5k=1500.
-- Ignore fillers: aaj, kal, maine, humne, ko, ka, ke, ki, diya, diye, bheja, becha, bill banao, bhai, ji, rupaye, rs.
-- "X ko … diya / becha / bill" = create_sale for party X ("humne party Sachin Accessories ko …" → "Sachin Accessories"). "X ne … diye / jama / mile" with only money = record_payment.
-- A number right BEFORE a product is its qty, never the rate of the product before it ("5 Boat charger 6 Realme earphone" = qty 5, qty 6, no rates). Never invent rates, qty, phone, GSTIN or passwords.
-- Item names: brand + product, drop ke / ka / ki ("Boat ke charger" → "Boat Charger"). ONE create_sale with one items entry PER product, never merge or drop one ("10 bori cement 380 ka 5 box tiles 450 ka" = 2 items). Several requests → several calls in order.
-- payment_mode: udhaar / baaki / credit → udhaar; cash / nakad → cash; UPI / GPay / PhonePe / Paytm / bank → online; "2000 diye baaki udhaar" → partial + amount_paid 2000; not said → unspecified. "poora payment / pure paise de diye / full payment / cash de diya" = paid_full; "300 udhaar / 300 rupaye baaki" = udhaar_amount 300 — inside a new sale on create_sale, about an earlier or pending bill via set_payment.
-- A 10-digit mobile in a bill sentence → create_sale.phone, never qty / rate.
-- Bill numbers look like GT-0012, GT0012, "bill 12" — copy as said. delete / hatao / cancel / mitao → delete_invoice; dikhao / details / kholo / kya hai → show_invoice; print / chhapo → show_invoice print true; edit / badlo / sudharo / galat hai → edit_invoice. Never delete without a number or party.
-- "nayi party X 9876543210 purana udhaar 5000" → add_party opening_balance 5000. "naya item X 50 box 450 rate 18% GST Main godown" → add_item.
-- PENDING in SHOP DATA: a plain yes / no answer → confirm; payment words → set_payment.
-- Unclear → reply with ONE short friendly Hinglish question that gives an example of what to say.`;
+/* v67: core rules (every message) + one line per tool group that was sent (rulesFor). */
+export const RULES_CORE = `Billing assistant of an Indian shop's WhatsApp-style chat. Messages: short Hindi / Hinglish / English, voice-typed, typos.
+Always call functions; text only inside reply.
+- Use the SHOP DATA names (I: items, P: parties) when clearly the same ("simant"→Cement, "rames"→Ramesh Kumar); else keep the spoken name. Never swap for a different item.
+- Numbers: ek 1, do 2, teen 3, char 4, panch/paanch 5, das 10, bees 20, pachas 50, sau 100, dedh sau 150, dhai sau 250, hazaar 1000, lakh 100000, 1.5k 1500.
+- "X ko … diya/becha/bechi/bill" → create_sale, party X. "X ne … diye/jama/mile" with only money → record_payment.
+- Number BEFORE a product = its qty. "80 ka / @80 / rate 80 / 80 ke hisaab se" = rate. Never invent qty, rate, phone.
+- Item = brand + product, drop ka/ke/ki. One items entry per product; several requests → several calls.
+- payment_mode: udhaar/credit → udhaar; cash/nakad → cash; UPI/GPay/PhonePe/bank → online; "2000 diye baaki udhaar" → partial, amount_paid 2000; "poora payment" → paid_full; "300 udhaar" → udhaar_amount 300; not said → unspecified. About an earlier / pending bill → set_payment.
+- 10-digit mobile → phone.
+- Unclear → reply: ONE short Hinglish question with an example.`;
+const RULE_FOR = {
+  confirm: '- PENDING: plain yes/haan/ok/save → confirm yes; nahi/cancel → confirm no; payment words → set_payment.',
+  show_invoice: '- Bills: GT-0012 / GT0012 / "bill 12" copied as said. dikhao/kholo → show_invoice; print/chhapo → print true; delete/hatao/mitao → delete_invoice; edit/badlo/galat → edit_invoice. Never delete without a number or party.',
+  add_party: '- "nayi party X 98xxxxxxxx purana udhaar 5000" → add_party, opening_balance 5000.',
+  add_item: '- "naya item X 50 box 450 rate 18% GST Main godown" → add_item (50 = opening stock, 450 = rate).',
+};
+export function rulesFor(tools) { const n = new Set(toolNames(tools)); return [RULES_CORE, ...Object.keys(RULE_FOR).filter((k) => n.has(k)).map((k) => RULE_FOR[k])].join('\n'); }
+/** kept for older callers: the full rule set */
+export const RULES = rulesFor(TOOLS);
 export const PURCHASE_RULES = `You record PURCHASE bills (goods an Indian shop BOUGHT from a supplier) in its billing app. Messages are short, often voice-typed Hindi (Devanagari), Hinglish or English with typos.
 ALWAYS answer by calling a function: create_purchase for any purchase; reply only to ask ONE short question when nothing can be understood.
 Rules:
 - "X se liya / kharida / mangwaya / aaya / purchase kiya", "X ka maal aaya", "bought from X" → supplier_name X. Never treat the supplier as a customer.
 - Numbers: ek=1 do=2 teen=3 char=4 paanch=5 das=10 bees=20 pachas=50 sau=100 hazaar=1000 lakh=100000. A number right BEFORE a product is its qty.
-- One items entry PER product, never merge or drop one. Item names: brand + product. Use the exact ITEMS name from SHOP DATA when it clearly is one; else keep the spoken name.
+- One items entry PER product, never merge or drop one. Item names: brand + product. Use the SHOP DATA name (I: items, S: suppliers) when it clearly is the same; else keep the spoken name.
 - Never invent rates or qty that were not said.
 - payment: "poora de diya / paid / payment kar diya" → paid; "baaki / udhaar / abhi nahi diya" → unpaid; "500 de diye" → partial with amount_paid 500; not said → unspecified.`;
 
@@ -153,28 +159,28 @@ export function pickFor(msgText, list, nameOf, { all = 30, max = 25 } = {}) {
   return scored.sort((a, b) => b[0] - a[0]).slice(0, max).map((p) => p[1]);
 }
 const PENDING_TXT = {
-  sale: 'a sale bill draft is waiting for the user\'s confirmation',
-  paycard: 'the app asked "kitne paise mile" for the bill just saved',
-  payment: 'a payment entry is waiting for confirmation',
-  share: 'the app asked whether to send the bill on WhatsApp',
-  action: 'an action is waiting for the user\'s confirmation',
+  sale: 'sale bill draft waits for yes/no',
+  paycard: 'app asked "kitne paise mile" for the bill just saved',
+  payment: 'payment entry waits for yes/no',
+  share: 'app asked: send the bill on WhatsApp?',
+  action: 'an action waits for yes/no',
 };
-/** v66: the user turn — shop data (compact) + the message */
+/** v67: the user turn — shop data in one-line compact form + the message.  I: item/unit · P: party */
 export function userTurn(ctx, message) {
   const today = new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' });
-  const L = [`SHOP DATA — shop "${ctx.shop}" · today ${today} · user: ${ctx.role === 'staff' ? 'staff member' : 'shop owner'}`];
-  if (ctx.pending && PENDING_TXT[ctx.pending]) L.push(`PENDING: ${PENDING_TXT[ctx.pending]}.`);
-  L.push(`ITEMS (name|unit): ${ctx.items.length ? ctx.items.join('; ') : '(none match — use the spoken name)'}`);
-  L.push(`${ctx.purchase ? 'SUPPLIERS' : 'PARTIES'}: ${ctx.parties.length ? ctx.parties.join('; ') : '(none match — use the spoken name)'}`);
-  if (ctx.warehouses && ctx.warehouses.length) L.push(`GODOWNS: ${ctx.warehouses.join('; ')}`);
-  if (ctx.bills && ctx.bills.length) L.push(`RECENT BILLS (no|party|total): ${ctx.bills.join('; ')}`);
-  if (ctx.history) L.push(`RECENT CHAT:\n${ctx.history}`);
-  L.push(`MESSAGE:\n${message}`);
+  const L = [`SHOP DATA (${today}${ctx.role === 'staff' ? ', staff' : ''})`];
+  if (ctx.pending && PENDING_TXT[ctx.pending]) L.push(`PENDING: ${PENDING_TXT[ctx.pending]}`);
+  L.push(`I: ${ctx.items.length ? ctx.items.join(' | ') : '-'}`);
+  L.push(`${ctx.purchase ? 'S' : 'P'}: ${ctx.parties.length ? ctx.parties.join(' | ') : '-'}`);
+  if (ctx.warehouses && ctx.warehouses.length) L.push(`GODOWNS: ${ctx.warehouses.join(' | ')}`);
+  if (ctx.bills && ctx.bills.length) L.push(`BILLS (no/party/total): ${ctx.bills.join(' | ')}`);
+  if (ctx.history) L.push(`CHAT:\n${ctx.history}`);
+  L.push(`MESSAGE: ${message}`);
   return L.join('\n');
 }
 /** kept for older callers: the whole prompt as one text (rules + data) */
-export function systemPrompt(ctx) { return `${RULES}\n\n${userTurn(ctx, '').replace(/\nMESSAGE:\n$/, '')}`; }
-export function purchasePrompt(ctx) { return `${PURCHASE_RULES}\n\n${userTurn({ ...ctx, purchase: true }, '').replace(/\nMESSAGE:\n$/, '')}`; }
+export function systemPrompt(ctx) { return `${RULES}\n\n${userTurn(ctx, '').replace(/\nMESSAGE: $/, '')}`; }
+export function purchasePrompt(ctx) { return `${PURCHASE_RULES}\n\n${userTurn({ ...ctx, purchase: true }, '').replace(/\nMESSAGE: $/, '')}`; }
 
 /** Keeps only known functions and well-formed values. */
 export function sanitizeCall(name, a) {
@@ -528,24 +534,27 @@ export default handler(async (req, body) => {
   for (const r of [wh, it, pa]) if (r.error) throw new HttpError(500, r.error.message);
   const recent = new Map();
   for (const b of (bl && !bl.error && bl.data) || []) { const g = recent.get(b.invoice_no) || { p: b.party_name, t: 0 }; g.t += Number(b.total_amount) || 0; recent.set(b.invoice_no, g); }
-  const hist = (Array.isArray(body.history) ? body.history : []).slice(-4);
-  const history = hist.map((h) => `${h && h.from === 'me' ? 'User' : 'Assistant'}: ${clip(h && h.text, 160)}`).filter((l) => l.length > 6).join('\n');
-  // v66: only the items / parties the message (or the last chat lines) can mean — the app matches names again itself
-  const about = `${message} ${hist.filter((h) => h && h.from === 'me').map((h) => clip(h.text, 160)).join(' ')}`;
-  const billTalk = /\b(bill|invoice|inv|bil)\b|बिल|[a-z]{1,4}-?\d{2,}/i.test(message);
+  // v67: chat lines only when they can matter (a pending card, or a short / "wahi, iska, aur" follow-up) — last 3
+  const pending = ['sale', 'payment', 'paycard', 'action', 'share'].includes(body.pending) ? body.pending : '';
+  const followUp = pending || message.split(/\s+/).length <= 4 || /\b(iska|iske|iski|uska|uske|uski|isko|usko|wahi|wohi|vahi|same|bhi|aur|wala|wali|pichla|upar)\b|इसका|उसका|वही|भी/i.test(message);
+  const hist = followUp ? (Array.isArray(body.history) ? body.history : []).slice(-3) : [];
+  const history = hist.map((h) => `${h && h.from === 'me' ? 'U' : 'A'}: ${clip(h && h.text, 120)}`).filter((l) => l.length > 4).join('\n');
+  // v67: at most 8 items / 8 parties that the message can mean (the app matches look-alikes again itself, for free)
+  const about = `${message} ${hist.filter((h) => h && h.from === 'me').map((h) => clip(h.text, 120)).join(' ')}`;
+  const billTalk = /\b(bill|invoice|inv|bil|parchi|last|pichla)\b|बिल|[a-z]{1,4}-?\d{2,}/i.test(message);
+  const tools = PUR ? PURCHASE_TOOLS : toolsFor(message, { pending });
+  const godownTalk = tools.some((t) => t.name === 'add_warehouse') || (wh.data || []).some((w) => w.name && roman(message).includes(roman(w.name)));
   const ctx = {
-    shop: clip(client.business_name, 80), role: caller.profile.role, history, purchase: PUR,
-    pending: ['sale', 'payment', 'paycard', 'action', 'share'].includes(body.pending) ? body.pending : '',
-    items: pickFor(about, it.data || [], (i) => i.name).map((i) => `${clip(i.name, 60)}|${clip(i.unit, 12)}`),
-    parties: pickFor(about, pa.data || [], (p) => p.name, { all: 40, max: 15 }).map((p) => clip(p.name, 50)),
-    warehouses: (wh.data || []).slice(0, 20).map((w) => clip(w.name, 40)),
-    bills: billTalk ? [...recent.entries()].slice(0, 8).map(([k, g]) => `${clip(k, 30)}|${clip(g.p, 30)}|${Math.round(g.t)}`) : [],
+    shop: clip(client.business_name, 80), role: caller.profile.role, history, purchase: PUR, pending,
+    items: pickFor(about, it.data || [], (i) => i.name, { all: 8, max: 8 }).map((i) => `${clip(i.name, 50)}${i.unit ? `/${clip(i.unit, 10)}` : ''}`),
+    parties: pickFor(about, pa.data || [], (p) => p.name, { all: 8, max: 8 }).map((p) => clip(p.name, 40)),
+    warehouses: godownTalk ? (wh.data || []).slice(0, 10).map((w) => clip(w.name, 30)) : [],
+    bills: billTalk && !PUR ? [...recent.entries()].slice(0, 5).map(([k, g]) => `${clip(k, 20)}/${clip(g.p, 25)}/${Math.round(g.t)}`) : [],
   };
 
   try {
-    const system = PUR ? PURCHASE_RULES : RULES;          // v66: same text for every shop → cached by the AI provider
-    const turn = userTurn(ctx, message);                 // shop data + the message
-    const tools = PUR ? PURCHASE_TOOLS : TOOLS;
+    const system = PUR ? PURCHASE_RULES : rulesFor(tools);   // v67: core rules + the lines for the tools sent
+    const turn = userTurn(ctx, message);                      // shop data + the message
     const res = await runJob(sb, setup, 'brain', async (p) => {
       if (p.kind !== 'gemini') { const r = await openAiChat(p, { system, message: turn, tools }); return { raw: r, model: r.model, tokens: r.tokens }; }
       const { model, json } = await geminiGenerate({
