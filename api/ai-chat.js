@@ -242,6 +242,20 @@ export function tidyCalls(calls, ctx, message, items = [], parties = []) {
           }
         }
       }
+      if (!best) {   // v75: English "invoice / bill (for) <name> <items…>" with a NEW buyer → the words up to the first item / number
+        const m = String(message || '').match(/\b(?:invoice|bill)\s+(?:for|to|of)?\s*([A-Za-z][\w.&'-]*(?:\s+[A-Za-z][\w.&'-]*){0,5})/i);
+        if (m) {
+          const firsts = new Set(items.map((i) => words(i.name)[0]).filter(Boolean));
+          const out = [];
+          for (const w of m[1].split(/\s+/)) {
+            const raw = w.toLowerCase().replace(/[^a-z]/g, ''), lw = words(w)[0] || raw;
+            if (!raw || /^(ko|ka|ke|ki|with|of|for|and|aur|me|mein|price|rate|at|qty|pcs|piece|pieces|banao|bana|banado|banaiye|karo|kar|do|dijiye|please|pls|create|make|new)$/.test(raw)) break;
+            if (!/^(ji|jee|bhai|sir|madam|sahab|saab)$/.test(raw) && [...firsts].some((f) => near(lw, f))) break;
+            out.push(w); if (out.length >= 4) break;
+          }
+          if (out.length) best = out.join(' ');
+        }
+      }
       if (best) c.args.party_name = String(best).slice(0, 60);
     }
   }
