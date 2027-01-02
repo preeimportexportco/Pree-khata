@@ -35,29 +35,29 @@ export const TOOLS = [
       payment_mode: S('Payment', { enum: ['cash', 'online', 'udhaar', 'partial', 'unspecified'] }),
       amount_paid: N('Paid now (partial)'), paid_full: B('Whole bill paid'), udhaar_amount: N('Amount left udhaar'),
       phone: S('10-digit mobile') }, ['items']) },
-  { name: 'confirm', description: 'Yes / no to the PENDING item.', parameters: O({ yes: B('true = yes') }, ['yes']) },
+  { name: 'reply', description: 'Greeting, answer, or ONE short question. Roman Hinglish.', parameters: O({ text: S('Reply') }, ['text']) },
   { name: 'set_payment', description: 'Payment said for the pending / last bill or a party\'s bill.',
     parameters: O({ paid_full: B('Whole bill paid'), udhaar_amount: N('Amount left udhaar'), party_name: S('Party'), invoice_no: S('Bill no.') }) },
   { name: 'record_payment', description: 'Money received from a party against udhaar.',
     parameters: O({ party_name: S('Who paid'), amount: N('Amount'), mode: S('Mode', { enum: ['cash', 'upi', 'bank', 'other'] }) }, ['party_name', 'amount']) },
+  { name: 'confirm', description: 'Yes / no to the PENDING item: yes/haan/ok/save → yes; nahi/cancel → no (payment words → set_payment).', parameters: O({ yes: B('true = yes') }, ['yes']) },
   { name: 'add_udhaar', description: 'Add old dues to a party without a bill.', parameters: O({ party_name: S('Party'), amount: N('Amount'), note: S('Reason') }, ['party_name', 'amount']) },
   { name: 'check_udhaar', description: 'Udhaar of a party (empty = all).', parameters: O({ party_name: S('Party') }) },
   { name: 'check_stock', description: 'Stock of an item, low stock, or all.', parameters: O({ item_name: S('Item; empty = all'), low_only: B('Low / khatam stock'), warehouse_name: S('Godown') }) },
-  { name: 'add_item', description: 'Add a NEW stock item.',
+  { name: 'add_item', description: 'Add a NEW stock item. "naya item X 50 box 450 rate 18% GST Main godown" → 50 = opening stock, 450 = rate.',
     parameters: O({ item_name: S('Name'), rate: N('Sale rate'), purchase_rate: N('Purchase rate'), opening_stock: N('Opening qty'), unit: S('Unit'),
       warehouse_name: S('Godown'), gst_percent: N('GST %'), hsn_code: S('HSN') }, ['item_name']) },
   { name: 'update_item_rate', description: 'Change an item\'s sale / purchase rate.', parameters: O({ item_name: S('Item'), sale_rate: N('Sale rate'), purchase_rate: N('Purchase rate') }, ['item_name']) },
   { name: 'add_warehouse', description: 'Create a godown.', parameters: O({ name: S('Name'), address: S('Address') }, ['name']) },
   { name: 'list_warehouses', description: 'List godowns.' },
-  { name: 'add_party', description: 'Add a party, with purana udhaar if said.',
+  { name: 'add_party', description: 'Add a party. "nayi party X 98xxxxxxxx purana udhaar 5000" → opening_balance 5000.',
     parameters: O({ name: S('Name'), phone: S('Mobile'), gstin: S('GSTIN'), address: S('Address'), opening_balance: N('Purana udhaar') }, ['name']) },
-  { name: 'show_invoice', description: 'Show / print one bill (by number, or a party\'s latest).', parameters: O({ invoice_no: S('Bill no. as said'), party_name: S('Party if no number'), print: B('Print') }) },
-  { name: 'delete_invoice', description: 'Delete a bill (app confirms).', parameters: INV() },
-  { name: 'edit_invoice', description: 'Edit a bill.', parameters: INV() },
+  { name: 'show_invoice', description: 'Show (dikhao/kholo) or print (chhapo) one bill — by number as said ("GT-0012", "bill 12") or a party\'s latest.', parameters: O({ invoice_no: S('Bill no. as said'), party_name: S('Party if no number'), print: B('Print') }) },
+  { name: 'delete_invoice', description: 'Delete (hatao/mitao) a bill; the app confirms. Never without a number or party.', parameters: INV() },
+  { name: 'edit_invoice', description: 'Edit (badlo/galat/sudharo) a bill.', parameters: INV() },
   { name: 'list_parties', description: 'List / search parties.', parameters: O({ search: S('Name / phone') }) },
   { name: 'add_staff', description: 'Create a staff login.', parameters: O({ staff_name: S('Name'), login_id: S('User ID if said'), password: S('Password if said') }, ['staff_name']) },
   { name: 'eway_bill', description: 'E-Way Bill for a bill, or open the portal.', parameters: O({ invoice_no: S('Bill no.'), party_name: S('Party'), open_portal: B('Only open portal') }) },
-  { name: 'reply', description: 'Greeting, answer, or ONE short question. Roman Hinglish.', parameters: O({ text: S('Reply') }, ['text']) },
 ];
 /** v67: the groups of tools and the words that bring each group in (Roman + Devanagari). Sale + payments + reply always. */
 const GROUPS = [
@@ -112,13 +112,9 @@ Always call functions; text only inside reply.
 - payment_mode: udhaar/credit → udhaar; cash/nakad → cash; UPI/GPay/PhonePe/bank → online; "2000 diye baaki udhaar" → partial, amount_paid 2000; "poora payment" → paid_full; "300 udhaar" → udhaar_amount 300. Payment NOT said → unspecified, no paid / udhaar fields (the app asks). About an earlier / pending bill → set_payment.
 - 10-digit mobile → phone.
 - Unclear → reply: ONE short Hinglish question with an example.`;
-const RULE_FOR = {
-  confirm: '- PENDING: plain yes/haan/ok/save → confirm yes; nahi/cancel → confirm no; payment words → set_payment.',
-  show_invoice: '- Bills: GT-0012 / GT0012 / "bill 12" copied as said. dikhao/kholo → show_invoice; print/chhapo → print true; delete/hatao/mitao → delete_invoice; edit/badlo/galat → edit_invoice. Never delete without a number or party.',
-  add_party: '- "nayi party X 98xxxxxxxx purana udhaar 5000" → add_party, opening_balance 5000.',
-  add_item: '- "naya item X 50 box 450 rate 18% GST Main godown" → add_item (50 = opening stock, 450 = rate).',
-};
-export function rulesFor(tools) { const n = new Set(toolNames(tools)); return [RULES_CORE, ...Object.keys(RULE_FOR).filter((k) => n.has(k)).map((k) => RULE_FOR[k])].join('\n'); }
+/* v71: the tool-specific rules now live in each tool's description, so the system text is word-for-word the same
+   for every message (the provider's prompt cache can reuse it) */
+export function rulesFor() { return RULES_CORE; }
 /** kept for older callers: the full rule set */
 export const RULES = rulesFor(TOOLS);
 export const PURCHASE_RULES = `You record PURCHASE bills (goods an Indian shop BOUGHT from a supplier) in its billing app. Messages are short, often voice-typed Hindi (Devanagari), Hinglish or English with typos.
@@ -466,29 +462,61 @@ async function ttsPut(k, v) {
 /** what the shop pays for one spoken reply (same formula as pk_wallet_charge_speak) — for the AI usage log */
 async function speakFee(sb, client, premium) {
   try {
-    const { data: s } = await sb.from('app_settings').select('speak_rate,speak_gst,speak_premium_rate').eq('id', 1).maybeSingle();
+    const { data: s } = await sb.from('app_settings').select('*').eq('id', 1).maybeSingle();   // v71: '*' → a newer setting missing never breaks the fee
     const shop = client && client.speak_rate !== null && client.speak_rate !== undefined && client.speak_rate !== '' ? Number(client.speak_rate) : null;
     const pre = premium ? (shop ?? Number((s || {}).speak_premium_rate ?? 0.10)) : (shop ?? Number((s || {}).speak_rate ?? 0.05));
-    return { pre, gst: Number((s || {}).speak_gst ?? 18) };
+    return { pre, gst: Number((s || {}).speak_gst ?? 18), chargeRepeat: (s || {}).speak_charge_repeat !== false };
   } catch (e) { return null; }
 }
+/* v71 natural voice never at a loss: Sarvam bills per character, the shop pays per reply.
+   The spoken text is fitted to whole sentences costing at most 80% of the shop's fee (₹0.10 → 40 letters);
+   up to 2 such blocks, each charged as one reply. The full reply stays on the screen. */
+export const SPEAK_PER_CHAR = 0.002;   // bulbul:v4-flash ₹2 / 1,000 characters
+export const speechBlock = (pre) => Math.max(30, Math.floor((0.8 * (Number(pre) > 0 ? Number(pre) : 0.10)) / SPEAK_PER_CHAR));
+/** whole sentences that fit in max letters ('' when even the first one is longer) · cut=true → first sentence cut at a word */
+export function fitSpeech(text, max, cut = true) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  let out = '';
+  for (const part of t.match(/[^.!?।]+[.!?।]*/g) || [t]) { const n = `${out} ${part.trim()}`.trim(); if (n.length > max) break; out = n; }
+  if (!out && cut) { out = t.slice(0, max); const sp = out.lastIndexOf(' '); if (sp > max * 0.6) out = out.slice(0, sp); out = out.replace(/[,;:–-]+$/, ''); }
+  return out;
+}
+/** the spoken part + how many fees it takes: whole sentences in 1 fee; only one long sentence may take 2 */
+export function speechPlan(text, blk) {
+  const one = fitSpeech(text, blk, false);
+  if (one) return { say: one, units: 1 };
+  const two = fitSpeech(text, blk * 2);
+  return { say: two, units: Math.max(1, Math.ceil(two.length / blk)) };
+}
+
 async function speak(caller, body) {
   const sb = serviceClient();
   const admin = caller.profile.role === 'admin';
   const voice = String(body.voice || '');
   const premium = voice.startsWith('sarvam:');
-  const text = clip(body.text, premium ? 400 : 120);
+  let text = clip(body.text, premium ? 400 : 120);
   let free = admin || body.preview === true || body.greet === true;
   if (body.preview === true && !admin) throw new HttpError(403, 'Sirf Super Admin');
+  if (body.charge_only === true && !premium) return { ok: true, fee: 0, free: true };   // v71: only natural-voice repeats are charged this way
   const client = admin && !body.client_id ? null : await resolveShop(sb, caller, body);
-  let audio = null, mime = 'audio/wav', usageId = null, cached = false;
-  if (premium) {
+  let audio = null, mime = 'audio/wav', usageId = null, cached = false, units = 1;
+  const fee0 = premium ? await speakFee(sb, client, true) : null;
+  if (premium && body.preview !== true) {   // v71: fitted to the fee (see fitSpeech)
+    const blk = speechBlock(fee0 && fee0.pre);
+    if (body.greet === true) text = fitSpeech(text, blk);          // the free greeting: one block, our cost stays tiny
+    else ({ say: text, units } = speechPlan(text, blk));
+  }
+  if (premium && body.charge_only === true) {   // v71: the phone already has this audio → no Sarvam call, only the fee (if repeats are charged)
+    if (free || !client || !(fee0 && fee0.chargeRepeat)) return { ok: true, fee: 0, free: true, said: text };
+    cached = true;
+  } else if (premium) {
     const spk = voice.slice(7);
     if (!SARVAM_VOICES[spk]) throw new HttpError(400, 'Yeh awaaz nahi mili');
     if (!text) throw new HttpError(400, 'text required');
     const say = body.greet === true ? text.slice(0, 160) : text;
     const k = ttsKey(voice, say), hit = await ttsGet(k);
-    if (hit) { audio = hit.audio; mime = hit.mime || mime; cached = true; free = true; }   // made before → ₹0, not charged
+    if (hit) { audio = hit.audio; mime = hit.mime || mime; cached = true; if (!(fee0 && fee0.chargeRepeat)) free = true; }   // made before → ₹0 to Sarvam · v71: the shop's fee still applies if the Super Admin keeps "repeat par bhi fee" on
     else {
       const setup = await loadSetup(sb), p = setup.providers.sarvam;
       if (!p || !p.key || p.enabled === false) return { ok: false, fallback: true, error: 'Sarvam key set nahi hai (AI Setup keys)' };
@@ -502,24 +530,35 @@ async function speak(caller, body) {
       usageId = u && u.id;
     }
   }
-  if (free || !client) return { ok: true, fee: 0, free: true, audio, mime, cached };
+  if (free || !client) return { ok: true, fee: 0, free: true, audio, mime, cached, said: text };
   const args = { p_client: String(client.id), p_user: caller.user.id, p_by: `${(caller.profile.display_name || '').trim() || caller.profile.login_id}`, p_note: `Speak${premium ? ' (premium voice)' : ''}: ${clip(text, 80)}` };
+  if (premium && cached && !usageId) {   // v71: a repeated reply — ₹0 to Sarvam, the fee shows in the AI usage log (so the profit is visible)
+    const u = await logUsageCost(sb, { clientId: client.id, userId: caller.user.id, userName: caller.profile.display_name || caller.profile.login_id, note: `Speak (${voice.slice(7)}, dohraya): ${text.slice(0, 70)}`,
+      kind: 'speak', model: 'sarvam cache', cost: { inr: 0, usd: 0, rate: { in: 0, audio: 0, out: 0, cache: 0 }, usd_inr: 86 }, free: false }).catch(() => null);
+    usageId = u && u.id;
+  }
   let { data, error } = await sb.rpc('pk_wallet_charge_speak', premium ? { ...args, p_premium: true } : args);
   if (error && premium && /p_premium|function|schema cache/i.test(error.message)) ({ data, error } = await sb.rpc('pk_wallet_charge_speak', args));   // before v25 SQL
+  let extra = 0;
+  for (let i = 1; !error && premium && i < units; i++) {   // v71: a long reply = 2 replies' fee (never more audio than the fee pays for)
+    const r2 = await sb.rpc('pk_wallet_charge_speak', { ...args, p_note: `${args.p_note} (2nd part)`, p_premium: true });
+    if (r2.error) break;
+    extra += Number(r2.data && r2.data.fee) || 0; data = { ...(data || {}), balance: r2.data ? r2.data.balance : data && data.balance };
+  }
   if (error) {
     if (/WALLET_EMPTY/.test(error.message)) throw Object.assign(new HttpError(402, `AI wallet mein balance khatam (₹${(Number(client.wallet_balance) || 0).toFixed(2)}) — bolna band. Pree Khata team se recharge karaiye.`), { code: 'WALLET_EMPTY' });
     if (/SPEAK_OFF/.test(error.message)) throw Object.assign(new HttpError(403, 'AI Speaking band hai (Super Admin).'), { code: 'SPEAK_OFF' });
     if (/pk_wallet_charge_speak|does not exist|schema cache/i.test(error.message)) throw Object.assign(new HttpError(501, 'AI Speaking ke liye supabase/v8-upgrade.sql chalaiye'), { code: 'NO_SPEAK' });
     throw new HttpError(500, error.message);
   }
-  const fee = Number(data && data.fee) || 0;
+  const fee = (Number(data && data.fee) || 0) + extra;
   // v66: the AI usage log now shows what the shop paid for this voice (before: always ₹0 customer charge)
   if (usageId && fee > 0) {
     const f = await speakFee(sb, client, premium), g = f ? f.gst : 18, pre = Math.round((fee / (1 + g / 100)) * 1e4) / 1e4;
     sb.from('pk_ai_usage').update({ charged: true, charge_service_inr: pre, charge_gst_pct: g, charge_gst_inr: Math.round((fee - pre) * 1e4) / 1e4, charge_total_inr: fee }).eq('id', usageId).then(() => {}, () => {});
   }
   if (data && data.balance !== undefined && data.balance !== null) await walletLow(sb, client, Number(data.balance), WALLET_LOW_AT);
-  return { ok: true, fee, balance: data ? Number(data.balance) : null, audio, mime };
+  return { ok: true, fee, balance: data ? Number(data.balance) : null, audio, mime, cached, said: text };
 }
 
 /** v50: a command the app understood WITHOUT AI (offline reader) → the shop's fixed command rate + GST.

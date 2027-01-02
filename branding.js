@@ -135,7 +135,7 @@
           };
           PK.state.aiCharge = { gemini: num(data.ai_gemini_rate), v11: data.ai_gemini_rate !== undefined };   // v11 default Gemini charge / AI message
           PK.state.speak = {                                      // v8: AI Speaking (voice replies)
-            enabled: !!data.speak_enabled, rate: data.speak_rate ?? 0.05, gst: data.speak_gst ?? 18, greeting: data.speak_greeting || '', voice: data.speak_voice || 'device', premiumRate: data.speak_premium_rate ?? 0.10, v25: data.speak_voice !== undefined,
+            enabled: !!data.speak_enabled, rate: data.speak_rate ?? 0.05, gst: data.speak_gst ?? 18, greeting: data.speak_greeting || '', voice: data.speak_voice || 'device', premiumRate: data.speak_premium_rate ?? 0.10, v25: data.speak_voice !== undefined, chargeRepeat: data.speak_charge_repeat !== false, v71: data.speak_charge_repeat !== undefined,
           };
           if (PK.theme) PK.theme.apply(data.appearance || {});
           PK.emit('brand:loaded');
