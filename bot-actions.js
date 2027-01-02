@@ -919,6 +919,31 @@
     return null;
   };
 
+  /** v67: ₹0 path — commands the app can do exactly WITHOUT asking the AI (no tokens, no wait).
+   *  Only clear, short, rule-based ones: bill by number / "last bill" (show · print · delete · edit), help,
+   *  "X ka udhaar kitna hai", "cement ka stock", "kam stock", party / godown lists. Anything else → AI as before. */
+  A.fastRoute = (text) => {
+    const raw = String(text || '').trim();
+    if (!raw || raw.length > 80) return null;
+    const t = P().toRoman(raw).toLowerCase().replace(/[“”"'?!,।|:]/g, ' ').replace(/\s+/g, ' ').trim();
+    const words = t.split(' ').filter(Boolean);
+    if (words.length > 8) return null;
+    if (KW.sale.test(t) && /\b(ko|ne)\b/.test(t)) return null;                 // a sale / payment sentence → AI
+    if (/\b[6-9]\d{9}\b/.test(t)) return null;                                  // new party / phone → AI
+    const r = A.route(raw);
+    if (!r) return null;
+    const a = r.args || {};
+    switch (r.name) {
+      case 'reply': return a.text === A.HELP ? r : null;                          // help
+      case 'show_invoice': case 'delete_invoice': case 'edit_invoice':
+        return a.invoice_no || (KW.latest.test(t) && KW.bill.test(t)) ? r : null;
+      case 'check_udhaar': case 'check_stock': case 'list_parties': case 'list_warehouses':
+        if (/[\u0900-\u097F]/.test(raw) && (a.party_name || a.item_name || a.search)) return null;   // Hindi-script names → AI spells them better
+        return /\d/.test(t.replace(/\b[a-z]{1,4}-?\d+\b/g, '')) ? null : r;       // no numbers → a plain question
+      default: return null;                                                      // add / change things → AI checks it
+    }
+  };
+
   A.HELP = `Main yeh sab kar sakta hoon — bolkar ya likhkar 👇
 • Bill: "Ramesh ko 10 bori cement 380 ka diya" (cash / online / udhaar / "2000 diye baaki udhaar")
 • Payment: "Ramesh ne 2000 jama kiye"
@@ -939,9 +964,9 @@
      ===================================================================== */
   const ROMAN = (t) => (PK.parser && PK.parser.toRoman ? PK.parser.toRoman(t) : String(t || '')).toLowerCase();
   const W = (list) => new Set(list.split(/\s+/));
-  const YES = W('1 haan haa ha han hn haanji haaji hanji yes y yep yeah ya ok okay okk okey k theek thik thikk tik accha acha achha achchha chalega pakka bilkul done confirm confirmed sahi sure hmm hm save sev saev kar kardo karde karo kariye kijiye karein bana banao banado banaiye banaye');
-  const NO = W('2 nahi nahin nai nahii nhi nahiin no nope cancel cancle mat rehne rahne galat chhodo chodo choddo stop ruko radd');
-  const FILL = W('ji bhai sir madam please plz pls abhi isko ise is ye yeh wo woh bill entry sab do de dijiye diya dena hai h ho hoga gaya jaldi bhi to toh bas ek wala wali ab chalo karna dijie aap na');
+  const YES = W('1 haan haa ha han hn haanji haaji hanji yes y yep yeah ya ok okay okk okey k theek thik thikk tik accha acha achha achchha chalega pakka bilkul done confirm confirmed sahi sure hmm hm save sev saev seve kar kardo karde karo kariye kijiye karein karen kare kren krdo oke okey okk ji haanji thik theek theekh bana banao banado banaiye banaye it this');   // v70: + Hindi-script forms (karen, oke, deejie)
+  const NO = W('2 nahi nahin nai nahii nhi nahiin no nope cancel cancle kainsal kensal kancel mat rehne rahne rahane galat chhodo chodo choddo stop ruko radd');
+  const FILL = W('ji bhai sir madam please plz pls abhi isko ise is ye yeh wo woh bill entry sab do de dijiye deejie deejiye dijie diya dena hai h ho hoga gaya jaldi bhi to toh bas ek wala wali ab chalo karna aap na');
   /** "haan save karo", "kar do", "theek hai", "ji haan" → 'yes' · "nahi", "mat karo", "rehne do", "galat hai" → 'no' · else null */
   A.yesNo = (text) => {
     const toks = ROMAN(text).replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);

@@ -22,8 +22,8 @@ export const CATALOG = {
     keyUrl: 'https://aistudio.google.com/apikey',
     steps: ['aistudio.google.com/apikey kholiye (Google account se login)', '"Create API key" dabaiye → project chuniye', 'Key copy karke yahan daaliye → Save → Test'],
     models: {
-      stt: [['auto', 'Auto (3.6 Flash → 3.8 → 3.5)'], ['gemini-3.1-flash-lite', '3.1 Flash-Lite — sabse sasta'], ['gemini-3.6-flash', '3.6 Flash'], ['gemini-3.8-flash', '3.8 Flash'], ['gemini-3.5-flash', '3.5 Flash']],
-      brain: [['auto', 'Auto (3.6 Flash → 3.8 → 3.5)'], ['gemini-3.1-flash-lite', '3.1 Flash-Lite — sabse sasta'], ['gemini-3.6-flash', '3.6 Flash'], ['gemini-3.8-flash', '3.8 Flash'], ['gemini-3.5-flash', '3.5 Flash']],
+      stt: [['auto', 'Auto (3.6 Flash → 3.8 → 3.5)'], ['gemini-3.1-flash-lite', '3.1 Flash-Lite — sabse sasta ($0.25 in / $1.50 out)'], ['gemini-3.5-flash-lite', '3.5 Flash-Lite — sasta ($0.30 in / $2.50 out)'], ['gemini-3.6-flash', '3.6 Flash ($1.50 in / $7.50 out)'], ['gemini-3.8-flash', '3.8 Flash'], ['gemini-3.5-flash', '3.5 Flash']],
+      brain: [['saver', 'Saver — 3.1 Flash-Lite pehle, shak ho to 3.6 Flash (sabse kam kharcha)'], ['auto', 'Auto (3.6 Flash → 3.8 → 3.5)'], ['gemini-3.1-flash-lite', '3.1 Flash-Lite — sabse sasta ($0.25 in / $1.50 out)'], ['gemini-3.5-flash-lite', '3.5 Flash-Lite — sasta ($0.30 in / $2.50 out)'], ['gemini-3.6-flash', '3.6 Flash ($1.50 in / $7.50 out)'], ['gemini-3.8-flash', '3.8 Flash'], ['gemini-3.5-flash', '3.5 Flash']],
     },
     priceNote: 'Gemini ka rate AI Fee → Google price list se lagta hai.',
   },
@@ -94,8 +94,11 @@ export function usable(p, job) {
   if (p.kind === 'openai') return !!(p.base && (job === 'stt' ? p.stt_model : p.brain_model));
   return true;
 }
+/** v70 Saver: the cheap model answers first; ai-chat asks the strong one only when that answer looks unsure */
+export const SAVER_FIRST = 'gemini-3.1-flash-lite', SAVER_CHECK = 'gemini-3.6-flash';
 export const geminiModelsFor = (p, job, defaults) => {
   const m = job === 'stt' ? p.stt_model : p.brain_model;
+  if (m === 'saver') return [...new Set([SAVER_FIRST, ...defaults])];
   return !m || m === 'auto' ? defaults : [...new Set([m, ...defaults])];
 };
 /** the AI that should do this job + the Gemini backup (null when not possible) */

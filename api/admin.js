@@ -10,7 +10,7 @@ import { requireApproval } from './_lib/guard.js';
 import { sendPush, pushConf, vapidKeys, resetPushCache, NO_SQL as PUSH_NO_SQL } from './_lib/push.js';
 import { loadSetup, publicView, saveProvider, usable, resetAiSetup, openAiChat, speechToText, silentWav, geminiModelsFor, CATALOG } from './_lib/ai-providers.js';
 import { geminiGenerate, geminiModels } from './_lib/gemini.js';
-import { TOOLS, callsFrom, fixSale, RULES, userTurn } from './ai-chat.js';
+import { callsFrom, fixSale, userTurn, toolsFor, rulesFor } from './ai-chat.js';
 import { counts as clientCounts, makeBackup, listBackups, readBackup, resetClient, restoreClient, KEEP_HOURS } from './_lib/client-backup.js';
 
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
@@ -356,9 +356,9 @@ export default handler(async (req, body) => {
           const r = await speechToText(p, { buf: wav, mime: 'audio/wav', lang: 'hi-IN' });
           return { ok: true, ms: Date.now() - t0, model: r.model, detail: 'Key sahi hai — voice → text chal raha hai (1 second khamoshi bheji)' };
         }
-        const system = RULES;   // v66: the same static rules + data-in-the-user-turn as real messages
-        const tctx = { shop: 'Test Shop', role: 'client', history: '', pending: '', items: ['Cement|Bori', 'Sugar|Kg'], parties: ['Ramesh', 'Gupta Traders'], warehouses: ['Main'], bills: [] };
+        const tctx = { shop: 'Test Shop', role: 'client', history: '', pending: '', items: ['Cement/Bori', 'Sugar/Kg'], parties: ['Ramesh', 'Gupta Traders'], warehouses: [], bills: [] };
         const message = 'Ramesh ko 2 bori cement 380 ka diya', turn = userTurn(tctx, message);
+        const TOOLS = toolsFor(message), system = rulesFor(TOOLS);   // v67: the same trimmed request as real messages
         let calls, model, tokens = null;
         if (p.kind === 'gemini') {
           const r = await geminiGenerate({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: turn }] }], tools: [{ functionDeclarations: TOOLS }], toolConfig: { functionCallingConfig: { mode: 'ANY' } }, generationConfig: { temperature: 0 } }, { key: p.key, models: geminiModelsFor(p, 'brain', geminiModels()) });

@@ -1331,7 +1331,9 @@
           else push({ from: 'bot', text: yn === 'yes' ? 'Koi entry confirm ke liye pending nahi hai.' : 'Koi entry pending nahi hai.' });
           return;
         }
-        const r = await think(text);
+        // v67: clear short commands (bill 12 dikhao · last bill · udhaar / stock check · help) are done here — ₹0, no AI call
+        const fast = !aiOff && !walletEmpty && PK.botActions.fastRoute ? PK.botActions.fastRoute(text) : null;
+        const r = fast ? { calls: [fast], ai: false } : await think(text);
         // v50: a command understood WITHOUT AI is charged the shop's fixed command rate too (server decides; never blocks)
         if (!r.ai && r.calls.some((x) => x.name !== 'reply' && !(x.name === '_parsed' && (!x.res || x.res.intent === 'unknown')))) {
           PK.api('ai-chat', { action: 'charge_command', message: text, client_id: String(c.id) }).catch(() => {});
