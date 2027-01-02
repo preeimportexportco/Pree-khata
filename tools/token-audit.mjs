@@ -1,5 +1,5 @@
 // Pree Khata · token audit (Super Admin / technician tool, runs ON the server, READ-ONLY).
-// 1) The real AI usage log, grouped by job + model: calls, tokens (input / cached / output), our cost, what shops paid, margin.
+// 1) The real AI usage log, grouped by job + model: calls, tokens (AVG IN = all input incl. cached · CACHED = share served from the provider cache), our cost, what shops paid, margin.
 // 2) Every real chat message of the log replayed through TODAY's prompt builder (with that shop's real items / parties):
 //    how many input tokens it would send now, and which messages no longer need the AI at all.
 // It sends nothing to any AI and writes nothing.
@@ -41,7 +41,7 @@ console.log(`${pad('JOB', 11)}${pad('MODEL', 24)}${lpad('CALLS', 6)}${lpad('AVG 
 let tc = 0, tp = 0;
 for (const a of [...g.values()].sort((p, q) => q.cost - p.cost)) {
   tc += a.cost; tp += a.paid;
-  console.log(`${pad(a.kind, 11)}${pad(String(a.model).slice(0, 23), 24)}${lpad(a.calls, 6)}${lpad(Math.round(a.inT / a.calls), 8)}${lpad(`${a.inT ? Math.round((a.cached / a.inT) * 100) : 0}%`, 8)}${lpad(Math.round(a.out / a.calls), 8)}`
+  console.log(`${pad(a.kind, 11)}${pad(String(a.model).slice(0, 23), 24)}${lpad(a.calls, 6)}${lpad(Math.round((a.inT + a.cached) / a.calls), 8)}${lpad(`${a.inT + a.cached ? Math.round((a.cached / (a.inT + a.cached)) * 100) : 0}%`, 8)}${lpad(Math.round(a.out / a.calls), 8)}`
     + `${lpad(`₹${r4(a.cost / a.calls)}`, 11)}${lpad(a.paidCalls ? `₹${r4(a.paid / a.paidCalls)}` : '-', 11)}${lpad(`₹${r2(a.cost)}`, 12)}${lpad(`₹${r2(a.paid)}`, 12)}`);
 }
 console.log(`${pad('', 35)}TOTAL our cost ₹${r2(tc)} · shops paid ₹${r2(tp)} (incl. GST) · profit before GST ≈ ₹${r2(tp / 1.18 - tc)}\n`);

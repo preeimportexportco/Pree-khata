@@ -1707,7 +1707,9 @@
       });
       const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('Server ne time par jawab nahi diya — internet check karke dobara boliye')), ms))]);
       async function transcribe(blob, durMs) {
-        const body = (b64, mimeType) => ({ audioBase64: b64, mimeType, lang: ui.lang, client_id: String(c.id), dur_ms: Math.round(Number(durMs) || 0) });   // v26: length → per-second voice providers
+        const tq = await trimQuiet(blob);                               // v73: quiet start / end cut → fewer paid seconds
+        if (tq) { blob = tq.blob; durMs = tq.ms; }
+        const body = (b64, mimeType) => ({ audioBase64: b64, mimeType, lang: ui.lang, client_id: String(c.id), dur_ms: Math.round(Number(durMs) || 0), trimmed_ms: tq ? tq.cut : 0 });   // v26: length → per-second voice providers
         const mimeType = String(blob.type || 'audio/webm').split(';')[0];
         let r;
         try { r = await withTimeout(PK.api('transcribe', body(await toB64(blob), mimeType)), 35000); }
@@ -1718,20 +1720,23 @@
         }
         return { text: String((r && r.transcript) || '').trim(), note: r && r.note };
       }
-      /** Decodes the clip and re-encodes it as 16 kHz mono 16-bit WAV (officially supported by Gemini). */
-      async function toWav(blob) {
+      /** Decodes a recorded clip (webm / mp4 / wav) into PCM. */
+      async function decodeClip(blob) {
         const AC = window.AudioContext || window.webkitAudioContext, OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
         if (!AC || !OAC) throw new Error('Is browser ka audio format Gemini nahi le raha aur convert bhi nahi ho saka — Chrome / Edge / Safari update kariye');
         const ac = new AC();
-        let decoded;
         try {
           const buf = blob.arrayBuffer ? await blob.arrayBuffer() : await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsArrayBuffer(blob); });
-          decoded = await new Promise((res, rej) => { const p = ac.decodeAudioData(buf, res, rej); if (p && p.then) p.then(res, rej); });
+          return await new Promise((res, rej) => { const p = ac.decodeAudioData(buf, res, rej); if (p && p.then) p.then(res, rej); });
         } catch (e) { throw new Error(`Audio convert nahi hua: ${e && e.message ? e.message : e}`); }
         finally { try { ac.close(); } catch (e) { /* ignore */ } }
-        const rate = 16000, len = Math.max(1, Math.ceil(decoded.duration * rate));
+      }
+      /** PCM (from..to seconds) → 16 kHz mono 16-bit WAV (officially supported by Gemini and Sarvam). */
+      async function wavOf(decoded, from = 0, to = decoded.duration) {
+        const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+        const rate = 16000, len = Math.max(1, Math.ceil((to - from) * rate));
         const off = new OAC(1, len, rate);
-        const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start(0);
+        const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start(0, from, to - from);
         const out = await new Promise((res, rej) => { off.oncomplete = (ev) => res(ev.renderedBuffer); const p = off.startRendering(); if (p && p.then) p.then(res, rej); });
         const pcm = out.getChannelData(0), view = new DataView(new ArrayBuffer(44 + pcm.length * 2));
         const str = (o, t) => { for (let i = 0; i < t.length; i++) view.setUint8(o + i, t.charCodeAt(i)); };
@@ -1741,6 +1746,28 @@
         for (let i = 0; i < pcm.length; i++) { const v = Math.max(-1, Math.min(1, pcm[i])); view.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true); }
         return new Blob([view], { type: 'audio/wav' });
       }
+      /** Decodes the clip and re-encodes it as 16 kHz mono 16-bit WAV (officially supported by Gemini). */
+      async function toWav(blob) { return wavOf(await decodeClip(blob)); }
+      /** v73: voice → text is paid per SECOND of audio → the quiet start (before speaking) and end (before ■ Stop) are cut off.
+          Pauses between words stay. Only when it saves 0.8 s or more; on any problem the clip goes as it was. */
+      PK.voiceTrim = PK.voiceTrim || {};
+      async function trimQuiet(blob) {
+        try {
+          const d = await decodeClip(blob);
+          const ch = d.getChannelData(0), sr = d.sampleRate, fl = Math.max(1, Math.round(sr * 0.02)), frames = Math.floor(ch.length / fl);
+          if (frames < 25) return null;
+          const rms = new Float32Array(frames); let peak = 0;
+          for (let f = 0; f < frames; f++) { let x = 0; for (let i = f * fl, e = i + fl; i < e; i++) x += ch[i] * ch[i]; rms[f] = Math.sqrt(x / fl); if (rms[f] > peak) peak = rms[f]; }
+          if (peak < 0.004) return null;                                   // all quiet → the server says "kuch sunai nahi diya"
+          const thr = Math.max(peak * 0.1, 0.004);
+          let a = 0; while (a < frames && rms[a] < thr) a++;
+          let b = frames - 1; while (b > a && rms[b] < thr) b--;
+          const from = Math.max(0, a * 0.02 - 0.35), to = Math.min(d.duration, (b + 1) * 0.02 + 0.5);
+          if (d.duration - (to - from) < 0.8 || to - from < 0.5) return null;
+          return { blob: await wavOf(d, from, to), ms: Math.round((to - from) * 1000), cut: Math.round((d.duration - (to - from)) * 1000) };
+        } catch (e) { return null; }
+      }
+      PK.voiceTrim.test = trimQuiet;   // (tests)
       micBtn.onclick = () => { if (mode === 'idle') startRec(); };
 
       /* Realtime */
