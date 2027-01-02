@@ -11,6 +11,7 @@ import { sendPush, pushConf, vapidKeys, resetPushCache, NO_SQL as PUSH_NO_SQL } 
 import { loadSetup, publicView, saveProvider, usable, resetAiSetup, openAiChat, speechToText, silentWav, geminiModelsFor, CATALOG } from './_lib/ai-providers.js';
 import { geminiGenerate, geminiModels } from './_lib/gemini.js';
 import { TOOLS, callsFrom, fixSale, RULES, userTurn } from './ai-chat.js';
+import { counts as clientCounts, makeBackup, listBackups, readBackup, resetClient, restoreClient, KEEP_HOURS } from './_lib/client-backup.js';
 
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 /** 'Gupta Traders' → 'GT' (first letter of each word, max 3) */
@@ -22,7 +23,18 @@ const CRITICAL = {
   admin_rename: (b) => `Super Admin ka login ID badalna → ${b.login_id}`,
   admin_delete: (b) => `Super Admin ko hatana (user ${String(b.user_id).slice(0, 8)}…)`,
   client_delete: (b) => `Client aur uska POORA data delete karna (${b.confirm || b.client_id})`,
+  client_reset: (b) => `Client ka data reset karna — bills, payments, purchases saaf (${b.confirm || b.client_id}) · backup 72 ghante`,
+  client_backup_restore: (b) => `Client ka backup wapas lagana (${b.confirm || b.client_id}) — abhi ka data us backup se badlega`,
 };
+
+/** v68: the client row; with confirm → the exact business name must match */
+async function clientRow(sb, id, confirm) {
+  const { data: client, error } = await sb.from('clients').select('id,business_name').eq('id', id).maybeSingle();
+  if (error) throw new HttpError(500, error.message);
+  if (!client) throw new HttpError(404, 'Client not found');
+  if (confirm !== undefined && String(confirm || '').trim().toLowerCase() !== String(client.business_name).trim().toLowerCase()) throw new HttpError(400, 'Confirm karne ke liye business name bilkul waisa likhiye');
+  return client;
+}
 
 async function profileOf(sb, userId, role) {
   const { data, error } = await sb.from('profiles').select('*').eq('user_id', userId).maybeSingle();
@@ -83,6 +95,34 @@ export default handler(async (req, body) => {
       const { error } = await sb.from('clients').delete().eq('id', client.id);
       if (error) throw new HttpError(500, error.message);
       return { ok: true, removed };
+    }
+
+    /* ---------- v68 Reset a client's data (backup on this server first, kept 72 hours) · backups · restore ---------- */
+    case 'client_reset_preview': {
+      const client = await clientRow(sb, body.client_id);
+      return { counts: await clientCounts(sb, client.id), backups: await listBackups(client.id), keep_hours: KEEP_HOURS };
+    }
+    case 'client_reset': {
+      const client = await clientRow(sb, body.client_id, body.confirm);
+      const r = await resetClient(sb, client, body.options || {}, (me.profile && (me.profile.display_name || me.profile.login_id)) || 'Super Admin');
+      return { ok: true, ...r, keep_hours: KEEP_HOURS };
+    }
+    case 'client_backup_now': {
+      const client = await clientRow(sb, body.client_id);
+      return { ok: true, backup: await makeBackup(sb, client, { by: (me.profile && (me.profile.display_name || me.profile.login_id)) || 'Super Admin', reason: 'Haath se backup' }), keep_hours: KEEP_HOURS };
+    }
+    case 'client_backup_list': {
+      return { backups: await listBackups(body.client_id ? String(body.client_id) : null), keep_hours: KEEP_HOURS };
+    }
+    case 'client_backup_restore': {
+      const client = await clientRow(sb, body.client_id, body.confirm);
+      const r = await restoreClient(sb, client, String(body.backup_id || ''), (me.profile && (me.profile.display_name || me.profile.login_id)) || 'Super Admin');
+      return { ok: true, ...r, keep_hours: KEEP_HOURS };
+    }
+    case 'client_backup_download': {
+      const j = await readBackup(String(body.backup_id || ''));
+      if (body.client_id && String(j.meta.client_id) !== String(body.client_id)) throw new HttpError(400, 'Yeh backup is client ka nahi hai');
+      return { file: `${String(j.meta.business_name || 'client').replace(/[^\w.-]+/g, '-')}-backup-${j.meta.id}.json`, backup: j };
     }
 
     /* ---------- v19 Password Manager: every owner + staff login with its locked password copy ---------- */
