@@ -64,7 +64,8 @@ async function send(label, system, turn, tools) {
   const t = out.tokens || {};
   console.log(`── ${label} · ${out.model}`);
   console.log(`   estimate ~${est} · input ${t.in ?? '?'} + cached ${t.cached ?? 0} + audio ${t.audio ?? 0} · output ${t.out ?? '?'} · provider cost ₹${out.inr === null || out.inr === undefined ? '?' : Number(out.inr).toFixed(4)}`);
-  console.log(`   tools sent: ${tools.length} · ${NEW.fixSale(out.calls, message).map((c) => `${c.name} ${JSON.stringify(c.args)}`).join(' · ').slice(0, 400)}\n`);
+  const fixed = NEW.tidyCalls ? NEW.tidyCalls(NEW.fixSale(out.calls, message), {}, message, it.data || [], pa.data || []) : NEW.fixSale(out.calls, message);
+  console.log(`   tools sent: ${tools.length} · ${fixed.map((c) => `${c.name} ${JSON.stringify(c.args)}`).join(' · ').slice(0, 400)}\n`);
   return out;
 }
 

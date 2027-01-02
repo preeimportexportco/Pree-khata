@@ -184,6 +184,31 @@ export function userTurn(ctx, message) {
 export function systemPrompt(ctx) { return `${RULES}\n\n${userTurn(ctx, '').replace(/\nMESSAGE: $/, '')}`; }
 export function purchasePrompt(ctx) { return `${PURCHASE_RULES}\n\n${userTurn({ ...ctx, purchase: true }, '').replace(/\nMESSAGE: $/, '')}`; }
 
+/** v67: small free fixes after the AI —
+ *  · an item name copied with its unit from the compact list ("Diary/Piece") → the listed name
+ *  · a sale with no buyer, when the message STARTS with a listed party's name ("Sakshi Cosmetic School 5 diary bechi") */
+export function tidyCalls(calls, ctx, message, items = [], parties = []) {
+  const byLine = new Map(items.map((i) => [`${String(i.name).slice(0, 50)}${i.unit ? `/${String(i.unit).slice(0, 10)}` : ''}`.toLowerCase(), i.name]));
+  const lead = words(message).slice(0, 6);
+  for (const c of calls) {
+    if (!c || !c.args) continue;
+    for (const l of (c.name === 'create_sale' || c.name === 'create_purchase') && Array.isArray(c.args.items) ? c.args.items : []) {
+      const k = String(l.item_name || '').toLowerCase();
+      if (byLine.has(k)) l.item_name = byLine.get(k);
+    }
+    if (c.name === 'create_sale' && !c.args.party_name && lead.length) {
+      let best = null, bs = 0;
+      for (const p of parties) {
+        const pw = words(p.name); if (!pw.length) continue;
+        let i = 0; while (i < pw.length && i < lead.length && near(lead[i], pw[i])) i++;
+        if (i === pw.length || (i >= 2 && i >= pw.length - 1)) { const sc = i / pw.length + i; if (sc > bs) { bs = sc; best = p.name; } }
+      }
+      if (best) c.args.party_name = String(best).slice(0, 60);
+    }
+  }
+  return calls;
+}
+
 /** Keeps only known functions and well-formed values. */
 export function sanitizeCall(name, a) {
   a = a && typeof a === 'object' ? a : {};
@@ -570,6 +595,7 @@ export default handler(async (req, body) => {
     });
     const model = res.model;
     const calls = PUR ? callsFrom(res.json, res.raw).filter((c) => c.name === 'create_purchase' || c.name === 'reply') : fixSale(callsFrom(res.json, res.raw), message);
+    tidyCalls(calls, ctx, message, it.data || [], pa.data || []);   // v67: "Diary/Piece" → "Diary" · buyer named first without "ko"
     const who = `${(caller.profile.display_name || '').trim() || caller.profile.login_id}${caller.profile.role === 'staff' ? ' (staff)' : caller.profile.role === 'admin' ? ' (admin)' : ''}`;
     const note = `${res.backup ? '[Gemini backup] ' : ''}${PUR ? '[Kharid] ' : ''}${message}`.slice(0, 120);
     const usage = res.json
