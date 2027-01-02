@@ -805,7 +805,7 @@
     rate: /\b(rate|ret|bhav|bhaav|daam|dam|price|keemat|kimat)\b/,
     stock: /\b(stock|stok|stak|inventory|bacha|bache|bachi|available)\b/,
     item: /\b(item|items|aaitam|aitam|product|saman|samaan|maal|mal)\b/,
-    add: /\b(add|jodo|joro|jod|jodna|jodiye|banao|banaa|bana|banado|banaiye|naya|nayi|naee|nai|new|create|daalo|dalo|likho|chadhao|chadao)\b/,
+    add: /\b(add|set|setup|kholo|khol|shuru|register|jodo|joro|jod|jodna|jodiye|banao|banaa|bana|banado|banaiye|naya|nayi|naee|nai|new|create|daalo|dalo|likho|chadhao|chadao)\b/,
     list: /\b(list|dikhao|dikha|dikhaiye|sab|sabhi|sabhee|saare|kitne|kitane|kaun|konse|kaunse|batao|bataiye|show|all|search|dhundo|dhoondo)\b/,
     low: /\b(low|kam|khatam|khatm|short|kami)\b/,
     change: /\b(kar|karo|kardo|kariye|badlo|badalo|badal|change|update|set|rakho|rakh)\b/,
@@ -922,6 +922,7 @@
   /** v67: ₹0 path — commands the app can do exactly WITHOUT asking the AI (no tokens, no wait).
    *  Only clear, short, rule-based ones: bill by number / "last bill" (show · print · delete · edit), help,
    *  "X ka udhaar kitna hai", "cement ka stock", "kam stock", party / godown lists. Anything else → AI as before. */
+  const DO_V = /\b(set|setup|sett|banao|bana|banado|banaiye|banana|add|create|naya|nayi|nai|new|jodo|jod|jodna|daalo|dalo|daal|kholo|khol|kholna|shuru|register|likho|likh|badlo|badal|change|update|rename|hatao|delete|mitao|karo|kardo|kar\s*do|kijiye|kariye)\b/;
   A.fastRoute = (text) => {
     const raw = String(text || '').trim();
     if (!raw || raw.length > 80) return null;
@@ -938,6 +939,9 @@
       case 'show_invoice': case 'delete_invoice': case 'edit_invoice':
         return a.invoice_no || (KW.latest.test(t) && KW.bill.test(t)) ? r : null;
       case 'check_udhaar': case 'check_stock': case 'list_parties': case 'list_warehouses':
+        // v76: only a plain QUESTION is answered here — anything that makes / sets / changes ("Delhi mein ek warehouse set karo",
+        // "stock add karo", "udhaar jodo", "naya godown") goes to the AI (before: it was read as "godown list" and charged)
+        if (DO_V.test(t) || /\bek\s+(godown|godaam|godam|warehouse|party|parti|item|dukaan|shop)\b/.test(t)) return null;
         if (/[\u0900-\u097F]/.test(raw) && (a.party_name || a.item_name || a.search)) return null;   // Hindi-script names → AI spells them better
         return /\d/.test(t.replace(/\b[a-z]{1,4}-?\d+\b/g, '')) ? null : r;       // no numbers → a plain question
       default: return null;                                                      // add / change things → AI checks it
