@@ -60,14 +60,26 @@ export const TOOLS = [
   { name: 'eway_bill', description: 'E-Way Bill for a bill, or open the portal.', parameters: O({ invoice_no: S('Bill no.'), party_name: S('Party'), open_portal: B('Only open portal') }) },
 ];
 /** v67: the groups of tools and the words that bring each group in (Roman + Devanagari). Sale + payments + reply always. */
+/* v73: a group comes in only when the message really asks for it — a sale that mentions "price 78", "baaki udhaar",
+   "party X ko" or "create invoice" needs only the sale + payment tools (checked on the real messages of the log) */
+const SALE_V = /\b(ko|diya|diye|de\s*diye|becha|bechi|beche|bech|bika|sold|sale|invoice|bill)\b|को|दिया|दिए|बेचा|बेची/;
+const ASK_V = /\b(kitna|kitne|kitni|kya|kaun|kis|batao|bataiye|dikhao|dikhaiye|check|list|sab|saare|sare|sabhi|total)\b|\?|कितना|कितने|बताओ|दिखाओ/;
 const GROUPS = [
-  [/\b(udh?aa?r|udhari|baa?ki|khata|khate|hisaa?b|bakaya|due|jama)\b|उधार|बाकी|खाता|हिसाब/, ['check_udhaar', 'add_udhaar']],
-  [/\b(stock|stok|bacha|bache|bachi|khatam|kitna\s+hai|kitne\s+hai|maal)\b|स्टॉक|बचा/, ['check_stock']],
-  [/\b(item|aaitam|naya|nayi|nai|new|rate|daam|dam|price|keemat|kimat|badlo|badal|change|hsn|gst)\b|आइटम|नया|रेट|दाम/, ['add_item', 'update_item_rate']],
-  // v70: godown TOOLS only to make / list godowns ("Loni godown mein item add" just needs the godown names, sent as data)
+  // udhaar check / add — not for a sale that only says "baaki udhaar"
+  [(t) => /\b(udh?aa?r|udhari|baa?ki|khata|khate|hisaa?b|bakaya|due)\b|उधार|बाकी|खाता|हिसाब/.test(t)
+      && (ASK_V.test(t) || /\b(jodo|jod|likho|likh|add|daalo|dalo|chadhao|purana|purani|opening)\b|जोड़ो|लिखो/.test(t) || !SALE_V.test(t)), ['check_udhaar', 'add_udhaar']],
+  [(t) => /\b(stock|stok|bacha|bache|bachi|khatam)\b|स्टॉक|बचा/.test(t) && !/\b(create|add|naya|nayi|new|banao|daalo|dalo|jodo)\s+(stock|stok)\b/.test(t), ['check_stock']],
+  [(t) => /\b(item|items|aaitam|product|hsn)\b|आइटम/.test(t)
+      || /\b(naya|nayi|nai|new)\s+(item|product|maal|saman|samaan|stock)\b|\b(create|add|banao|daalo|dalo|jodo)\s+(item|product|stock|stok)\b|\b(stock|item)\s+(create|add|banao|bana\s*do)\b/.test(t)
+      || /\b(rate|daam|dam|price|keemat|kimat|bhav)\b.{0,25}\b(badlo|badal|change|update|set|kar\s*do|karo|kardo)\b|\b(badlo|change|update)\b.{0,25}\b(rate|daam|price|keemat)\b|रेट.{0,20}(बदल|करो)/.test(t), ['add_item', 'update_item_rate']],
+  // godown TOOLS only to make / list godowns ("Loni godown mein item add" just needs the godown names, sent as data)
   [/\b(naya|nayi|new|ek)\s+(godown|godaam|godam|warehouse)\b|\b(godown|godaam|godam|warehouse)\s+(banao|bana|banado|add|list|dikhao|kitne|kaun)\b|\b(sab|saare|sare|kitne|kaun\s+se)\s+(godown|godaam|godam|warehouse)|गोदाम\s+(बनाओ|बना|दिखाओ)|नया\s+गोदाम/, ['add_warehouse', 'list_warehouses']],
-  [/\b(party|parti|parties|customer|grahak|list|sab|sabhi|saare)\b|पार्टी|ग्राहक/, ['add_party', 'list_parties']],
-  [/\b(bill|bil|invoice|inv|parchi|last|pichla|pichhla|delete|hatao|mitao|cancel|print|chhapo|edit|sudharo|dikhao|kholo)\b|[a-z]{1,4}-?\d{2,}|बिल|बील/, ['show_invoice', 'delete_invoice', 'edit_invoice']],
+  [/\b(naya|nayi|new|add|create|banao|jodo)\s+(party|parti|customer|grahak)\b|\b(party|parties|parti|customer|customers|grahak)\s+(list|dikhao|add|banao|create|kitne|kitni|sab|search|dhundo)\b|\b(sab|saari|saare|sabhi|list|kitne|kitni)\s+(party|parties|parti|customer|customers|grahak)\b|नई\s+पार्टी|पार्टी\s+(जोड़ो|बनाओ|दिखाओ)/, ['add_party', 'list_parties']],
+  // show / print / delete / edit one bill — a bill NUMBER, or bill + one of those actions, or "last bill"
+  [(t) => (/\b[a-z]{1,4}[-/]\d{1,6}\b|\b[a-z]{2,4}\d{3,}\b|\b(bill|bil|invoice|parchi)\s*(no\.?|number|nambar|#)?\s*\d+\b|बिल\s*\d+/.test(t)
+      || /\b(bill|bil|invoice|inv|parchi|biil)\b.{0,30}\b(dikhao|dikhaiye|kholo|open|show|print|chhapo|delete|hatao|mitao|cancel|edit|sudharo|badlo|galat|bhejo|share)\b|\b(dikhao|kholo|print|chhapo|delete|hatao|mitao|cancel|edit)\b.{0,20}\b(bill|invoice|parchi)\b/.test(t)
+      || /\b(last|pichla|pichhla|latest|aakhri)\s+(bill|invoice|parchi)\b|बिल\s+(दिखाओ|हटाओ|प्रिंट)/.test(t))
+      && !/\b(new|naya|nayi|create|make|banao|bana\s*do|banaiye|generate)\s+(a\s+)?(bill|invoice|parchi)\b|\b(bill|invoice)\s+(banao|bana\s*do|banaiye|create|make)\b/.test(t), ['show_invoice', 'delete_invoice', 'edit_invoice']],
   [/\b(staff|employee|karmchari|naukar|login)\b|स्टाफ/, ['add_staff']],
   [/\b(e-?way|eway|ewb|portal)\b|ई-?वे/, ['eway_bill']],
 ];
@@ -77,9 +89,10 @@ export function toolsFor(message, { pending = '' } = {}) {
   const t = romanLite(message).replace(/\b(ke|ka|ki|is|us)\s+(hisaab|hisab|hisaap)(\s+se)?\b/g, ' ');   // "80 ke hisaab se" is a rate, not the khata
   const want = new Set(['create_sale', 'reply']);
   // payments only when money is talked about (not for plain "… 80 rupaye ke hisaab se" rates)
-  if (pending || /\b(jama|mile|mila|milaa|diye|de\s*diya|payment|pement|paise|paisa|poora|pura|puri|poori|full|udh?aa?r|udhari|baa?ki|cash|nakad|upi|online|gpay|phonepe|paytm|bank|chuka|chukaya|paid|received)\b|जमा|मिले|मिला|दिए|पेमेंट|पैसे|पूरा|उधार|बाकी|नकद/.test(t)) { want.add('set_payment'); want.add('record_payment'); }
+  const payWords = /\d+\s*(?:rs\.?|rupaye|rupay|rupees|₹)?\s*(?:de\s*)?(?:diye|diya)\b|\b(jama|mile|mila|milaa|de\s*diya|de\s*diye|payment|pement|paise|paisa|poora|pura|puri|poori|full|udh?aa?r|udhari|baa?ki|cash|nakad|upi|online|gpay|phonepe|paytm|bank|chuka|chukaya|paid|received)\b|जमा|मिले|मिला|दिए|पेमेंट|पैसे|पूरा|उधार|बाकी|नकद/.test(t);
+  if (pending || (payWords && (/\d/.test(t) || !ASK_V.test(t)))) { want.add('set_payment'); want.add('record_payment'); }   // v73: not for a plain question ("udhaar kitna hai")
   if (pending) want.add('confirm');
-  for (const [re, names] of GROUPS) if (re.test(t)) names.forEach((n) => want.add(n));
+  for (const [re, names] of GROUPS) if (typeof re === 'function' ? re(t) : re.test(t)) names.forEach((n) => want.add(n));
   return TOOLS.filter((x) => want.has(x.name));
 }
 export const toolNames = (list) => list.map((t) => t.name);
