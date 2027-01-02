@@ -118,7 +118,13 @@
         const g = (V.VOICES.find((x) => x[0] === k.voice) || [])[2];
         const say = short(g === 'f' ? fem(t) : t);
         const hit = await tGet(k.voice, say);
-        if (hit) { playB64(hit.a, hit.m || 'audio/wav'); return true; }   // v66: spoken before → free
+        if (hit) {   // v66: spoken before → no Sarvam cost · v71: the reply fee still applies when the Super Admin keeps "repeat par bhi fee" on
+          playB64(hit.a, hit.m || 'audio/wav');
+          if (charge && !admin && k.shop) PK.api('ai-chat', { action: 'speak', voice: k.voice, client_id: String(k.shop.id), text: say, charge_only: true }).then((r) => {
+            if (r && r.balance !== null && r.balance !== undefined && PK.updateClientLocal) PK.updateClientLocal(k.shop.id, { wallet_balance: r.balance });
+          }, (e) => { if (e && e.code === 'WALLET_EMPTY') { stopped = 'wallet'; if (PK.updateClientLocal) PK.updateClientLocal(k.shop.id, { wallet_balance: 0 }); notice(`🔇 ${e.message}`); PK.emit('voice:changed'); } });
+          return true;
+        }
         const r = await PK.api('ai-chat', { action: 'speak', voice: k.voice, client_id: k.shop ? String(k.shop.id) : undefined, text: say, greet: charge ? undefined : true });
         if (r && r.audio) {
           playB64(r.audio, r.mime || 'audio/wav'); tPut(k.voice, say, r.audio, r.mime || 'audio/wav');

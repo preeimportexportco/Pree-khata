@@ -12,7 +12,7 @@
   /* v6.1 — a phone / browser tab opened BEFORE a new deploy keeps the old page in memory and then
      loads this new file → missing helpers (e.g. "Cannot read properties of undefined (reading 'list')").
      1) such a tab refreshes itself once;  2) branding.js (PK.plans) is loaded on demand if missing. */
-  const BUILD = '70';
+  const BUILD = '71';
   if (window.PK_BUILD !== BUILD) {
     try { if (sessionStorage.getItem('pk.reload') !== BUILD) { sessionStorage.setItem('pk.reload', BUILD); location.reload(); } } catch (e) { /* storage blocked */ }
   }
@@ -180,6 +180,8 @@
                 <label class="block"><span class="block text-xs font-semibold text-slate-500 mb-1">Natural awaaz ₹ / jawab</span><input name="prate" type="number" min="0" step="0.01" class="${PK.cls.input} sm:w-32" value="${esc(num(sp.premiumRate ?? 0.10))}"></label>
                 <div class="flex gap-2"><button type="button" data-voice-play class="${PK.cls.btnSm} bg-slate-100 hover:bg-slate-200 h-12">▶ Suniye</button><button class="${PK.cls.btnSm} bg-wa text-white hover:bg-wa-dark h-12" ${sp.v25 ? '' : 'disabled title="Pehle supabase/v25-upgrade.sql chalaiye"'}>Save</button></div>
               </div>
+              <label class="flex items-start gap-2 text-sm text-slate-700"><input name="chargerep" type="checkbox" class="w-4 h-4 mt-0.5" ${sp.chargeRepeat !== false ? 'checked' : ''}>
+                <span>Dohrayi hui awaaz par bhi fee lo <span class="text-xs text-slate-500">(jo jawab pehle ban chuka hai, woh dobara Sarvam se nahi banta — aapka kharcha ₹0, client ki fee wahi)</span></span></label>
               <p class="text-xs text-slate-500" data-voice-note></p>
             </form>
             <form id="ad-greet" class="space-y-2">
@@ -379,15 +381,15 @@
         const v = vf.elements.voice.value, pr = Math.max(0, num(vf.elements.prate.value)), g = num(sp.gst);
         vf.querySelector('[data-voice-note]').innerHTML = v === 'device'
           ? 'Phone / computer ki apni awaaz — <b>koi extra kharcha nahi</b>. Har phone par awaaz alag ho sakti hai (zyada-tar phone par mahila awaaz).'
-          : `Sarvam ki natural Indian awaaz — sab phones par ek jaisi. <b>Aapka kharcha</b> ≈ ₹0.003 per akshar (aam jawab ≈ ₹0.03–0.10). <b>Client se</b> ₹${Math.round(pr * (1 + g / 100) * 10000) / 10000} / jawab (GST ke saath). Sarvam key AI Setup keys mein honi chahiye — na ho to phone ki awaaz chalegi.`;
+          : `Sarvam ki natural Indian awaaz — sab phones par ek jaisi. <b>Aapka kharcha</b> ≈ ₹0.002 per akshar (Bulbul v4 Flash). Ek jawab mein <b>${Math.max(30, Math.floor(0.8 * (pr > 0 ? pr : 0.1) / 0.002))} akshar</b> tak bola jata hai (poore vakya, kharcha fee ke 80% se kam — kabhi ghata nahi); bahut lamba ek vakya = 2 jawab ki fee. <b>Client se</b> ₹${Math.round(pr * (1 + g / 100) * 10000) / 10000} / jawab (GST ke saath). Sarvam key AI Setup keys mein honi chahiye — na ho to phone ki awaaz chalegi.`;
       };
       vf.addEventListener('input', vNote); vf.addEventListener('change', vNote); vNote();
       vf.querySelector('[data-voice-play]').onclick = () => PK.voice && PK.voice.preview('Namaste! Ramesh ji ka bill ban gaya hai. Kul teen hazaar do sau rupaye. Save kar doon?', vf.elements.voice.value);
       vf.onsubmit = async (e) => {
         e.preventDefault();
-        const voice = vf.elements.voice.value, premiumRate = Math.max(0, num(vf.elements.prate.value));
-        if (!(await saveSettings({ speak_voice: voice, speak_premium_rate: premiumRate }, 'Awaaz save ho gayi — sab clients par lagegi'))) return;
-        PK.state.speak = { ...sp, voice, premiumRate }; PK.emit('voice:changed'); PK.show('admin');
+        const voice = vf.elements.voice.value, premiumRate = Math.max(0, num(vf.elements.prate.value)), chargeRepeat = !!vf.elements.chargerep.checked;
+        if (!(await saveSettings({ speak_voice: voice, speak_premium_rate: premiumRate, ...(sp.v71 ? { speak_charge_repeat: chargeRepeat } : {}) }, 'Awaaz save ho gayi — sab clients par lagegi'))) return;
+        PK.state.speak = { ...sp, voice, premiumRate, chargeRepeat }; PK.emit('voice:changed'); PK.show('admin');
       };
       const gf = $('#ad-greet');
       gf.querySelector('[data-greet-play]').onclick = () => PK.voice && PK.voice.preview(PK.voice.greetingText(gf.elements.g.value.trim() || PK.voice.DEFAULT_GREETING).replace(/^Namaste\s*!/, 'Namaste Preetam!'));
