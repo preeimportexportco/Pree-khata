@@ -85,6 +85,7 @@
         </div>
         <div class="flex flex-wrap gap-1.5">
           <button type="button" data-mb="payin" class="${PK.cls.btnSm} bg-emerald-50 text-emerald-800 border border-emerald-200">💰 Payment mila</button>
+          <button type="button" data-mb="newparty" class="${PK.cls.btnSm} bg-white border border-slate-300">+ Nayi party</button>
           <button type="button" data-mb="newitem" class="${PK.cls.btnSm} bg-white border border-slate-300">+ Naya item</button>
           <button type="button" data-mb="go-stock" class="${PK.cls.btnSm} bg-white border border-slate-300">📦 Stock</button>
           <button type="button" data-mb="go-parties" class="${PK.cls.btnSm} bg-white border border-slate-300">👥 Parties</button>
@@ -92,17 +93,15 @@
       </div>
       <form data-mform class="space-y-3" autocomplete="off">
         <div class="grid sm:grid-cols-12 gap-3">
-          <label class="block sm:col-span-6"><span class="block text-sm font-semibold text-slate-600 mb-1">Party / Customer</span>
-            <div class="relative" data-ta-host><input data-mf="party" data-ta="party" enterkeyhint="next" class="${PK.cls.input}" placeholder="Naam likhiye — list aayegi (nayi party bhi chalegi)" value="${esc(D.party)}"></div>
+          <label class="block sm:col-span-5"><span class="block text-sm font-semibold text-slate-600 mb-1">Party / Customer</span>
+            <div class="relative" data-ta-host><input data-mf="party" data-ta="party" data-ta-new enterkeyhint="next" class="${PK.cls.input}" placeholder="Naam likhiye — list aayegi (nayi party bhi chalegi)" value="${esc(D.party)}"></div>
             <span data-party-info class="block text-xs mt-1 text-slate-500"></span></label>
-          <label class="block sm:col-span-3"><span class="block text-sm font-semibold text-slate-600 mb-1">Bill No. <span class="font-normal text-slate-400">(apne aap · badal sakte hain)</span></span>
+          <label class="block sm:col-span-2"><span class="block text-sm font-semibold text-slate-600 mb-1">Bill date</span>
+            <input data-mf="date" type="date" class="${PK.cls.input}" value="${esc(D.date || PK.u.today())}" max="${PK.u.today()}"></label>
+          <label class="block sm:col-span-2"><span class="block text-sm font-semibold text-slate-600 mb-1">Bill No. <span class="font-normal text-slate-400">(badal sakte)</span></span>
             <input data-mf="billNo" maxlength="30" autocomplete="off" autocapitalize="characters" class="${PK.cls.input} font-mono" value="${esc(D.billNo)}" placeholder="apne aap"></label>
           <label class="block sm:col-span-3"><span class="block text-sm font-semibold text-slate-600 mb-1">Payment</span>
             <select data-mf="pay" class="${PK.cls.input}"><option value="full">Poora mila</option><option value="udhaar">Sab udhaar</option><option value="part">Kuch mila</option></select></label>
-          <label class="block sm:col-span-3"><span class="block text-sm font-semibold text-slate-600 mb-1">Mobile <span class="font-normal text-slate-400">(optional)</span></span>
-            <input data-mf="pphone" inputmode="numeric" maxlength="14" autocomplete="off" class="${PK.cls.input}" value="${esc(D.pphone || '')}" placeholder="10 digit"></label>
-          <label class="block sm:col-span-9"><span class="block text-sm font-semibold text-slate-600 mb-1">Party ka address <span class="font-normal text-slate-400">(optional)</span></span>
-            <input data-mf="paddr" maxlength="200" autocomplete="off" class="${PK.cls.input}" value="${esc(D.paddr || '')}" placeholder="Dukaan / ghar ka pata, shahar"></label>
         </div>
         <div data-part class="grid grid-cols-2 sm:grid-cols-4 gap-3 ${D.pay === 'udhaar' ? 'hidden' : ''}">
           <label class="block ${D.pay === 'part' ? '' : 'hidden'}" data-paidbox><span class="block text-sm font-semibold text-slate-600 mb-1">Kitna mila ${sym()}</span><input data-mf="paid" type="number" min="0" step="any" inputmode="decimal" class="${PK.cls.input}" value="${esc(D.paid)}"></label>
@@ -174,20 +173,6 @@
       info.innerHTML = p ? `Udhaar abhi ${rs(p.udhaar_balance)}${p.phone ? ` · ${esc(p.phone)}` : ''}` : D.party.trim() ? '<span class="text-amber-700">Nayi party — bill save par add ho jayegi</span>' : '';
       return total;
     };
-    /* v65: mobile + address of the party — filled from the list, saved on the party with the bill */
-    const fillParty = (force) => {
-      const p = D.partyId ? (PK.state.parties || []).find((x) => String(x.id) === D.partyId) : partyOf(D.party);
-      if (!p) { if (force || D.pfill) { D.pphone = ''; D.paddr = ''; D.pfill = ''; } }
-      else {
-        const auto = force || D.pfill;
-        if (auto || !String(D.pphone || '').trim()) D.pphone = p.phone || '';
-        if (auto || !String(D.paddr || '').trim()) D.paddr = p.address || '';
-        D.pfill = String(p.id);
-      }
-      const a = F('pphone'), b = F('paddr');
-      if (a && document.activeElement !== a) a.value = D.pphone || '';
-      if (b && document.activeElement !== b) b.value = D.paddr || '';
-    };
     const focusRow = (i, field) => setTimeout(() => { const x = body.querySelector(`[data-r="${i}"] [data-rf="${field}"]`); if (x) { x.focus(); if (x.select) x.select(); } }, 30);
     const addRow = (focus = true) => { D.rows.push({ itemId: '', name: '', qty: '', rate: '' }); saveDraft(); drawRows(); if (focus) focusRow(D.rows.length - 1, 'name'); };
     /** typed item name → the stock item (exact name, else the best match in the list) */
@@ -210,7 +195,7 @@
     f.addEventListener('input', (e) => {
       const t = e.target;
       if (t.dataset.mf === 'billNo') { delete t.dataset.auto; D.billNo = t.value === autoNo ? '' : t.value; saveDraft(); return; }   // v57: shown automatic no. ≠ custom
-      if (t.dataset.mf) { D[t.dataset.mf] = t.value; if (t.dataset.mf === 'pphone' || t.dataset.mf === 'paddr') D.pfill = ''; if (t.dataset.mf === 'party') { D.partyId = ''; fillParty(false); } if (t.dataset.mf === 'fx' && PK.purchase) PK.purchase.saveFx(t.value); saveDraft(); drawSum(); return; }
+      if (t.dataset.mf) { D[t.dataset.mf] = t.value; if (t.dataset.mf === 'party') D.partyId = ''; if (t.dataset.mf === 'fx' && PK.purchase) PK.purchase.saveFx(t.value); saveDraft(); drawSum(); return; }
       const tr = t.closest('[data-r]'); if (!tr || !t.dataset.rf) return;
       const r = D.rows[Number(tr.dataset.r)];
       if (t.dataset.rf === 'name') { if (r.itemId && itemOf(r.itemId) && itemOf(r.itemId).name !== t.value) r.itemId = ''; r.name = t.value; }
@@ -228,6 +213,15 @@
     /* picked from the list */
     /* v57: “+ Naya item: <typed>” from the search list → add-item form with that name → straight into this row */
     f.addEventListener('pk-new', (e) => {
+      if ((e.detail || {}).kind === 'party') {   // v67: “+ Nayi party” → popup (name, mobile, GSTIN, address …) → straight into the bill
+        if (!PK.partyTools) return;
+        PK.partyTools.add(e.detail.name, (p) => {
+          if (!p) return;
+          D.party = p.name; D.partyId = String(p.id); const x = F('party'); if (x) x.value = p.name;
+          saveDraft(); drawSum(); setTimeout(() => focusRow(0, 'name'), 10);
+        });
+        return;
+      }
       const tr = e.target.closest('[data-r]'); if (!tr || (e.detail || {}).kind !== 'item' || !PK.itemTools) return;
       const i = Number(tr.dataset.r), r = D.rows[i];
       if (PK.itemTools.ask) { r.name = e.detail.name || r.name; PK.itemTools.ask(r.name, { ctx: 'sale', rate: r.rate, after: (it) => { if (it) { setItem(i, it); focusRow(i, 'qty'); } else drawRows(); } }); return; }   // v58
@@ -236,7 +230,7 @@
     });
     f.addEventListener('pk-pick', (e) => {
       const t = e.target, det = e.detail || {};
-      if (det.kind === 'party') { D.party = det.name; D.partyId = String(det.id); fillParty(true); saveDraft(); drawSum(); setTimeout(() => focusRow(0, 'name'), 10); return; }
+      if (det.kind === 'party') { D.party = det.name; D.partyId = String(det.id); saveDraft(); drawSum(); setTimeout(() => focusRow(0, 'name'), 10); return; }
       const tr = t.closest('[data-r]'); if (!tr || det.kind !== 'item') return;
       const it = itemOf(det.id); if (!it) return;
       const i = Number(tr.dataset.r); setItem(i, it); focusRow(i, 'qty');
@@ -249,8 +243,6 @@
       e.preventDefault();
       if (t.dataset.mf === 'party') return focusRow(0, 'name');
       if (t.dataset.mf === 'billNo') return F('pay').focus();
-      if (t.dataset.mf === 'pphone') return F('paddr').focus();
-      if (t.dataset.mf === 'paddr') return focusRow(0, 'name');
       if (t.dataset.mf === 'paid' || t.dataset.mf === 'fx') return focusRow(0, 'name');
       const tr = t.closest('[data-r]'); if (!tr) return;
       const i = Number(tr.dataset.r);
@@ -298,6 +290,10 @@
       }
       else if (a === 'saveprint') submit(true);
       else if (a === 'payin') paymentForm(() => { drawSum(); if (env.onSaved) env.onSaved(); });
+      else if (a === 'newparty' && PK.partyTools) {   // v67: same popup as “+ Nayi party” in the list
+        const typed = String(D.party || '').trim();
+        PK.partyTools.add(partyOf(typed) ? '' : typed, (p) => { if (!p) return; D.party = p.name; D.partyId = String(p.id); const x = F('party'); if (x) x.value = p.name; saveDraft(); drawSum(); setTimeout(() => focusRow(0, 'name'), 10); });
+      }
       else if (a === 'newitem') {
         if (!PK.itemTools) return PK.show('stock');
         const iBlank = D.rows.findIndex((r) => !r.itemId && String(r.name).trim());
@@ -321,8 +317,8 @@
       const rows = D.rows.filter((r) => r.itemId || String(r.name).trim() || num(r.qty) > 0);
       const party = String(D.party || '').trim();
       if (!party) { showErr('Party ka naam likhiye'); F('party').focus(); return; }
-      const pPhone = String(D.pphone || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''), pAddr = String(D.paddr || '').replace(/\s+/g, ' ').trim().slice(0, 200);   // v65
-      if (pPhone && pPhone.length !== 10) { showErr('Mobile number 10 digit ka likhiye (ya khali chhodiye)'); F('pphone').focus(); return; }
+      const day = D.date || PK.u.today();   // v67: bill of an earlier day
+      if (day > PK.u.today()) { showErr('Aage ki date nahi chalegi — aaj ya pehle ki date'); F('date').focus(); return; }
       if (!rows.length) { showErr('Kam se kam ek item daaliye'); focusRow(0, 'name'); return; }
       const bad = rows.find((r) => !itemOf(r.itemId));
       if (bad) { showErr(`“${bad.name}” stock mein nahi mila — list se chuniye ya “+ Naya item” dabaiye`); return; }
@@ -358,16 +354,10 @@
         const no = r.invoice_no;
         PK.toast(`✅ Bill ${no} save · ${CNY() ? `${money(r.total_fc)} (${rs(r.total)})` : rs(r.total)}${r.status === 'paid' ? ' · Paid' : r.due !== undefined ? ` · ${rs(r.due)} udhaar` : r.status === 'udhaar' ? ' · Udhaar' : ''}`);
         if (r.renameError) PK.toast(`Bill ${no} number se save hua — ${d.billNo} nahi laga: ${r.renameError}`, 'warn');
-        if (pPhone || pAddr) {   // v65: keep the party's mobile / address (new party, or changed now)
-          const nm = String(r.party_name || party).trim().toLowerCase();
-          const pr = (PK.state.parties || []).find((x) => String(x.name).trim().toLowerCase() === nm);
-          const patch = {};
-          if (pr && pPhone && pPhone !== String(pr.phone || '').replace(/\D/g, '').slice(-10)) patch.phone = pPhone;
-          if (pr && pAddr && pAddr !== String(pr.address || '').trim()) patch.address = pAddr;
-          if (pr && Object.keys(patch).length) {
-            try { await PK.db.run(PK.sb.from('parties').update(patch).eq('id', pr.id).select('id')); Object.assign(pr, patch); }
-            catch (x) { PK.toast(`Bill save hua, par ${r.party_name || party} ka mobile / address save nahi hua`, 'warn'); }
-          }
+        if (day !== PK.u.today() && no) {   // v67: move the bill (and the payment saved with it) to the chosen day
+          const { error: eD } = await PK.sb.rpc('pk_bill_date_new', { p_client: String(PK.state.clientId), p_invoice: no, p_date: day });
+          if (eD) PK.toast(`Bill ${no} aaj ki date par save hua — ${PK.u.fmtDate(day)} nahi laga: ${/pk_bill_date_new|schema cache|could not find/i.test(eD.message) ? 'database update (v32) baaki hai' : eD.message}`, 'warn');
+          else { PK.toast(`Bill ${no} ki date: ${PK.u.fmtDate(day)}`); if (PK.cache && PK.cache.dirty) PK.cache.dirty(); }
         }
         D = { ...blank(), shop: PK.state.clientId }; clearDraft();
         M.mount(el, env);

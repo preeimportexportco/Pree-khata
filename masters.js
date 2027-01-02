@@ -347,6 +347,7 @@
   }
 
   /* v13: the History page edits / deletes items with the same forms */
+  PK.partyTools = { add: (name, after) => partyForm(null, after, { name: String(name || '').trim() }), edit: (p, after) => partyForm(p, after) };   // v67: from the bill's party list
   PK.itemTools = { edit: (it, after, preset) => itemForm(it, after, preset), remove: (it, after) => deleteItem(it, after), canDelete, ask: (name, o) => askNewItem(name, o) };
 
   function restock(item) {
@@ -417,11 +418,11 @@
 
   const refreshParties = async () => { await PK.loadClientData(); PK.show('parties'); };
 
-  function partyForm(p) {
+  function partyForm(p, after, preset = {}) {   // v67: after(party) + preset { name } when opened from a bill
     const edit = !!p;
     const m = PK.modal({ title: edit ? `Edit – ${p.name}` : 'Nayi Party / Add Party', wide: true, body: `
       <form class="grid sm:grid-cols-2 gap-3">
-        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Naam / Name</span><input name="name" required class="${PK.cls.input}" value="${esc(p ? p.name : '')}"></label>
+        <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Naam / Name</span><input name="name" required class="${PK.cls.input}" value="${esc(p ? p.name : preset.name || '')}"></label>
         <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">Mobile</span><input name="phone" inputmode="numeric" class="${PK.cls.input}" value="${esc(p ? p.phone || '' : '')}" placeholder="10 digit"></label>
         <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">GSTIN <span class="font-normal text-slate-400">(agar hai)</span></span><input name="gstin" class="${PK.cls.input} uppercase font-mono" maxlength="15" value="${esc(p ? p.gstin || '' : '')}" placeholder="09ABCDE1234F1Z5"></label>
         <label class="block"><span class="block text-sm font-semibold text-slate-600 mb-1">State</span><select name="state_code" class="${PK.cls.input}">${PK.stateOptions(p && p.state_code)}</select></label>
@@ -446,9 +447,16 @@
       if (bad.length) { err.textContent = bad.join(' · '); err.classList.remove('hidden'); return; }
       f.querySelector('button').disabled = true;
       try {
+        if (!edit) {   // v67: the same name twice → open that party instead of a copy
+          const same = (PK.state.parties || []).find((x) => String(x.name).trim().toLowerCase() === row.name.toLowerCase());
+          if (same) { err.textContent = `“${same.name}” pehle se hai — list se chuniye`; err.classList.remove('hidden'); f.querySelector('button').disabled = false; return; }
+        }
+        let made = null;
         if (edit) await PK.db.run(PK.sb.from('parties').update(row).eq('id', p.id).select('id'));
-        else await PK.db.run(PK.sb.from('parties').insert({ ...row, client_id: PK.state.clientId, udhaar_balance: num(E.udhaar.value) }));
-        m.close(); PK.toast(edit ? 'Party update ho gayi' : `${row.name} add ho gayi`); refreshParties();
+        else { const ins = await PK.db.run(PK.sb.from('parties').insert({ ...row, client_id: PK.state.clientId, udhaar_balance: num(E.udhaar.value) }).select('id')); made = ins && ins[0]; }
+        m.close(); PK.toast(edit ? 'Party update ho gayi' : `${row.name} add ho gayi`);
+        if (after) { await PK.loadClientData(); const id = made ? made.id : edit ? p.id : null; after(id ? (PK.state.parties || []).find((x) => String(x.id) === String(id)) || null : null); }
+        else refreshParties();
       } catch (x) { f.querySelector('button').disabled = false; }
     };
   }

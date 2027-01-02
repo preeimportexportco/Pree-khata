@@ -96,11 +96,11 @@
     at = Math.min(at, list.length - 1);
     const label = { party: 'Party', item: 'Item', wh: 'Godown', bill: 'Party / item', supplier: 'Supplier' }[kind] || '';
     const found = list.filter((x) => !x.isNew).length;
-    const canEdit = kind === 'item' && inp.dataset.taNew !== undefined && !!(PK.itemTools && PK.itemTools.edit);   // v63: ✏️ edit on bill forms
+    const canEdit = inp.dataset.taNew !== undefined && (kind === 'item' ? !!(PK.itemTools && PK.itemTools.edit) : kind === 'party' && !!(PK.partyTools && PK.partyTools.edit));   // v63: ✏️ edit on bill forms · v67 + parties
     box.innerHTML = `<div class="px-3 py-1 text-[11px] font-semibold text-slate-500 bg-emerald-50 sticky top-0">${esc(label)} — ${found} mile</div>${list.map((x, k) => x.isNew ? `
-      <button type="button" role="option" data-ta-i="${k}" aria-selected="${k === at}" class="w-full text-left px-3 py-2.5 border-t border-slate-200 font-semibold text-wa-dark ${k === at ? 'bg-blue-100' : 'bg-blue-50 hover:bg-blue-100'}">+ Naya ${esc(label.toLowerCase())}: “${esc(x.name)}” add karo</button>` : `
+      <button type="button" role="option" data-ta-i="${k}" aria-selected="${k === at}" class="w-full text-left px-3 py-2.5 border-t border-slate-200 font-semibold text-wa-dark ${k === at ? 'bg-blue-100' : 'bg-blue-50 hover:bg-blue-100'}">${kind === 'party' ? '+ Nayi party' : `+ Naya ${esc(label.toLowerCase())}`}: “${esc(x.name)}” add karo</button>` : `
       <div role="option" data-ta-i="${k}" aria-selected="${k === at}" class="w-full text-left px-3 py-2 border-t border-slate-100 flex items-center justify-between gap-2 cursor-pointer select-none ${k === at ? 'bg-emerald-100' : 'hover:bg-emerald-50'}">
-        <span class="min-w-0 break-words flex-1">${hl(x.name, inp.value)}</span>${x.sub ? `<span class="text-[11px] text-slate-500 text-right flex-none max-w-[50%]">${esc(x.sub)}</span>` : ''}${canEdit ? `<span role="button" tabindex="-1" data-ta-edit="${k}" title="Yeh item edit karo" aria-label="${esc(x.name)} edit karo" class="flex-none ml-1 px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-100">✏️ Edit</span>` : ''}</div>`).join('')}`;
+        <span class="min-w-0 break-words flex-1">${hl(x.name, inp.value)}</span>${x.sub ? `<span class="text-[11px] text-slate-500 text-right flex-none max-w-[50%]">${esc(x.sub)}</span>` : ''}${canEdit ? `<span role="button" tabindex="-1" data-ta-edit="${k}" title="${kind === 'party' ? 'Yeh party' : 'Yeh item'} edit karo" aria-label="${esc(x.name)} edit karo" class="flex-none ml-1 px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-100">✏️ Edit</span>` : ''}</div>`).join('')}`;
   }
   function pick(k) {
     const x = list[k], inp = cur;
@@ -114,11 +114,13 @@
   /* v63: ✏️ Edit on a list row → the item's edit form; after saving, that item goes into the row */
   function editAt(k) {
     const x = list[k], inp = cur;
-    if (!x || !inp || x.isNew || !PK.itemTools) return;
-    const it = (PK.state.items || []).find((i) => String(i.id) === String(x.id)); if (!it) return;
+    if (!x || !inp || x.isNew) return;
+    const isParty = inp.dataset.ta === 'party', tools = isParty ? PK.partyTools : PK.itemTools, pool = () => (isParty ? PK.state.parties : PK.state.items) || [];
+    if (!tools) return;
+    const it = pool().find((i) => String(i.id) === String(x.id)); if (!it) return;
     close();
-    PK.itemTools.edit(it, () => {
-      const fresh = (PK.state.items || []).find((i) => String(i.id) === String(it.id)) || it;
+    tools.edit(it, () => {
+      const fresh = pool().find((i) => String(i.id) === String(it.id)) || it;
       if (!document.body.contains(inp)) return;
       inp.value = fresh.name;
       picking = true; try { inp.dispatchEvent(new Event('input', { bubbles: true })); } finally { picking = false; }
